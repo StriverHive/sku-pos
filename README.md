@@ -1,0 +1,18 @@
+# SKU POS
+
+React + TypeScript (Vite) frontend, Express + TypeScript backend, PostgreSQL.
+
+```
+npm install
+# server/.env: DATABASE_URL=postgres://user:pass@localhost:5432/sku_pos, SHOP_CODE=XS, PORT=4000
+npm run db:setup   # creates the database, the tables and a sample superstore
+npm run db:reset   # wipes everything and rebuilds the sample shop
+npm run dev        # API on :4000, app on http://localhost:5173
+npm test           # API tests against a throwaway sku_pos_test database
+npm start          # demo / shop mode: builds the app and serves everything on http://localhost:4000
+```
+
+Other devices on the same Wi-Fi (a tablet at the counter) can open http://<this PC's IP>:4000 while `npm start` runs.
+
+Stock and cost are always counted in the smallest unit (a bottle). A carton of 24 shares the bottle's SKU:
+receiving 10 cartons adds 240, selling 1 carton takes away 24.

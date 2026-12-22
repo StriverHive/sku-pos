@@ -1,0 +1,134 @@
+export type Category = { id: number; parent_id: number | null; level: number; name: string; code: string; has_children: boolean; product_count: number; dept_id?: number | null };
+export type AttrValue = { id: number; attribute_id: number; value: string; code: string; used?: number };
+export type Attribute = { id: number; name: string; position: number; values: AttrValue[] };
+export type Unit = { id: number; name: string; code: string; used?: number };
+export type VUnit = { id: number; unit_id: number; unit: string; unit_code: string; quantity: number; selling_price: number; barcode: string | null };
+export type Variant = {
+  id: number; sku: string; cost_price: number; stock_quantity: number; reorder_level: number; is_active: boolean; product_active: boolean;
+  product_id: number; supplier_id: number | null; category_id: number; product_name: string; category_name: string; options: string; units: VUnit[];
+  track_batch?: boolean; expiry_warn_days?: number; expired_qty?: number;
+  batches?: { id: number; batch_no: string; expiry_date: string | null; quantity: number; expired: boolean }[] | null;
+};
+export type Settings = { name: string; address: string; phone: string; vat_percent: number; receipt_footer: string; over_receipt_rule: 'block' | 'warn' | 'limit'; over_receipt_limit_pct: number;
+  expired_sale_rule: 'block' | 'warn'; min_margin_pct: number;
+  drawer_required: boolean; cash_short_flag: number; credit_limit_rule: 'block' | 'warn'; credit_days: number;
+  currency_symbol: string; currency_after: boolean; number_format: 'en-US' | 'en-IN' | 'de-DE' | 'fr-FR' };
+export type Supplier = { id: number; name: string; phone: string; address: string; last_delivery: string | null };
+export type Sale = {
+  id: number; subtotal: number; discount: number; vat: number; total: number; payment_method: string;
+  invoice_no: string; prepared_by: string;
+  credit: number; returned_amount: number; exchange_of: string | null;
+  cash_received: number | null; change_due: number | null;
+  created_at: string; voided_at: string | null;
+  on_credit: number; customer?: { id: number; name: string; phone: string } | null;
+  kisti_charge?: number; kisti?: { plan_no: string; months: number; charge: number; imei: string; parts: { n: number; due_date: string; amount: number }[] } | null;
+  points_earned?: number; points_used?: number; points_paid?: number; points_balance?: number | null;
+  offer_discount?: number; offers?: { label: string; code: string | null; amount: number }[] | null;
+  lines: { id: number; returned: number; sku: string; name: string; options: string; unit: string; quantity: number; unit_price: number; line_total: number; discount?: number; offer_label?: string | null }[];
+};
+
+// Name typed in the sidebar; the server writes it on every document as "prepared by".
+export const userName = { get: () => localStorage.getItem('pos-user') ?? '', set: (n: string) => localStorage.setItem('pos-user', n) };
+
+// Keeps the server's extra fields (confirm, over, price_check, expired) so a page can ask the user and resend.
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public data: Record<string, any>) { super(message); }
+}
+
+export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
+  const headers = { 'x-user-name': encodeURIComponent(userName.get()) };
+  const r = await fetch('/api' + path, body === undefined ? { headers }
+    : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    throw new ApiError(data?.error ?? `Request failed (${r.status})`, r.status, data);
+  }
+  return r.status === 204 ? (null as T) : r.json();
+}
+
+export const del = (path: string) => fetch('/api' + path, { method: 'DELETE' }).then(async (r) => {
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? 'Delete failed');
+});
+
+// Shop currency (Setup → Shop details), set once at startup and after saving.
+export const currency = { symbol: 'Tk', after: false, locale: 'en-US' };
+export const setCurrency = (s: Partial<Settings>) => {
+  if (s.currency_symbol) Object.assign(currency, { symbol: s.currency_symbol, after: !!s.currency_after, locale: s.number_format || 'en-US' });
+};
+export const cur = () => currency.symbol;
+export const tk = (n: number) => {
+  const s = n.toLocaleString(currency.locale, { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+  return currency.after ? `${s} ${currency.symbol}` : `${currency.symbol} ${s}`;
+};
+
+// "2 Carton + 5 Bottle" for a stock count in smallest units.
+export function packs(stock: number, units: VUnit[]) {
+  const parts: string[] = [];
+  let left = stock;
+  for (const u of [...units].sort((a, b) => b.quantity - a.quantity)) {
+    const n = Math.floor(left / u.quantity);
+    if (n > 0 || (u.quantity === 1 && parts.length === 0)) parts.push(`${n} ${u.unit}`);
+    left -= n * u.quantity;
+  }
+  return parts.join(' + ');
+}
+
+// Full path, e.g. "Men › Casual › Sneaker"
+export function pathOf(c: Category, all: Category[]): string {
+  const p = all.find((x) => x.id === c.parent_id);
+  return p ? `${pathOf(p, all)} › ${c.name}` : c.name;
+}
+
+export const payLabel = (m: string) => (m === 'Mobile' ? 'Mobile wallet' : m);
+
+// Top-level category of any category, for the Sell screen's filter.
+export function rootOf(id: number, all: Category[]): number {
+  const c = all.find((x) => x.id === id);
+  return c?.parent_id ? rootOf(c.parent_id, all) : id;
+}
+
+export type Return = {
+  id: number; return_no: string; sale_no: string; exchange_sale_no: string | null; prepared_by: string;
+  sale_id: number; exchange_sale_id: number | null; amount: number; refund_amount: number; customer_credit: number; refund_method: string;
+  reason: string; created_at: string; lines: { name: string; sku: string; quantity: number; unit: string; amount: number; restock: boolean }[];
+};
+
+// What one returned piece of a sale line is worth: its share of the bill after discount and VAT (same rule as the server).
+export const returnValue = (sale: Sale, lineTotal: number, qty: number, of: number) =>
+  sale.subtotal > 0 ? Math.round(lineTotal * 100 * (sale.total / sale.subtotal) * qty / of) / 100 : 0;
+
+// An exchange started on the Returns page and finished on the Sell screen.
+export type PendingExchange = { sale: Sale; lines: { sale_line_id: number; quantity: number; restock: boolean }[]; reason: string; credit: number };
+export const exchange: { pending: PendingExchange | null } = { pending: null };
+
+export type POStatus = 'draft' | 'sent' | 'partial' | 'received' | 'closed' | 'cancelled';
+export type POLine = {
+  id: number; variant_unit_id: number; variant_id: number; quantity: number; unit_price: number; received_qty: number; rejected_qty: number; track_batch?: boolean;
+  sku: string; product_name: string; options: string; unit: string; pack: number; base_unit: string; stock_quantity: number; cost_price: number;
+};
+export type PO = {
+  advance?: number; // paid to the supplier in advance for this order
+  id: number; po_no: string; supplier_id: number | null; supplier: string | null; supplier_phone: string | null; supplier_address: string | null;
+  status: POStatus; is_quick: boolean; expected_date: string | null; note: string; close_reason: string; prepared_by: string;
+  created_at: string; sent_at: string | null; closed_at: string | null;
+  lines: POLine[]; receipts: { id: number; grn_no: string; bill_no: string | null; created_at: string; voided_at: string | null; prepared_by: string }[];
+};
+export type POSummary = Omit<PO, 'lines' | 'receipts'> & { items: number; total: number; ordered_qty: number; received_qty: number };
+export type Grn = {
+  id: number; grn_no: string; po_id: number | null; po_no: string | null; is_quick: boolean | null; supplier: string | null; supplier_phone: string | null;
+  bill_no: string | null; total: number; prepared_by: string; created_at: string; voided_at: string | null;
+  lines: { name: string; options: string; sku: string; quantity: number; rejected: number; reason: string; unit: string; unit_cost: number | null; ordered_price: number | null; ordered: number | null }[];
+};
+
+export const STATUS: Record<POStatus, { label: string; cls: string }> = {
+  draft: { label: 'Draft', cls: '' }, sent: { label: 'Sent', cls: 'blue' }, partial: { label: 'Partly received', cls: 'low' },
+  received: { label: 'Received', cls: 'green' }, closed: { label: 'Closed short', cls: '' }, cancelled: { label: 'Cancelled', cls: 'out' },
+};
+export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+
+// Money (Phase A)
+export type Account = { id: number; code: string; name: string; type: string; money_type: 'cash' | 'bank' | 'mobile' | 'card' | null;
+  pay_method: string | null; is_category: boolean; system: boolean; is_active: boolean; balance: number };
+export type Customer = { id: number; name: string; phone: string; address: string; grp: 'Walk-in' | 'Regular' | 'Wholesale'; credit_limit: number; note: string;
+  is_active: boolean; owes: number; oldest_unpaid: string | null; overdue: boolean; over_limit: boolean; nid?: string };
+export const today = () => new Date().toLocaleDateString('en-CA');

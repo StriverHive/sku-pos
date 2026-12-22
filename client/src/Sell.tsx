@@ -1,0 +1,680 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  api,
+  ApiError,
+  exchange,
+  packs,
+  payLabel,
+  rootOf,
+  tk,
+  type Category,
+  type PendingExchange,
+  type Return,
+  type Customer,
+  type Sale,
+  type Settings,
+  type Variant,
+  type VUnit,
+  cur,
+} from "./api";
+import { ReceiptModal } from "./Receipt";
+import { CustomerPicker } from "./Customers";
+import { KistiPanel, kistiProblem, newKisti, type KistiForm, type KistiRules } from "./Kisti";
+
+type Line = { v: Variant; unitId: number; qty: number };
+const unitOf = (l: Line) => l.v.units.find((u) => u.id === l.unitId)!;
+
+// Cheapest way to make `n` pieces from the variant's packs (largest pack first).
+function cheaper(n: number, units: VUnit[]) {
+  let left = n;
+  const mix: { u: VUnit; qty: number }[] = [];
+  for (const u of [...units].sort((a, b) => b.quantity - a.quantity)) {
+    const q = Math.floor(left / u.quantity);
+    if (q) {
+      mix.push({ u, qty: q });
+      left -= q * u.quantity;
+    }
+  }
+  return { mix, cost: mix.reduce((s, m) => s + m.qty * m.u.selling_price, 0) };
+}
+
+type Priced = { lines: { discount: number; label: string | null }[]; applied: { label: string; pieces: number; code?: string | null; amount: number }[];
+  total: number; hints: string[]; code: { code: string; ok: boolean; message: string; customer_id: number | null } | null; customer: { id: number; name: string; phone: string } | null };
+
+export function Sell() {
+  const [items, setItems] = useState<Variant[]>([]);
+  const [cats, setCats] = useState<Category[]>([]);
+  const [vatPct, setVatPct] = useState(0);
+  const [root, setRoot] = useState(0);
+  const [q, setQ] = useState("");
+  const [cart, setCart] = useState<Line[]>([]);
+  const [discount, setDiscount] = useState("");
+  const [method, setMethod] = useState("Cash");
+  const [cash, setCash] = useState("");
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  // Loyalty points of the picked customer, and whether the cashier is using them on this bill.
+  const [pts, setPts] = useState<{ points: number; rules: { on: boolean; value: number; min: number } } | null>(null);
+  const [usePts, setUsePts] = useState(false);
+  const [kRules, setKRules] = useState<KistiRules | null>(null);
+  const [kf, setKf] = useState<KistiForm | null>(null);
+  useEffect(() => { api<KistiRules>("/kisti/settings").then(setKRules).catch(() => {}); }, []);
+  // Offers engine: the server prices the cart (offers, personal discount, promo code); the till only shows it.
+  const [promo, setPromo] = useState("");
+  const [promoIn, setPromoIn] = useState("");
+  const [offer, setOffer] = useState<Priced | null>(null);
+  const [manualOk, setManualOk] = useState(false);
+  useEffect(() => { api<{ manual_with_offers: boolean }>("/offers-settings").then((r) => setManualOk(r.manual_with_offers)).catch(() => {}); }, []);
+  useEffect(() => {
+    setPts(null); setUsePts(false);
+    if (customer) api<typeof pts>(`/customers/${customer.id}/points`).then(setPts).catch(() => {});
+  }, [customer?.id]);
+  const [err, setErr] = useState("");
+  const [receipt, setReceipt] = useState<Sale | null>(null);
+  const [refunded, setRefunded] = useState(0);
+  const [ex, setEx] = useState<PendingExchange | null>(exchange.pending);
+  const dropExchange = () => {
+    exchange.pending = null;
+    setEx(null);
+  };
+  const search = useRef<HTMLInputElement>(null);
+
+  const load = () => api<Variant[]>("/variants?q=").then(setItems);
+  useEffect(() => {
+    load();
+    api<Category[]>("/categories").then(setCats);
+    api<Settings>("/settings").then((s) => setVatPct(s.vat_percent));
+  }, []);
+
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return items.filter(
+      (v) =>
+        (!root || rootOf(v.category_id, cats) === root) &&
+        (!t ||
+          `${v.product_name} ${v.options} ${v.sku}`.toLowerCase().includes(t)),
+    );
+  }, [items, cats, root, q]);
+
+  // Pieces already in the bill for a variant, so tiles and + buttons respect stock.
+  const inCart = (id: number, except = -1) =>
+    cart.reduce(
+      (s, l, i) =>
+        s + (l.v.id === id && i !== except ? l.qty * unitOf(l).quantity : 0),
+      0,
+    );
+
+  const add = (v: Variant, unitId: number) => {
+    const u = v.units.find((x) => x.id === unitId)!;
+    if (inCart(v.id) + u.quantity > v.stock_quantity)
+      return setErr(
+        `Only ${packs(v.stock_quantity, v.units)} of ${v.product_name} ${v.options} in stock`,
+      );
+    setErr("");
+    setCart((c) => {
+      const i = c.findIndex((l) => l.v.id === v.id && l.unitId === unitId);
+      return i < 0
+        ? [...c, { v, unitId, qty: 1 }]
+        : c.map((l, j) => (j === i ? { ...l, qty: l.qty + 1 } : l));
+    });
+  };
+
+  const scan = async () => {
+    if (!q.trim()) return;
+    if (shown.length === 1) {
+      add(shown[0], shown[0].units[0].id);
+      setQ("");
+      return;
+    }
+    try {
+      const r = await api<{ variant: Variant; variant_unit_id: number }>(
+        `/lookup/${encodeURIComponent(q.trim())}`,
+      );
+      add(r.variant, r.variant_unit_id);
+      setQ("");
+    } catch (e) {
+      if (!shown.length) setErr((e as Error).message);
+    }
+  };
+
+  const setQty = (i: number, qty: number) => {
+    const l = cart[i];
+    const max = Math.floor(
+      (l.v.stock_quantity - inCart(l.v.id, i)) / unitOf(l).quantity,
+    );
+    if (qty > max)
+      setErr(`Only ${packs(l.v.stock_quantity, l.v.units)} in stock`);
+    else setErr("");
+    setCart((c) =>
+      qty < 1
+        ? c.filter((_, j) => j !== i)
+        : c.map((x, j) => (j === i ? { ...x, qty: Math.min(qty, max) } : x)),
+    );
+  };
+
+  const cartKey = cart.map((l) => `${l.unitId}x${l.qty}`).join(",");
+  useEffect(() => {
+    if (!cart.length) { setOffer(null); return; }
+    const t = setTimeout(() => {
+      api<Priced>("/offers/price", { lines: cart.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty })), customer_id: customer?.id, promo_code: promo || undefined })
+        .then((p) => { setOffer(p); if (p.customer && !customer) setCustomer(p.customer as Customer); })
+        .catch(() => setOffer(null));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [cartKey, customer?.id, promo]);
+  const offerOff = offer && offer.lines.length === cart.length ? offer.total : 0;
+  const manualLocked = offerOff > 0 && !manualOk;
+
+  const subtotal = cart.reduce(
+    (s, l) => s + unitOf(l).selling_price * l.qty,
+    0,
+  );
+  const disc = Math.min(offerOff + (manualLocked ? 0 : Number(discount) || 0), subtotal);
+  const vat = Math.round((subtotal - disc) * vatPct) / 100;
+  const total = Math.round((subtotal - disc + vat) * 100) / 100;
+  const credit = ex?.credit ?? 0;
+  const canUse = pts && pts.rules.on ? Math.min(pts.points, Math.floor(Math.max(0, total - credit) / pts.rules.value)) : 0;
+  const ptsUsed = usePts && pts && canUse >= pts.rules.min && canUse > 0 ? canUse : 0;
+  const ptsTk = pts ? Math.round(ptsUsed * pts.rules.value * 100) / 100 : 0;
+  const due = Math.max(0, Math.round((total - credit - ptsTk) * 100) / 100);
+  const giveBack = Math.max(0, Math.round((credit - total) * 100) / 100);
+  const kisti = method === "Kisti" && kRules && kf && customer ? kf : null;
+  const kistiWhy = kisti ? kistiProblem(kRules!, kisti, due, customer!) : "";
+  const onCredit =
+    method === "Credit"
+      ? Math.max(0, Math.round((due - (Number(cash) || 0)) * 100) / 100)
+      : kisti
+        ? Math.max(0, Math.round((due - (Number(kisti.down) || 0)) * 100) / 100)
+        : 0;
+  const change = due === 0 || method === "Credit" || method === "Kisti" ? 0 : Number(cash) - due;
+  const quick = [
+    ...new Set([
+      due,
+      Math.ceil(due / 100) * 100,
+      Math.ceil(due / 500) * 500,
+      Math.ceil(due / 1000) * 1000,
+    ]),
+  ].filter((x) => x > 0);
+
+  const pay = async (
+    flags: { confirm_expired?: boolean; confirm_credit?: boolean } = {},
+  ): Promise<void> => {
+    setErr("");
+    try {
+      const bill = {
+        lines: cart.map((l) => ({
+          variant_unit_id: l.unitId,
+          quantity: l.qty,
+        })),
+        discount: manualLocked ? 0 : Number(discount) || 0,
+        promo_code: promo || undefined,
+        payment_method: method === "Credit" ? "Cash" : kisti ? kisti.downMethod : method,
+        ...flags,
+        customer_id: customer?.id,
+        cash_received:
+          method === "Credit"
+            ? Number(cash) || 0
+            : method === "Cash" && due > 0
+              ? Number(cash)
+              : undefined,
+        on_credit: onCredit,
+        points_used: ptsUsed,
+        ...(kisti ? {
+          cash_received: kisti.downMethod === "Cash" ? Number(kisti.down) || 0 : undefined,
+          kisti: { months: kisti.months, first_due: kisti.first_due, nid: kisti.nid, guarantor_name: kisti.guarantor_name, guarantor_phone: kisti.guarantor_phone, imei: kisti.imei },
+        } : {}),
+      };
+      let s: Sale;
+      if (ex) {
+        const r = await api<{ return: Return; exchange_sale: Sale }>(
+          "/returns",
+          {
+            sale_id: ex.sale.id,
+            lines: ex.lines,
+            reason: ex.reason,
+            refund_method: method,
+            exchange: bill,
+          },
+        );
+        s = r.exchange_sale;
+        setRefunded(r.return.refund_amount);
+        dropExchange();
+      } else {
+        s = await api<Sale>("/sales", bill);
+        setRefunded(0);
+      }
+      setCart([]);
+      setDiscount("");
+      setPromo(""); setPromoIn(""); setOffer(null);
+      setCash("");
+      setMethod("Cash");
+      setCustomer(null);
+      setReceipt(s);
+      load();
+    } catch (e) {
+      // Shop rule Warn: the server asks once; the cashier decides.
+      if (e instanceof ApiError && e.data.expired && e.data.confirm) {
+        if (confirm(e.message)) return pay({ ...flags, confirm_expired: true });
+        return;
+      }
+      if (e instanceof ApiError && e.data.credit_over && e.data.confirm) {
+        if (confirm(e.message)) return pay({ ...flags, confirm_credit: true });
+        return;
+      }
+      if (
+        e instanceof ApiError &&
+        e.status === 409 &&
+        /drawer/i.test(e.message)
+      ) {
+        setErr(e.message + " Open it from Accounts, Today's cash.");
+        return;
+      }
+      setErr((e as Error).message);
+    }
+  };
+
+  // Keyboard: F2 = search, F9 = pay.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "F2") {
+        e.preventDefault();
+        search.current?.focus();
+      }
+      if (e.key === "F9" && cart.length && !receipt) {
+        e.preventDefault();
+        pay();
+      }
+    };
+    addEventListener("keydown", k);
+    return () => removeEventListener("keydown", k);
+  });
+
+  return (
+    <div className="cols">
+      <div>
+        <div className="row">
+          <input
+            ref={search}
+            autoFocus
+            className="grow"
+            style={{ padding: 11, fontSize: 15 }}
+            value={q}
+            placeholder="Scan barcode or type product / SKU, then Enter   (F2)"
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && scan()}
+          />
+        </div>
+        <div style={{ marginBottom: 8 }}>
+          <span
+            className={"chip" + (root === 0 ? " on" : "")}
+            onClick={() => setRoot(0)}
+          >
+            All
+          </span>
+          {cats
+            .filter((c) => !c.parent_id)
+            .map((c) => (
+              <span
+                key={c.id}
+                className={"chip" + (root === c.id ? " on" : "")}
+                onClick={() => setRoot(c.id)}
+              >
+                {c.name}
+              </span>
+            ))}
+        </div>
+        <div className="tiles">
+          {shown.map((v) => {
+            const left = v.stock_quantity - inCart(v.id);
+            const base = v.units[0];
+            return (
+              <div
+                key={v.id}
+                className={"tile" + (left < 1 ? " disabled" : "")}
+                onClick={() => left > 0 && add(v, base.id)}
+              >
+                <span className="name">{v.product_name}</span>
+                <span className="muted">{v.options || " "}</span>
+                <span>
+                  <span
+                    className={
+                      "badge " +
+                      (left < 1 ? "out" : left <= v.reorder_level ? "low" : "")
+                    }
+                  >
+                    {left < 1 ? "Out of stock" : `${left} ${base.unit}`}
+                  </span>
+                  {!!v.expired_qty && (
+                    <>
+                      {" "}
+                      <span className="badge expired">
+                        {v.expired_qty} expired
+                      </span>
+                    </>
+                  )}
+                </span>
+                <span className="price">{tk(base.selling_price)}</span>
+                {v.units.slice(1).map((u) => (
+                  <button
+                    key={u.id}
+                    className="pack"
+                    disabled={left < u.quantity}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      add(v, u.id);
+                    }}
+                  >
+                    + {u.unit} of {u.quantity} · {tk(u.selling_price)}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+          {shown.length === 0 && <p className="muted">No products match.</p>}
+        </div>
+      </div>
+
+      <div className="card cart">
+        {ex && (
+          <div className="hint" style={{ marginBottom: 10, fontSize: 13 }}>
+            <div className="spread">
+              <b>Exchange for {ex.sale.invoice_no}</b>
+              <button className="link" onClick={dropExchange}>
+                Cancel exchange
+              </button>
+            </div>
+            Returned items are worth <b>{tk(credit)}</b>. Add the new items the
+            customer takes.
+          </div>
+        )}
+        <CustomerPicker
+          value={customer}
+          onChange={(c) => {
+            setCustomer(c);
+            if (!c && method === "Credit") setMethod("Cash");
+          }}
+        />
+        <div className="spread">
+          <h2>Current bill</h2>
+          {cart.length > 0 && (
+            <button className="link" onClick={() => setCart([])}>
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="lines">
+          {cart.length === 0 && (
+            <p className="muted">Scan a barcode or tap a product.</p>
+          )}
+          {cart.map((l, i) => {
+            const u = unitOf(l);
+            const best = cheaper(l.qty * u.quantity, l.v.units);
+            return (
+              <div key={i} className="line">
+                <div className="spread">
+                  <b>{l.v.product_name}</b>
+                  <b>{tk(u.selling_price * l.qty)}</b>
+                </div>
+                <div className="muted">
+                  {l.v.options} {l.v.options && "·"} {tk(u.selling_price)} /{" "}
+                  {u.unit}
+                </div>
+                {offer?.lines[i]?.label && offer.lines[i].discount > 0 && (
+                  <div className="offer-tag">{offer.lines[i].label} <span>− {tk(offer.lines[i].discount)}</span></div>
+                )}
+                <div className="row" style={{ marginTop: 4, marginBottom: 0 }}>
+                  <span className="qty">
+                    <button onClick={() => setQty(i, l.qty - 1)}>−</button>
+                    <input
+                      value={l.qty}
+                      onChange={(e) =>
+                        setQty(
+                          i,
+                          Number(e.target.value.replace(/\D/g, "")) || 1,
+                        )
+                      }
+                    />
+                    <button onClick={() => setQty(i, l.qty + 1)}>+</button>
+                  </span>
+                  {l.v.units.length > 1 && (
+                    <select
+                      value={l.unitId}
+                      onChange={(e) =>
+                        setCart((c) =>
+                          c.map((x, j) =>
+                            j === i
+                              ? { ...x, unitId: Number(e.target.value), qty: 1 }
+                              : x,
+                          ),
+                        )
+                      }
+                    >
+                      {l.v.units.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.unit}
+                          {x.quantity > 1 ? ` of ${x.quantity}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    className="link"
+                    style={{ marginLeft: "auto", color: "var(--bad)" }}
+                    onClick={() => setQty(i, 0)}
+                  >
+                    Remove
+                  </button>
+                </div>
+                {best.mix.length > 1 && best.cost < u.selling_price * l.qty && (
+                  <div className="hint">
+                    Cheaper as{" "}
+                    {best.mix.map((m) => `${m.qty} ${m.u.unit}`).join(" + ")}:{" "}
+                    {tk(best.cost)} (saves{" "}
+                    {tk(u.selling_price * l.qty - best.cost)}){" "}
+                    <button
+                      className="link"
+                      onClick={() =>
+                        setCart((c) => [
+                          ...c.slice(0, i),
+                          ...best.mix.map((m) => ({
+                            v: l.v,
+                            unitId: m.u.id,
+                            qty: m.qty,
+                          })),
+                          ...c.slice(i + 1),
+                        ])
+                      }
+                    >
+                      Apply
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{ borderTop: "2px solid var(--line)", paddingTop: 10 }}>
+          <div className="spread">
+            Subtotal <span>{tk(subtotal)}</span>
+          </div>
+          {offer?.applied.filter((a) => a.pieces === 0).map((a) => (
+            <div key={a.label} className="spread offer-line">{a.label}{a.code ? ` · ${a.code}` : ""} <span>− {tk(a.amount)}</span></div>
+          ))}
+          {offerOff > 0 && <div className="spread offer-line">Offers total <span>− {tk(offerOff)}</span></div>}
+          {offer?.hints.map((h) => <div key={h} className="hint">{h}</div>)}
+          <form className="promo" onSubmit={(e) => { e.preventDefault(); setPromo(promoIn.trim().toUpperCase()); }}>
+            <input value={promoIn} placeholder="Promo code" aria-label="Promo code" onChange={(e) => setPromoIn(e.target.value)} />
+            {promo ? <button type="button" className="link" onClick={() => { setPromo(""); setPromoIn(""); }}>Remove</button>
+              : <button type="submit" disabled={!promoIn.trim() || !cart.length}>Apply</button>}
+          </form>
+          {promo && offer?.code && (
+            <div className={offer.code.ok ? "hint" : "err-line"}>{offer.code.ok ? `${promo} applied: ${offer.code.message}` : offer.code.message}</div>
+          )}
+          <div className="spread" style={{ margin: "4px 0" }} title={manualLocked ? "An offer already applies. Setup → Rules decides if extra discount is allowed" : undefined}>
+            Extra discount ({cur()})
+            <input
+              disabled={manualLocked}
+              className="num"
+              style={{ textAlign: "right" }}
+              inputMode="decimal"
+              value={discount}
+              placeholder="0"
+              onChange={(e) => setDiscount(e.target.value)}
+            />
+          </div>
+          {vat > 0 && (
+            <div className="spread">
+              VAT {vatPct}% <span>{tk(vat)}</span>
+            </div>
+          )}
+          {ex ? (
+            <>
+              <div className="spread">
+                Total <span>{tk(total)}</span>
+              </div>
+              <div className="spread">
+                Returned items <span>− {tk(Math.min(credit, total))}</span>
+              </div>
+              {giveBack > 0 ? (
+                <div className="spread total" style={{ color: "var(--warn)" }}>
+                  Give back <span>{tk(giveBack)}</span>
+                </div>
+              ) : (
+                <div className="spread total">
+                  To pay <span>{tk(due)}</span>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="spread total">
+              Total <span>{tk(due)}</span>
+            </div>
+          )}
+          {pts && pts.rules.on && pts.points > 0 && cart.length > 0 && (
+            <label className="spread points-row">
+              <span>
+                <input type="checkbox" checked={usePts} disabled={canUse < pts.rules.min || canUse === 0} onChange={(e) => setUsePts(e.target.checked)} />{" "}
+                Use points{" "}
+                <span className="muted">
+                  {pts.points.toLocaleString()} points ({tk(pts.points * pts.rules.value)})
+                  {canUse < pts.rules.min && `, need ${pts.rules.min} to use`}
+                </span>
+              </span>
+              {ptsUsed > 0 && <span>−{tk(ptsTk)}</span>}
+            </label>
+          )}
+          <div className="pay-methods" role="radiogroup" aria-label="Payment">
+            {[
+              "Cash",
+              "Mobile",
+              "Card",
+              ...(customer && !ex ? ["Credit"] : []),
+              ...(customer && !ex && kRules?.on ? ["Kisti"] : []),
+            ].map((m) => (
+              <button
+                key={m}
+                role="radio" aria-checked={m === method}
+                className={m === method ? "primary" : ""}
+                onClick={() => { setMethod(m); if (m === "Kisti" && kRules) setKf(newKisti(kRules, due)); }}
+              >
+                {m === "Credit" ? "Credit" : m === "Kisti" ? "Installments" : m === "Mobile" ? "Mobile" : payLabel(m)}
+              </button>
+            ))}
+          </div>
+          {method === "Cash" && cart.length > 0 && due > 0 && (
+            <>
+              <div className="row">
+                {quick.map((x) => (
+                  <button key={x} onClick={() => setCash(String(x))}>
+                    {x === due ? "Exact" : tk(x)}
+                  </button>
+                ))}
+              </div>
+              <div className="spread">
+                Cash received
+                <input
+                  className="num"
+                  style={{ textAlign: "right", width: 120 }}
+                  inputMode="decimal"
+                  value={cash}
+                  onChange={(e) => setCash(e.target.value)}
+                />
+              </div>
+              {cash && (
+                <div
+                  className={"spread " + (change >= 0 ? "ok" : "err")}
+                  style={{ fontWeight: 600 }}
+                >
+                  {change >= 0 ? "Change to give" : "Short by"}{" "}
+                  <span>{tk(Math.abs(change))}</span>
+                </div>
+              )}
+            </>
+          )}
+          {kisti && due > 0 && <KistiPanel rules={kRules!} f={kisti} set={setKf} due={due} customer={customer!} />}
+          {kisti && kistiWhy && <div className="muted">{kistiWhy}</div>}
+          {method === "Credit" && customer && due > 0 && (
+            <>
+              <div className="spread">
+                Paid now in cash ({cur()})
+                <input
+                  className="num"
+                  style={{ textAlign: "right", width: 120 }}
+                  inputMode="decimal"
+                  value={cash}
+                  placeholder="0"
+                  onChange={(e) => setCash(e.target.value)}
+                />
+              </div>
+              <div className="spread warn-text" style={{ fontWeight: 600 }}>
+                On {customer.name}'s account <span>{tk(onCredit)}</span>
+              </div>
+              <div className="muted">
+                Owes now {tk(Number(customer.owes))}, limit{" "}
+                {Number(customer.credit_limit)
+                  ? tk(Number(customer.credit_limit))
+                  : "none"}
+              </div>
+            </>
+          )}
+          {err && <div className="err">{err}</div>}
+          <button
+            className="primary big"
+            style={{ marginTop: 8 }}
+            disabled={
+              !cart.length ||
+              (method === "Cash" && !(change >= 0)) ||
+              (method === "Credit" && Number(cash) > due) ||
+              (method === "Kisti" && (!kisti || !!kistiWhy))
+            }
+            onClick={() => pay()}
+          >
+            {ex
+              ? giveBack > 0
+                ? `Finish exchange, give back ${tk(giveBack)}`
+                : due > 0
+                  ? `Finish exchange, charge ${tk(due)}`
+                  : "Finish exchange"
+              : kisti
+                ? `Start installment plan: take ${tk(due - onCredit)} now`
+                : method === "Credit"
+                ? `Put ${tk(onCredit)} on account`
+                : `Charge ${tk(due)}`}{" "}
+            (F9)
+          </button>
+        </div>
+      </div>
+
+      {receipt && (
+        <ReceiptModal
+          sale={receipt}
+          refunded={refunded}
+          onClose={() => {
+            setReceipt(null);
+            search.current?.focus();
+          }}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,103 @@
+// The accounting engine: the only code that writes the books.
+// Other modules never build debits and credits; they call postDoc / voidDoc from ./postings with a document id.
+import type { Db } from '../stock.js';
+import { fail, fmtMoney } from '../util.js';
+
+// amount in paisa: + debit, − credit. party marks whose due it is (customer or supplier sub-ledger).
+export type Line = { code?: string; accountId?: number; amount: number; party?: { type: 'customer' | 'supplier'; id: number }; dept?: number | null };
+export type Entry = { docType: string; docId: number; docNo: string; date: string; memo?: string; by?: string; lines: Line[] };
+
+export const CASH_DRAWER = '1000';
+
+export const accountId = async (c: Db, code: string): Promise<number> =>
+  (await c.query('SELECT id FROM ledger_accounts WHERE code = $1', [code])).rows[0]?.id ?? fail(500, `Account ${code} is missing`);
+
+// Where till payments of a method land (Cash → drawer, Mobile → bKash, Card → card machine).
+export const payAccount = async (c: Db, method: string): Promise<number> =>
+  (await c.query('SELECT id FROM ledger_accounts WHERE pay_method = $1', [method])).rows[0]?.id ?? fail(500, `No account takes ${method} payments`);
+
+// Supplier payment methods: cash from the drawer, bank and cheques from the first bank, mobile from bKash.
+export const methodAccount = async (c: Db, method: string, chosen?: number | null): Promise<number> => {
+  if (chosen) return chosen;
+  if (method === 'cash') return accountId(c, CASH_DRAWER);
+  if (method === 'mobile') return payAccount(c, 'Mobile');
+  return (await c.query(`SELECT id FROM ledger_accounts WHERE money_type = 'bank' AND is_active ORDER BY code LIMIT 1`)).rows[0]?.id ?? fail(400, 'Add a bank account first');
+};
+
+export const moneyAccount = async (c: Db, id: number) => {
+  const a = (await c.query('SELECT * FROM ledger_accounts WHERE id = $1', [id])).rows[0];
+  if (!a?.money_type) fail(400, 'Choose a cash, bank, mobile wallet or card account');
+  if (!a.is_active) fail(400, `${a.name} is not in use`);
+  return a as { id: number; code: string; name: string; money_type: string };
+};
+
+export async function balance(c: Db, o: { accountId: number; party?: { type: string; id: number } }) {
+  const r = await c.query(`SELECT COALESCE(round(sum(debit - credit) * 100), 0)::bigint AS b FROM journal_lines
+    WHERE account_id = $1 AND ($2::text IS NULL OR (party_type = $2 AND party_id = $3))`, [o.accountId, o.party?.type ?? null, o.party?.id ?? null]);
+  return Number(r.rows[0].b); // paisa
+}
+
+export const customerBalance = async (c: Db, customerId: number) =>
+  balance(c, { accountId: await accountId(c, '1500'), party: { type: 'customer', id: customerId } });
+
+// Cash may only move through the drawer while today's drawer is open (shop rule, on by default).
+async function drawerGuard(c: Db) {
+  const s = (await c.query('SELECT drawer_required FROM shop_settings')).rows[0];
+  if (!s?.drawer_required) return;
+  const open = (await c.query('SELECT opened_at::date = current_date AS today FROM drawer_sessions WHERE closed_at IS NULL')).rows[0];
+  if (!open) fail(409, "The cash drawer is closed. Open today's cash first (Accounts → Today's cash)");
+  if (!open.today) fail(409, "Yesterday's cash drawer was not closed. Close it first (Accounts → Today's cash)");
+}
+
+export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: number } = {}) {
+  const merged = new Map<string, { accountId: number; amount: number; party?: Line['party']; dept?: number | null }>();
+  for (const l of e.lines) {
+    if (!l.amount) continue;
+    const aid = l.accountId ?? await accountId(c, l.code!);
+    const key = `${aid}:${l.party?.type ?? ''}:${l.party?.id ?? ''}:${l.dept ?? ''}`;
+    const m = merged.get(key);
+    if (m) m.amount += l.amount; else merged.set(key, { accountId: aid, amount: l.amount, party: l.party, dept: l.dept ?? null });
+  }
+  const lines = [...merged.values()].filter((l) => l.amount !== 0);
+  if (!lines.length) return null;
+  const sum = lines.reduce((t, l) => t + l.amount, 0);
+  if (sum !== 0) throw new Error(`${e.docNo} does not balance: off by ${sum / 100}`);
+  if (o.guard !== false) {
+    // B6: a closed month is final. Every document goes through here, so none can slip past the lock.
+    const lock = (await c.query(`SELECT books_locked_to::text AS d FROM shop_settings`)).rows[0]?.d as string | null;
+    if (lock && e.date <= lock) {
+      const m = new Date(`${e.date}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+      fail(409, `${m} is closed (books locked to ${lock}). Use today's date, or reopen the month in Setup → Close month`);
+    }
+    const drawer = await accountId(c, CASH_DRAWER);
+    if (lines.some((l) => l.accountId === drawer)) await drawerGuard(c);
+    // Cash, bKash/Nagad and the card machine can't go below zero: you can't hand out notes or send money you don't have. A bank may overdraw.
+    for (const l of lines.filter((x) => x.amount < 0)) {
+      const a = (await c.query(`SELECT name, money_type FROM ledger_accounts WHERE id = $1`, [l.accountId])).rows[0];
+      if (!a.money_type || a.money_type === 'bank') continue;
+      const has = await balance(c, { accountId: l.accountId });
+      if (has + l.amount < 0) fail(400, `${a.name} holds only ${fmtMoney(has / 100)}; it cannot pay ${fmtMoney(-l.amount / 100)}`);
+    }
+  }
+  const entry = (await c.query(`INSERT INTO journal_entries (entry_date, doc_type, doc_id, doc_no, memo, reverses_id, prepared_by)
+    VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [e.date, e.docType, e.docId, e.docNo, e.memo ?? '', o.reverses ?? null, e.by ?? ''])).rows[0].id;
+  // One statement for all lines, so the balance check also holds outside a transaction.
+  await c.query(`INSERT INTO journal_lines (entry_id, account_id, debit, credit, party_type, party_id, dept_id)
+    SELECT $1, a, d / 100.0, cr / 100.0, pt, pi, dp FROM unnest($2::bigint[], $3::bigint[], $4::bigint[], $5::text[], $6::bigint[], $7::bigint[]) AS t(a, d, cr, pt, pi, dp)`,
+    [entry, lines.map((l) => l.accountId), lines.map((l) => Math.max(l.amount, 0)), lines.map((l) => Math.max(-l.amount, 0)),
+      lines.map((l) => l.party?.type ?? null), lines.map((l) => l.party?.id ?? null), lines.map((l) => l.dept ?? null)]);
+  return entry as number;
+}
+
+// Cancelling a document: the mirror of each of its entries, dated the day of the cancellation.
+export async function reverse(c: Db, docType: string, docId: number, o: { date?: string; by?: string; guard?: boolean } = {}) {
+  const entries = (await c.query(`SELECT e.* FROM journal_entries e WHERE e.doc_type = $1 AND e.doc_id = $2 AND e.reverses_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id) ORDER BY e.id`, [docType, docId])).rows;
+  for (const e of entries) {
+    const lines = (await c.query(`SELECT account_id, round((credit - debit) * 100)::bigint AS amount, party_type, party_id, dept_id FROM journal_lines WHERE entry_id = $1`, [e.id])).rows;
+    await post(c, { docType, docId, docNo: e.doc_no, date: o.date ?? (await c.query('SELECT current_date::text AS d')).rows[0].d,
+      memo: `Cancelled: ${e.memo}`.slice(0, 200), by: o.by,
+      lines: lines.map((l) => ({ accountId: l.account_id, amount: Number(l.amount), party: l.party_type ? { type: l.party_type, id: l.party_id } : undefined, dept: l.dept_id })) },
+    { guard: o.guard, reverses: e.id });
+  }
+}

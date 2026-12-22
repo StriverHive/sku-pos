@@ -1,0 +1,26 @@
+{
+  "name": "@sku-pos/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "start:api": "tsx --env-file=.env src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:setup": "tsx --env-file=.env src/migrate.ts --seed",
+    "db:reset": "tsx --env-file=.env src/migrate.ts --fresh --seed",
+    "test": "tsx --env-file=.env --test src/app.test.ts"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.3"
+  }
+}

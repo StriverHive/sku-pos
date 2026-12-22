@@ -1,0 +1,1432 @@
+// Runs against a throwaway database: <DATABASE_URL name>_test, wiped and reseeded each run.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+
+const url = new URL(process.env.DATABASE_URL!);
+url.pathname += '_test';
+process.env.DATABASE_URL = url.toString();
+
+const { migrate } = await import('./migrate.js');
+const { app } = await import('./app.js');
+const { pool } = await import('./db.js');
+
+let base = '';
+let server: ReturnType<typeof app.listen>;
+let seededBooks: { ok: boolean; checks: { name: string; ok: boolean }[] };
+before(async () => {
+  await migrate(url.toString(), { fresh: true, seed: true });
+  server = app.listen(0);
+  base = `http://localhost:${(server.address() as { port: number }).port}/api`;
+  seededBooks = await (await fetch(`${base}/accounting/check`)).json();
+  // Cash for the tests that pay suppliers or refund customers in cash.
+  const drawer = (await (await fetch(`${base}/accounts?kind=money`)).json()).find((x: { code: string }) => x.code === '1000').id;
+  await fetch(`${base}/owner`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'in', account_id: drawer, amount: 500000 }) });
+});
+after(async () => { server.close(); await pool.end(); });
+
+const call = async (path: string, body?: unknown) => {
+  const r = await fetch(base + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return { status: r.status, body: r.status === 204 ? null : await r.json() };
+};
+const variant = async (sku: string) => (await call(`/variants?all=1&q=${sku}`)).body.find((v: { sku: string }) => v.sku === sku);
+
+test('seeded non-bank money accounts never end a day below zero', () => {
+  const check = seededBooks.checks.find((item) =>
+    item.name === 'No cash, mobile wallet or card account below zero on any day');
+  assert.equal(check?.ok, true, JSON.stringify(check));
+  assert.ok(seededBooks.ok, JSON.stringify(seededBooks.checks));
+});
+
+test('cartons and bottles share one stock counted in bottles', async () => {
+  const coke = await variant('XS-SFT-COKE-250ML');
+  const [bottle, carton] = coke.units;
+  const scanned = (await call(`/lookup/${carton.barcode}`)).body;
+  assert.equal(scanned.variant_unit_id, carton.id);
+  const start = coke.stock_quantity;
+
+  assert.equal((await call('/receipts', { lines: [{ variant_unit_id: carton.id, quantity: 10, unit_cost: 480, batches: [{ expiry: '2030-06', quantity: 10 }] }] })).status, 201);
+  assert.equal((await variant(coke.sku)).stock_quantity, start + 240);
+  // Weighted average: old bottles at their cost, 240 new ones at 480 ÷ 24 = Tk 20.
+  const avg = Math.round(((start * coke.cost_price + 240 * 20) / (start + 240)) * 10000) / 10000;
+  assert.equal((await variant(coke.sku)).cost_price, avg);
+
+  await call('/settings', { ...(await call('/settings')).body, vat_percent: 5 });
+  const sale = await call('/sales', { payment_method: 'Cash', cash_received: 1000,
+    lines: [{ variant_unit_id: carton.id, quantity: 1 }, { variant_unit_id: bottle.id, quantity: 1 }] });
+  assert.equal(sale.status, 201);
+  assert.equal(sale.body.subtotal, 595);
+  assert.equal(sale.body.vat, 29.75);
+  assert.equal(sale.body.total, 624.75);
+  assert.equal(sale.body.change_due, 375.25);
+  assert.equal(sale.body.lines.length, 2);
+  assert.match(sale.body.invoice_no, /^INV-\d{4}-\d{5}$/);
+  assert.equal((await call(`/sales/find/${Number(sale.body.invoice_no.slice(-5))}`)).body.id, sale.body.id);
+  assert.equal((await variant(coke.sku)).stock_quantity, start + 215);
+
+  assert.equal((await call(`/sales/${sale.body.id}/void`, {})).status, 204);
+  assert.equal((await variant(coke.sku)).stock_quantity, start + 240);
+  assert.equal((await call(`/sales/${sale.body.id}/void`, {})).status, 409);
+});
+
+test('cannot sell more than in stock, and nothing changes', async () => {
+  const shoe = await variant('XS-SNKR-AR01-WHT-41');
+  const r = await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: shoe.units[0].id, quantity: shoe.stock_quantity + 1 }] });
+  assert.equal(r.status, 409);
+  assert.equal((await variant(shoe.sku)).stock_quantity, shoe.stock_quantity);
+});
+
+test('product creation builds SKUs and enforces the rules', async () => {
+  const attrs = (await call('/attributes')).body;
+  const cats = (await call('/categories')).body;
+  const sneakers = cats.find((c: { code: string }) => c.code === 'SNKR').id;
+  const val = (a: string, v: string) => attrs.find((x: { name: string }) => x.name === a).values.find((x: { value: string }) => x.value === v).id;
+  const pairUnit = (await call('/units')).body.find((u: { name: string }) => u.name === 'Pair').id;
+  const pair = { unit_id: pairUnit, quantity: 1, selling_price: 2600 };
+  const ok = await call('/products', { category_id: sneakers, name: 'Trail', model_code: 'TR9', variants: [
+    { value_ids: [val('Size', '42'), val('Color', 'Black')], cost_price: 1900, units: [pair] },
+    { value_ids: [val('Color', 'White'), val('Size', '42')], cost_price: 1900, units: [pair] },
+  ] });
+  assert.equal(ok.status, 201);
+  assert.equal((await variant('XS-SNKR-TR9-BLK-42')).stock_quantity, 0);
+
+  const bad = (variants: unknown[], category_id = sneakers) => call('/products', { category_id, name: 'X', model_code: 'X9', variants });
+  const footwear = cats.find((c: { code: string }) => c.code === 'MSH').id;
+  assert.equal((await bad([{ value_ids: [], cost_price: 1, units: [pair] }], footwear)).status, 409); // not deepest category
+  assert.equal((await bad([{ value_ids: [val('Size', '41')], cost_price: 1, units: [pair] },
+    { value_ids: [val('Size', '41')], cost_price: 1, units: [pair] }])).status, 400); // same combo twice
+  assert.equal((await bad([{ value_ids: [val('Size', '41')], cost_price: 1, units: [pair] },
+    { value_ids: [val('Color', 'White')], cost_price: 1, units: [pair] }])).status, 400); // different attributes
+  assert.equal((await bad([{ value_ids: [], cost_price: 1, units: [{ ...pair, quantity: 6 }] }])).status, 400); // no base unit
+  assert.equal((await call('/variants?all=1&q=X9')).body.length, 0); // rolled back
+});
+
+test('editing a variant changes price but not the SKU; inactive items cannot be scanned', async () => {
+  const v = await variant('XS-CHG-ANK20W');
+  assert.equal((await call(`/variants/${v.id}`, { units: [{ id: v.units[0].id, selling_price: 1490 }], reorder_level: 7 })).status, 204);
+  const after = await variant(v.sku);
+  assert.equal(after.units[0].selling_price, 1490);
+  assert.equal(after.reorder_level, 7);
+  await call(`/variants/${v.id}`, { is_active: false });
+  assert.equal((await call(`/lookup/${v.sku}`)).status, 404);
+});
+
+test('dashboard reports a week of sales and low stock', async () => {
+  const d = (await call('/dashboard')).body;
+  assert.equal(d.days.length, 7);
+  assert.ok(d.days.slice(0, 6).every((x: { sales: number }) => x.sales > 0));
+  assert.ok(d.top.length > 0 && d.stock.value > 0);
+  assert.ok(d.low.every((v: { stock_quantity: number; reorder_level: number }) => v.stock_quantity <= v.reorder_level));
+});
+
+test('returns refund what was paid, restock, and cannot exceed what was sold', async () => {
+  const shirt = await variant('XS-TSH-CREW-BLK-L');
+  const start = shirt.stock_quantity;
+  const sale = (await call('/sales', { payment_method: 'Card', discount: 90, lines: [{ variant_unit_id: shirt.units[0].id, quantity: 2 }] })).body;
+  const line = sale.lines[0].id;
+
+  // VAT was set to 5% above: (900 − 90) × 1.05 = 850.50 for 2 shirts, so one is worth 425.25.
+  const r = await call('/returns', { sale_id: sale.id, refund_method: 'Cash', reason: 'Too small', lines: [{ sale_line_id: line, quantity: 1 }] });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.return.amount, 425.25);
+  assert.equal(r.body.return.refund_amount, 425.25);
+  assert.equal((await variant(shirt.sku)).stock_quantity, start - 1);
+
+  // Damaged item: money back, but it does not go back on the shelf.
+  await call('/returns', { sale_id: sale.id, lines: [{ sale_line_id: line, quantity: 1, restock: false }] });
+  assert.equal((await variant(shirt.sku)).stock_quantity, start - 1);
+  assert.equal((await call('/returns', { sale_id: sale.id, lines: [{ sale_line_id: line, quantity: 1 }] })).status, 400);
+  assert.equal((await call(`/sales/${sale.id}/void`, {})).status, 409);
+});
+
+test('exchange: returned goods pay for the new bill; customer pays or gets back the difference', async () => {
+  const m = await variant('XS-TSH-CREW-NVY-M');
+  const polo = await variant('XS-TSH-POLO-NVY-L');
+  await call('/settings', { ...(await call('/settings')).body, vat_percent: 0 });
+  const sale = (await call('/sales', { payment_method: 'Cash', cash_received: 450, lines: [{ variant_unit_id: m.units[0].id, quantity: 1 }] })).body;
+
+  // Swap a Tk 450 T-shirt for a Tk 850 polo: customer pays 400 more.
+  const up = await call('/returns', { sale_id: sale.id, lines: [{ sale_line_id: sale.lines[0].id, quantity: 1 }],
+    exchange: { payment_method: 'Cash', cash_received: 500, lines: [{ variant_unit_id: polo.units[0].id, quantity: 1 }] } });
+  assert.equal(up.status, 201);
+  assert.equal(up.body.exchange_sale.total, 850);
+  assert.equal(up.body.exchange_sale.credit, 450);
+  assert.equal(up.body.exchange_sale.change_due, 100);
+  assert.equal(up.body.return.refund_amount, 0);
+  assert.equal((await variant(m.sku)).stock_quantity, m.stock_quantity);
+  assert.equal((await variant(polo.sku)).stock_quantity, polo.stock_quantity - 1);
+
+  // Swap the 850 polo for a 450 T-shirt: shop gives 400 back.
+  const down = await call('/returns', { sale_id: up.body.exchange_sale.id, refund_method: 'Cash', lines: [{ sale_line_id: up.body.exchange_sale.lines[0].id, quantity: 1 }],
+    exchange: { payment_method: 'Cash', lines: [{ variant_unit_id: m.units[0].id, quantity: 1 }] } });
+  assert.equal(down.status, 201);
+  assert.equal(down.body.return.refund_amount, 400);
+  assert.equal(down.body.exchange_sale.credit, 450);
+});
+
+test('weighted average cost: 100 at Tk 20 + 100 at Tk 22 = Tk 21; cancelling a delivery undoes it', async () => {
+  const v = await variant('XS-SNKR-TR9-BLK-42'); // made in an earlier test, no stock yet
+  const pair = v.units[0].id;
+  await call('/receipts', { lines: [{ variant_unit_id: pair, quantity: 100, unit_cost: 20 }] });
+  const second = (await call('/receipts', { lines: [{ variant_unit_id: pair, quantity: 100, unit_cost: 22 }] })).body;
+  assert.match(second.grn_no, /^GRN-\d{4}-\d{5}$/);
+  assert.equal((await variant(v.sku)).cost_price, 21);
+
+  assert.equal((await call(`/receipts/${second.id}/void`, {})).status, 204);
+  const after = await variant(v.sku);
+  assert.equal(after.stock_quantity, 100);
+  assert.equal(after.cost_price, 20);
+  assert.equal((await call(`/receipts/${second.id}/void`, {})).status, 409);
+
+  // A delivery whose stock was already sold cannot be cancelled.
+  const third = (await call('/receipts', { lines: [{ variant_unit_id: pair, quantity: 5, unit_cost: 20 }] })).body;
+  await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: pair, quantity: 104 }] });
+  assert.equal((await call(`/receipts/${third.id}/void`, {})).status, 409);
+});
+
+test('stock adjustment posts the difference between the shelf count and the system', async () => {
+  const v = await variant('XS-CHG-MI33W');
+  const r = await call('/adjustments', { reason: 'Lost / stolen', lines: [{ variant_id: v.id, counted: v.stock_quantity - 2 }] });
+  assert.equal(r.status, 201);
+  assert.match(r.body.adj_no, /^ADJ-\d{4}-\d{5}$/);
+  assert.equal((await variant(v.sku)).stock_quantity, v.stock_quantity - 2);
+  const h = (await call(`/variants/${v.id}/movements`)).body;
+  assert.equal(h[0].change, -2);
+  assert.equal(h[0].reason, 'adjustment');
+  assert.equal(h[0].doc_no, r.body.adj_no);
+  assert.equal((await call('/adjustments', { reason: 'Found', lines: [{ variant_id: v.id, counted: v.stock_quantity - 2 }] })).status, 400);
+});
+
+test('stock history explains every stock number and cannot be edited', async () => {
+  const bad = (await pool.query(`
+    SELECT v.sku FROM variants v
+    LEFT JOIN LATERAL (SELECT balance_after FROM stock_movements m WHERE m.variant_id = v.id ORDER BY id DESC LIMIT 1) last ON true
+    WHERE v.stock_quantity <> COALESCE(last.balance_after, 0)
+       OR v.stock_quantity <> COALESCE((SELECT sum(change) FROM stock_movements m WHERE m.variant_id = v.id), 0)`)).rows;
+  assert.deepEqual(bad, []);
+  await assert.rejects(pool.query('UPDATE stock_movements SET change = 999 WHERE id = 1'), /cannot be changed/);
+  await assert.rejects(pool.query('DELETE FROM stock_movements WHERE id = 1'), /cannot be changed/);
+});
+
+// ---------- purchasing ----------
+const setRule = async (over_receipt_rule: string, over_receipt_limit_pct = 10) =>
+  call('/settings', { ...(await call('/settings')).body, over_receipt_rule, over_receipt_limit_pct });
+
+test('purchase order: draft → sent → partly received (missing + damaged) → over-delivery needs a yes → received', async () => {
+  const coke = await variant('XS-SFT-COKE-500ML');
+  const carton = coke.units[1];
+  const sup = (await call('/suppliers')).body[0].id;
+  const po = (await call('/purchase-orders', { supplier_id: sup, lines: [{ variant_unit_id: carton.id, quantity: 20, unit_price: 816 }] })).body;
+  assert.equal(po.status, 'draft');
+  assert.match(po.po_no, /^PO-\d{4}-\d{5}$/);
+  const line = po.lines[0].id;
+  assert.equal((await call(`/purchase-orders/${po.id}/receive`, { lines: [{ po_line_id: line, accepted: 1 }] })).status, 409); // draft
+  assert.equal((await call(`/purchase-orders/${po.id}/send`, {})).body.status, 'sent');
+  assert.equal((await call(`/purchase-orders/${po.id}`, { supplier_id: sup, lines: [] })).status, 400);
+
+  // 17 arrived: 2 crushed, 15 accepted; 3 never came.
+  const start = coke.stock_quantity;
+  const g1 = await call(`/purchase-orders/${po.id}/receive`, { challan_no: 'CH-1', lines: [{ po_line_id: line, accepted: 15, rejected: 2, reject_reason: 'Crushed', batches: [{ expiry: '2030-03', quantity: 15 }] }] });
+  assert.equal(g1.status, 201);
+  assert.equal(g1.body.po.status, 'partial');
+  assert.equal(g1.body.po.lines[0].received_qty, 15);
+  assert.equal(g1.body.po.lines[0].rejected_qty, 2);
+  assert.equal((await variant(coke.sku)).stock_quantity, start + 15 * 24);
+
+  // 5 still due, 7 arrive: shop rule "warn" asks first.
+  await setRule('warn');
+  const ask = await call(`/purchase-orders/${po.id}/receive`, { lines: [{ po_line_id: line, accepted: 7, unit_cost: 840, batches: [{ expiry: '2030-06', quantity: 7 }] }] });
+  assert.equal(ask.status, 409);
+  assert.equal(ask.body.confirm, true);
+  assert.equal(ask.body.over[0].extra, 2);
+  assert.equal((await variant(coke.sku)).stock_quantity, start + 15 * 24); // nothing posted
+  const g2 = await call(`/purchase-orders/${po.id}/receive`, { confirm_over: true, confirm_price: true, lines: [{ po_line_id: line, accepted: 7, unit_cost: 840, batches: [{ expiry: '2030-06', quantity: 7 }] }] });
+  assert.equal(g2.body.po.status, 'received');
+  assert.equal(g2.body.po.lines[0].received_qty, 22);
+  assert.equal((await call(`/receipts/${g2.body.receipt.id}`)).body.lines[0].ordered_price, 816); // price difference visible
+  assert.equal((await call(`/purchase-orders/${po.id}/cancel`, {})).status, 409);
+
+  // Cancelling the second delivery puts the order back to partly received.
+  assert.equal((await call(`/receipts/${g2.body.receipt.id}/void`, {})).status, 204);
+  assert.equal((await call(`/purchase-orders/${po.id}`)).body.status, 'partial');
+  assert.equal((await call(`/purchase-orders/${po.id}/close`, { reason: 'Rest not coming' })).body.status, 'closed');
+  assert.equal((await call(`/purchase-orders/${po.id}/receive`, { lines: [{ po_line_id: line, accepted: 1 }] })).status, 409);
+});
+
+test('over-delivery rules: block, and allow up to a %', async () => {
+  const v = await variant('XS-CHG-ANK20W');
+  const sup = (await call('/suppliers')).body[0].id;
+  const mk = async () => (await call('/purchase-orders', { supplier_id: sup, send: true, lines: [{ variant_unit_id: v.units[0].id, quantity: 10, unit_price: 1150 }] })).body;
+
+  await setRule('block');
+  const a = await mk();
+  const r = await call(`/purchase-orders/${a.id}/receive`, { confirm_over: true, lines: [{ po_line_id: a.lines[0].id, accepted: 11 }] });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.rule, 'block');
+
+  await setRule('limit', 10);
+  const b = await mk();
+  assert.equal((await call(`/purchase-orders/${b.id}/receive`, { lines: [{ po_line_id: b.lines[0].id, accepted: 11 }] })).status, 201); // 10% over: fine
+  const c = await mk();
+  assert.equal((await call(`/purchase-orders/${c.id}/receive`, { lines: [{ po_line_id: c.lines[0].id, accepted: 12 }] })).body.confirm, true); // 20%: ask
+  await setRule('warn');
+  assert.equal((await call(`/purchase-orders/${a.id}/cancel`, {})).body.status, 'cancelled');
+});
+
+test('quick purchase makes an order and a receipt at once; low-stock suggestions skip what is already on order', async () => {
+  const v = await variant('XS-CHP-BPC');
+  const q = await call('/quick-purchases', { bill_no: 'cash memo', lines: [{ variant_unit_id: v.units[0].id, quantity: 12, unit_cost: 17, batches: [{ expiry: '2030-06', quantity: 12 }] }] });
+  assert.equal(q.status, 201);
+  assert.match(q.body.grn_no, /^GRN-/);
+  assert.equal((await variant(v.sku)).stock_quantity, v.stock_quantity + 12);
+  assert.equal((await call(`/receipts/${q.body.id}`)).body.is_quick, true);
+  assert.equal((await call(`/receipts/${q.body.id}/void`, {})).status, 204);
+  assert.equal((await variant(v.sku)).stock_quantity, v.stock_quantity);
+
+  // Make something low, check it is suggested for its supplier, order it, and it is no longer suggested.
+  // (an item not tracked by batch and not already on an open order: try a few)
+  type V = { id: number; sku: string; supplier_id: number | null; track_batch: boolean; stock_quantity: number; reorder_level: number };
+  const pool2 = ((await call('/variants?all=1')).body as V[]).filter((x) => !x.track_batch && x.supplier_id && x.stock_quantity > x.reorder_level);
+  let t: V | undefined, s1: { supplier: string; supplier_id: number; quantity: number; variant_unit_id: number; unit_price: number } | undefined;
+  for (const x of pool2) {
+    await call('/adjustments', { reason: 'Count correction', lines: [{ variant_id: x.id, counted: 0 }] });
+    s1 = (await call('/purchase-orders/suggest')).body.find((y: { sku: string }) => y.sku === x.sku);
+    if (s1) { t = x; break; }
+  }
+  t = t!;
+  assert.ok(s1 && s1.supplier && s1.quantity > 0);
+  await call('/purchase-orders', { supplier_id: s1.supplier_id, lines: [{ variant_unit_id: s1.variant_unit_id, quantity: s1.quantity, unit_price: s1.unit_price }] });
+  assert.equal((await call('/purchase-orders/suggest')).body.some((x: { sku: string }) => x.sku === t.sku), false);
+});
+
+test('supplier money: bill with 3-way check, pay oldest first, return goods with a debit note, statement adds up', async () => {
+  const sup = (await call('/suppliers', { name: 'Test Supplier Ltd', phone: '01800-000000' })).body.id;
+  const v = await variant('XS-CHG-ANK20W');
+  const po = (await call('/purchase-orders', { supplier_id: sup, send: true, lines: [{ variant_unit_id: v.units[0].id, quantity: 10, unit_price: 1000 }] })).body;
+  const g = (await call(`/purchase-orders/${po.id}/receive`, { lines: [{ po_line_id: po.lines[0].id, accepted: 8, rejected: 2, reject_reason: 'Broken' }] })).body.receipt;
+  const un = (await call(`/suppliers/${sup}/unbilled`)).body;
+  assert.equal(un.length, 1);
+  assert.equal(un[0].value, 8000); // only what was accepted, at the order price
+
+  // They bill for 10: the check refuses until someone confirms with a note.
+  const bill = { supplier_id: sup, supplier_ref: 'INV-55', bill_date: '2026-12-01', due_date: '2026-12-10', amount: 10000, receipt_ids: [g.id] };
+  const ask = await call('/supplier-bills', bill);
+  assert.equal(ask.status, 409);
+  assert.equal(ask.body.diff, 2000);
+  assert.equal((await call('/supplier-bills', { ...bill, confirm_diff: true })).status, 400); // note required
+  const b1 = await call('/supplier-bills', { ...bill, amount: 8000 });
+  assert.equal(b1.status, 201);
+  assert.equal((await call('/supplier-bills', { ...bill, amount: 8000 })).status, 409); // delivery already billed
+  assert.equal((await call(`/receipts/${g.id}/void`, {})).status, 409); // billed delivery cannot be cancelled
+
+  // Pay 5000 by bKash: the bill is part paid.
+  assert.equal((await call('/supplier-payments', { supplier_id: sup, amount: 5000, method: 'mobile' })).status, 400); // needs the transaction ID
+  assert.equal((await call('/supplier-payments', { supplier_id: sup, amount: 5000, method: 'mobile', reference: 'TX1' })).status, 201);
+  const open = (await call(`/supplier-bills?supplier_id=${sup}`)).body;
+  assert.equal(open[0].status, 'part');
+  assert.equal(open[0].due, 3000);
+  assert.equal(open[0].overdue, true);
+
+  // Send 2 back at Tk 1000: stock goes down, we owe 1000.
+  const before = (await variant(v.sku)).stock_quantity;
+  const dn = await call('/supplier-returns', { supplier_id: sup, reason: 'Faulty', lines: [{ variant_unit_id: v.units[0].id, quantity: 2, unit_price: 1000 }] });
+  assert.equal(dn.status, 201);
+  assert.match(dn.body.dn_no, /^DN-/);
+  assert.equal((await variant(v.sku)).stock_quantity, before - 2);
+
+  const st = (await call(`/suppliers/${sup}/statement`)).body;
+  assert.equal(st.balance, 1000);
+  assert.deepEqual(st.lines.map((l: { balance: number }) => l.balance), [8000, 3000, 1000]);
+  assert.equal((await call('/payables')).body.find((s: { id: number }) => s.id === sup).balance, 1000);
+
+  // Cancelling the bill: the delivery is unbilled again, and what was paid on it stays with the supplier as an advance.
+  assert.equal((await call(`/supplier-bills/${b1.body.id}/void`, {})).status, 204);
+  assert.equal((await call(`/suppliers/${sup}/unbilled`)).body.length, 1);
+  assert.equal((await call(`/suppliers/${sup}/statement`)).body.balance, -7000);
+});
+
+test('advances: pay before the bill, the next bill uses it, the supplier refunds the rest; a debit note can be cancelled', async () => {
+  const sup = (await call('/suppliers', { name: 'Advance Phones Ltd' })).body.id;
+  const v = await variant('XS-CHG-ANK20W');
+  const po = (await call('/purchase-orders', { supplier_id: sup, send: true, lines: [{ variant_unit_id: v.units[0].id, quantity: 5, unit_price: 1000 }] })).body;
+
+  // 8000 paid up front against the order: the supplier now holds 8000 of ours.
+  assert.equal((await call('/supplier-payments', { supplier_id: sup, amount: 8000, method: 'cash', po_id: po.id })).status, 201);
+  assert.equal((await call(`/purchase-orders/${po.id}`)).body.advance, 8000);
+  assert.equal((await call('/payables')).body.find((s: { id: number }) => s.id === sup).advance, 8000);
+
+  // Goods come, the 5000 bill is paid at once from the advance; 3000 is left.
+  const g = (await call(`/purchase-orders/${po.id}/receive`, { lines: [{ po_line_id: po.lines[0].id, accepted: 5 }] })).body.receipt;
+  await call('/supplier-bills', { supplier_id: sup, bill_date: '2026-12-01', due_date: '2026-12-05', amount: 5000, receipt_ids: [g.id] });
+  const bill = (await call(`/supplier-bills?status=all&supplier_id=${sup}`)).body[0];
+  assert.equal(bill.status, 'paid');
+  assert.equal(bill.overdue, false);
+
+  // Return 1 charger at 1000: credit grows to 4000. They refund 2500; asking for more than they hold is refused.
+  const stock = (await variant(v.sku)).stock_quantity;
+  const dn = (await call('/supplier-returns', { supplier_id: sup, reason: 'Faulty', lines: [{ variant_unit_id: v.units[0].id, quantity: 1, unit_price: 1000 }] })).body;
+  assert.equal((await call(`/suppliers/${sup}/statement`)).body.balance, -4000);
+  assert.equal((await call('/supplier-refunds', { supplier_id: sup, amount: 4001, method: 'cash' })).status, 400);
+  const rf = await call('/supplier-refunds', { supplier_id: sup, amount: 2500, method: 'bank', reference: 'TT 9' });
+  assert.equal(rf.status, 201);
+  assert.match(rf.body.rf_no, /^RF-/);
+  assert.equal((await call(`/suppliers/${sup}/statement`)).body.balance, -1500);
+
+  // Cancel the debit note: the charger is back in stock and its 1000 credit is gone (supplier now holds 500).
+  assert.equal((await call(`/supplier-returns/${dn.id}/void`, {})).status, 400); // reason needed
+  assert.equal((await call(`/supplier-returns/${dn.id}/void`, { reason: 'Supplier refused the return' })).status, 204);
+  assert.equal((await variant(v.sku)).stock_quantity, stock);
+  assert.equal((await call(`/suppliers/${sup}/statement`)).body.balance, -500);
+  assert.equal((await call(`/supplier-returns/${dn.id}/void`, { reason: 'again' })).status, 409);
+  const moves = (await call(`/variants/${v.id}/movements`)).body.slice(0, 2).map((m: { reason: string }) => m.reason);
+  assert.deepEqual(moves, ['supplier_return_void', 'supplier_return']);
+
+  // A second return, then a refund that uses its credit: cancelling that return is refused until the refund is cancelled.
+  const dn2 = (await call('/supplier-returns', { supplier_id: sup, reason: 'Faulty', lines: [{ variant_unit_id: v.units[0].id, quantity: 1, unit_price: 1000 }] })).body;
+  const rf2 = (await call('/supplier-refunds', { supplier_id: sup, amount: 1500, method: 'cash' })).body;
+  assert.equal((await call(`/supplier-returns/${dn2.id}/void`, { reason: 'mistake' })).status, 409);
+  assert.equal((await call(`/supplier-refunds/${rf2.id}/void`, {})).status, 204);
+  assert.equal((await call(`/supplier-returns/${dn2.id}/void`, { reason: 'mistake' })).status, 204);
+});
+
+test('batches: FEFO split, returns, voids, expired rule, write-off, price check, unknown stock', async () => {
+  const cats = (await call('/categories')).body;
+  const oilCat = cats.find((c: { code: string }) => c.code === 'OIL').id;
+  const bottle = (await call('/units')).body.find((u: { name: string }) => u.name === 'Bottle').id;
+  const made = await call('/products', { category_id: oilCat, name: 'Test Oil', model_code: 'TSTB', track_batch: true,
+    variants: [{ value_ids: [], cost_price: 100, units: [{ unit_id: bottle, quantity: 1, selling_price: 130 }] }] });
+  assert.equal(made.status, 201);
+  const find = async () => (await call('/variants?all=1&q=TSTB')).body[0];
+  const v = await find();
+  const unit = v.units[0].id;
+  const buy = (batches: unknown, extra = {}) => call('/quick-purchases', { lines: [{ variant_unit_id: unit, quantity: 5, unit_cost: 100, batches }], ...extra });
+
+  assert.equal((await buy(undefined)).status, 400); // tracked: batches required
+  assert.equal((await buy([{ expiry: '2020-01-01', quantity: 5 }])).status, 400); // already expired
+  assert.equal((await buy([{ expiry: '2031-01', quantity: 4 }])).status, 400); // 4 ≠ 5
+  assert.equal((await buy([{ expiry: '2031-01', quantity: 5 }])).status, 201);
+  assert.equal((await buy([{ expiry: '2030-03', quantity: 3 }, { expiry: '2031-01', quantity: 2 }])).status, 201);
+  let b = (await find()).batches;
+  assert.equal(b.length, 3);
+  assert.equal(b[0].expiry_date.slice(0, 10), '2030-03-31'); // month only = last day of the month
+
+  // Sell 5: the 3 that expire first, then 2 from the next batch, on one receipt line.
+  const sale = (await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: unit, quantity: 5 }] })).body;
+  assert.equal(sale.lines.length, 1);
+  b = (await find()).batches;
+  assert.equal(b.length, 2);
+  assert.equal(b.reduce((t: number, x: { quantity: number }) => t + x.quantity, 0), 5);
+  const split = (await pool.query('SELECT quantity FROM sale_line_batches WHERE sale_line_id = $1 ORDER BY quantity DESC', [sale.lines[0].id])).rows.map((r) => r.quantity);
+  assert.deepEqual(split, [3, 2]);
+
+  // A return goes back into a batch it came from; a void restores every batch.
+  await call('/returns', { sale_id: sale.id, refund_method: 'Card', lines: [{ sale_line_id: sale.lines[0].id, quantity: 1 }] });
+  assert.equal((await find()).stock_quantity, 6);
+  const s2 = (await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: unit, quantity: 4 }] })).body;
+  assert.equal((await call(`/sales/${s2.id}/void`, {})).status, 204);
+  assert.equal((await find()).stock_quantity, 6);
+
+  // Everything left expires: blocked by default; Warn asks first.
+  await pool.query(`UPDATE batches SET expiry_date = current_date - 1 WHERE variant_id = $1`, [v.id]);
+  const sell = (extra = {}) => call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: unit, quantity: 1 }], ...extra });
+  const blocked = await sell();
+  assert.equal(blocked.status, 409);
+  assert.notEqual(blocked.body.confirm, true);
+  const settings = (await call('/settings')).body;
+  await call('/settings', { ...settings, expired_sale_rule: 'warn' });
+  assert.equal((await sell()).body.confirm, true);
+  assert.equal((await sell({ confirm_expired: true })).status, 201);
+  await call('/settings', { ...settings, expired_sale_rule: 'block' });
+
+  // Write the expired batches off, batch by batch.
+  b = (await find()).batches;
+  assert.equal((await call('/adjustments', { reason: 'Expired', lines: b.map((x: { id: number }) => ({ variant_id: v.id, batch_id: x.id, counted: 0 })) })).status, 201);
+  assert.equal((await find()).stock_quantity, 0);
+
+  // Cost goes up 100 → 125 with price 130: margin 3.8% < 10%, so the price check asks.
+  const dear = { lines: [{ variant_unit_id: unit, quantity: 2, unit_cost: 125, batches: [{ expiry: '2031-06', quantity: 2 }] }] };
+  const ask = await call('/quick-purchases', dear);
+  assert.equal(ask.status, 409);
+  assert.equal(ask.body.price_check[0].suggested, Math.ceil(125 / (1 - 30 / 130)));
+  assert.equal((await call('/quick-purchases', { ...dear, confirm_price: true, prices: [{ variant_unit_id: unit, selling_price: 165 }] })).status, 201);
+  assert.equal((await find()).units[0].selling_price, 165);
+  assert.ok((await call(`/variants/${v.id}/prices`)).body.length > 0);
+
+  // Switching tracking on for old stock makes an "expiry unknown" batch, which can be dated later.
+  const shirt = await variant('XS-TSH-CREW-BLK-M');
+  const pid = (await pool.query('SELECT product_id FROM variants WHERE id = $1', [shirt.id])).rows[0].product_id;
+  assert.equal((await call(`/products/${pid}`, { track_batch: true })).status, 200);
+  const unknown = (await variant(shirt.sku)).batches[0];
+  assert.equal(unknown.expiry_date, null);
+  assert.equal(unknown.quantity, shirt.stock_quantity);
+  assert.equal((await call(`/batches/${unknown.id}/dates`, { parts: [{ expiry: '2032-01', quantity: 1 }] })).status, 201);
+  assert.equal((await variant(shirt.sku)).batches.length, shirt.stock_quantity > 1 ? 2 : 1);
+  assert.equal((await variant(shirt.sku)).stock_quantity, shirt.stock_quantity);
+
+  // Invariant: for every tracked item, the batches add up to the stock.
+  const bad = (await pool.query(`SELECT v.sku FROM variants v JOIN products p ON p.id = v.product_id WHERE p.track_batch
+    AND v.stock_quantity <> (SELECT COALESCE(sum(quantity), 0) FROM batches WHERE variant_id = v.id)`)).rows;
+  assert.deepEqual(bad, []);
+});
+
+test('stock count can add a batch found on the shelf; supplier return takes a chosen batch', async () => {
+  const v = await variant('XS-CHP-BPC');
+  const before = v.stock_quantity;
+  const adj = await call('/adjustments', { reason: 'Found', lines: [
+    { variant_id: v.id, counted: 3, batch_no: 'SHELF-1', expiry: '2031-02' },
+    { variant_id: v.id, counted: 2, batch_no: 'SHELF-2', expiry: '2031-05' }] });
+  assert.equal(adj.status, 201);
+  const after = await variant(v.sku);
+  assert.equal(after.stock_quantity, before + 5);
+  const late = after.batches.find((b: { batch_no: string }) => b.batch_no === 'SHELF-2');
+  assert.equal(late.expiry_date, '2031-05-31');
+  const dn = await call('/supplier-returns', { supplier_id: v.supplier_id, reason: 'Expired',
+    lines: [{ variant_unit_id: v.units[0].id, quantity: 2, unit_price: 10, batch_id: late.id }] });
+  assert.equal(dn.status, 201);
+  assert.equal((await variant(v.sku)).batches.find((b: { id: number }) => b.id === late.id), undefined); // emptied
+});
+
+test('money: drawer open/close, credit customers, expenses, transfers, owner, opening balances, and the books agree', async () => {
+  type Acc = { id: number; name: string; code: string; balance: number };
+  const accs = async () => (await call('/accounts')).body as Acc[];
+  const bal = async (name: string) => Number((await accs()).find((a) => a.name === name)!.balance);
+  const acc = async (name: string) => (await accs()).find((a) => a.name === name)!.id;
+  const drawer = await acc('Cash drawer');
+  const water = await variant('XS-WTR-MUM-500ML');
+  const one = { variant_unit_id: water.units[0].id, quantity: 1 };
+  const price = water.units[0].selling_price;
+
+  // Closing the drawer: short needs a reason; the shortage is booked; the rest goes to the safe.
+  const d0 = (await call('/drawer')).body;
+  const cnt = Math.round((d0.expected - 50) * 100) / 100;
+  assert.ok(d0.open);
+  const short = await call('/drawer/close', { counted: cnt, left_float: 0 });
+  assert.equal(short.status, 409, JSON.stringify(short.body));
+  const safeBefore = await bal('Safe');
+  const closed = await call('/drawer/close', { counted: cnt, left_float: 500, reason: 'Test shortage' });
+  assert.equal(closed.status, 200);
+  assert.equal(Number(closed.body.difference), -50);
+  assert.equal(await bal('Cash drawer'), 500);
+  assert.equal(Math.round((await bal('Safe')) - safeBefore), Math.round(d0.expected - 50 - 500));
+
+  // Closed drawer: no cash sales, but card still works.
+  assert.equal((await call('/sales', { payment_method: 'Cash', cash_received: price, lines: [one] })).status, 409);
+  assert.equal((await call('/sales', { payment_method: 'Card', lines: [one] })).status, 201);
+  assert.equal((await call('/drawer/open', { counted: 400 })).body.confirm, true); // should be 500
+  assert.equal((await call('/drawer/open', { counted: 500 })).status, 201);
+  assert.equal((await call('/sales', { payment_method: 'Cash', cash_received: price, lines: [one] })).status, 201);
+  assert.equal(await bal('Cash drawer'), 500 + price);
+
+  // Credit customers: limit, payment, a return lowers the dues first.
+  const cu = (await call('/customers', { name: 'Test Customer', phone: '01999-000111', credit_limit: price * 3 })).body;
+  assert.equal((await call('/customers', { name: 'Same phone', phone: '01999000111' })).status, 409);
+  const credit = (q: number, extra = {}) => call('/sales', { payment_method: 'Cash', cash_received: 0, customer_id: cu.id, on_credit: price * q,
+    lines: [{ ...one, quantity: q }], ...extra });
+  assert.equal((await call('/sales', { payment_method: 'Cash', cash_received: 0, on_credit: price, lines: [one] })).status, 400); // no customer
+  const s1 = (await credit(2)).body;
+  assert.equal(s1.customer.name, 'Test Customer');
+  assert.equal((await credit(2)).status, 409); // 4 × price > limit of 3
+  const settings = (await call('/settings')).body;
+  await call('/settings', { ...settings, credit_limit_rule: 'warn' });
+  assert.equal((await credit(2)).body.confirm, true);
+  assert.equal((await credit(2, { confirm_credit: true })).status, 201);
+  await call('/settings', { ...settings, credit_limit_rule: 'block' });
+  const owes = async () => Number((await call(`/customers/${cu.id}/statement`)).body.customer.owes);
+  assert.equal(await owes(), price * 4);
+  const rcv = await call('/customer-receipts', { customer_id: cu.id, amount: price, account_id: drawer });
+  assert.equal(rcv.status, 201);
+  assert.equal(await owes(), price * 3);
+  const ret = (await call('/returns', { sale_id: s1.id, refund_method: 'Cash', lines: [{ sale_line_id: s1.lines[0].id, quantity: 1 }] })).body.return;
+  assert.equal(Number(ret.customer_credit), price);
+  assert.equal(Number(ret.refund_amount), 0);
+  assert.equal(await owes(), price * 2);
+
+  // Expenses: unpaid now, paid later; a cancelled expense leaves no trace in the totals.
+  const cats = (await call('/accounts?kind=category')).body as Acc[];
+  const elec = cats.find((c) => c.name === 'Electricity')!.id;
+  const e = (await call('/expenses', { category_id: elec, amount: 300, payee: 'DESCO' })).body;
+  assert.equal(await bal('Expenses to pay'), -300 + Number((await accs()).find((a) => a.code === '2200')!.balance) + 300); // sanity: account exists
+  const toPay = await bal('Expenses to pay');
+  assert.equal((await call(`/expenses/${e.id}/pay`, { account_id: drawer })).status, 204);
+  assert.equal(await bal('Expenses to pay'), toPay + 300);
+  assert.equal((await call(`/expenses/${e.id}/pay`, { account_id: drawer })).status, 409);
+  assert.equal((await call('/expenses', { category_id: elec, amount: 999999, paid_from_id: drawer })).status, 400); // drawer cannot pay that
+  const tea = (await call('/expenses', { category_id: cats.find((c) => c.name === 'Cleaning / tea / snacks')!.id, amount: 50, paid_from_id: drawer })).body;
+  const before = await bal('Cash drawer');
+  assert.equal((await call(`/expenses/${tea.id}/void`, { reason: 'Test' })).status, 204);
+  assert.equal(await bal('Cash drawer'), before + 50);
+
+  // Card settlement into the bank, less the fee.
+  const bank0 = await bal('Bank account'), card0 = await bal('Card machine');
+  assert.equal((await call('/transfers', { from_id: await acc('Card machine'), to_id: await acc('Bank account'), amount: 1000, fee: 15 })).status, 201);
+  assert.equal(await bal('Bank account'), bank0 + 985);
+  assert.equal(await bal('Card machine'), card0 - 1000);
+
+  // Goods taken home are owner's drawings, not a stock loss.
+  const from = new Date().toLocaleDateString('en-CA');
+  const lossBefore = (await call(`/accounting/pl?from=${from}&to=${from}`)).body.now.stock_losses;
+  const shirt = await variant('XS-CHG-ANK20W'); // not batch-tracked
+  assert.equal((await call('/adjustments', { reason: 'Own use / sample', lines: [{ variant_id: shirt.id, counted: shirt.stock_quantity - 1 }] })).status, 201);
+  assert.equal((await call(`/accounting/pl?from=${from}&to=${from}`)).body.now.stock_losses, lossBefore);
+  const drawings = (await call(`/accounting/journal?doc_type=adjustment`)).body[0].lines.find((l: { code: string }) => l.code === '3100');
+  assert.ok(drawings && Number(drawings.debit) > 0, JSON.stringify((await call('/accounting/journal?doc_type=adjustment')).body.slice(0, 2)));
+
+  // Supplier paid from the safe instead of the default.
+  const sup = (await call('/suppliers')).body[0].id;
+  const safe0 = await bal('Safe');
+  assert.equal((await call('/supplier-payments', { supplier_id: sup, amount: 100, method: 'cash', account_id: await acc('Safe') })).status, 201);
+  assert.equal(await bal('Safe'), safe0 - 100);
+
+  // Opening balances: the typed bank balance becomes the book balance; once only.
+  const bankNow = await bal('Bank account');
+  assert.equal((await call('/opening', { accounts: [{ account_id: await acc('Bank account'), amount: bankNow + 5000 }] })).status, 201);
+  assert.equal(await bal('Bank account'), bankNow + 5000);
+  assert.equal((await call('/opening', { accounts: [] })).status, 409);
+
+  // P&L adds up, and every self-check passes.
+  const pl = (await call(`/accounting/pl?from=${from}&to=${from}`)).body.now;
+  assert.equal(Math.round(pl.net * 100), Math.round((pl.net_sales - pl.cogs - pl.stock_losses - pl.total_expenses - pl.cash_short) * 100));
+  const check = (await call('/accounting/check')).body;
+  assert.ok(check.ok, JSON.stringify(check.checks.filter((x: { ok: boolean }) => !x.ok)));
+});
+
+test('balance sheet balances to the paisa every day of the seeded trading month', async () => {
+  const dates = (await pool.query(`SELECT d::date::text AS day,
+    (date_trunc('month', d) - interval '1 day')::date::text AS previous
+    FROM generate_series(current_date - 31, current_date, interval '1 day') AS days(d)`)).rows;
+
+  for (const { day, previous } of dates) {
+    const result = await call('/accounting/balance-sheet?asOf=' + day);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.previous, previous);
+    for (const period of [result.body.current, result.body.comparison]) {
+      const { has, owes, owner } = period.totals;
+      assert.ok([has, owes, owner].every(Number.isSafeInteger));
+      assert.equal(has, owes + owner, day);
+      assert.equal(period.difference, 0, day);
+    }
+  }
+
+  const asOf = dates.at(-1)!.day;
+  const url = '/accounting/balance-sheet?asOf=' + asOf;
+  const before = (await call(url)).body.current.amounts;
+  const safe = (await call('/accounts?kind=money')).body.find((a: { code: string }) => a.code === '1010');
+  const customer = await call('/customers', { name: 'Balance sheet advance', phone: '01700-765432' });
+  assert.equal(customer.status, 201);
+  assert.equal((await call('/customer-receipts', { customer_id: customer.body.id, amount: 123.45, account_id: safe.id })).status, 201);
+  const supplier = (await call('/suppliers')).body[0];
+  const payment = await call('/supplier-payments', { supplier_id: supplier.id, amount: 200.11, method: 'cash', account_id: safe.id });
+  assert.equal(payment.status, 201, JSON.stringify(payment.body));
+
+  const after = (await call(url)).body.current;
+  assert.equal(after.amounts.customerAdvances, (before.customerAdvances ?? 0) + 12345);
+  assert.equal(after.difference, 0);
+
+  const supplierBalances = (await pool.query(`SELECT (sum(l.debit - l.credit) * 100)::bigint AS paisa
+    FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id
+    JOIN journal_entries e ON e.id = l.entry_id
+    WHERE a.code = '2000' AND e.entry_date <= $1 GROUP BY l.party_id`, [asOf])).rows;
+  assert.equal(after.amounts.supplierAdvances ?? 0, supplierBalances.reduce((sum, a) => sum + Math.max(a.paisa, 0), 0));
+  assert.equal(after.amounts.suppliers ?? 0, supplierBalances.reduce((sum, a) => sum + Math.max(-a.paisa, 0), 0));
+
+  const details = '/accounting/balance-sheet/details?asOf=' + asOf;
+  const money = await call(details + '&row=money');
+  assert.equal(money.status, 200);
+  assert.equal(money.body.accounts.reduce((sum: number, a: { paisa: number }) => sum + a.paisa, 0), after.amounts.money);
+  const entries = await call(details + '&row=money&account=' + safe.id);
+  assert.equal(entries.status, 200);
+  assert.ok(entries.body.entries.some((entry: { paisa: number }) => entry.paisa === 12345));
+
+  const check = (await call('/accounting/check')).body;
+  assert.ok(check.ok, JSON.stringify(check.checks.filter((x: { ok: boolean }) => !x.ok)));
+});
+
+test('cash flow matches the books for every money account and in total throughout the seeded month', async () => {
+  type Totals = { start: number; in: number; out: number; other: number; end: number; difference: number };
+  type Account = Totals & { id: number; name: string };
+  type FlowLine = { key: string; group: string; paisa: number };
+  const dates = (await pool.query(`SELECT d::date::text AS day FROM generate_series(
+    current_date - 31, current_date, interval '1 day') AS days(d)`)).rows;
+  const checkTotals = (totals: Totals, label: string) => {
+    assert.ok([totals.start, totals.in, totals.out, totals.other, totals.end].every(Number.isSafeInteger), label);
+    assert.equal(totals.start + totals.in - totals.out + totals.other, totals.end, label);
+    assert.equal(totals.difference, 0, label);
+  };
+
+  const today = dates.at(-1)!.day;
+  const accounts = (await call('/accounts?kind=money')).body;
+  const bank = accounts.find((a: { code: string }) => a.code === '1100');
+  const card = accounts.find((a: { code: string }) => a.code === '1300');
+  const path = '/accounting/cash-flow?from=' + today + '&to=' + today;
+  const before = (await call(path)).body.current;
+  const transfer = await call('/transfers', { from_id: card.id, to_id: bank.id, amount: 8.91, fee: 0.17 });
+  assert.equal(transfer.status, 201, JSON.stringify(transfer.body));
+  const after = (await call(path)).body.current;
+  assert.equal(after.totals.in, before.totals.in);
+  assert.equal(after.totals.out, before.totals.out + 17);
+  assert.equal(after.lines.find((l: FlowLine) => l.key === 'fees').paisa,
+    (before.lines.find((l: FlowLine) => l.key === 'fees')?.paisa ?? 0) - 17);
+  assert.ok(!after.lines.some((l: FlowLine) => l.group === 'transfers'));
+  assert.equal(after.accounts.find((a: Account) => a.id === bank.id).in, before.accounts.find((a: Account) => a.id === bank.id).in + 874);
+  assert.equal(after.accounts.find((a: Account) => a.id === card.id).out, before.accounts.find((a: Account) => a.id === card.id).out + 891);
+
+  const filtered = (await call(path + '&account=' + card.id)).body.current;
+  assert.deepEqual(filtered.totals, Object.fromEntries(Object.entries(after.accounts.find((a: Account) => a.id === card.id))
+    .filter(([key]) => key !== 'id' && key !== 'name')));
+  const detail = await call('/accounting/cash-flow/details?from=' + today + '&to=' + today + '&key=fees');
+  assert.equal(detail.status, 200);
+  assert.ok(detail.body.entries.some((entry: { doc_no: string; paisa: number }) => entry.doc_no === transfer.body.trf_no && entry.paisa === -17));
+
+  const previousEnds = new Map<number, number>();
+  for (const { day } of dates) {
+    const report = await call('/accounting/cash-flow?from=' + day + '&to=' + day);
+    assert.equal(report.status, 200, JSON.stringify(report.body));
+    const { current, comparison } = report.body;
+    checkTotals(current.totals, day);
+    checkTotals(comparison.totals, 'Previous period for ' + day);
+    assert.equal(current.accounts.length, accounts.length);
+    assert.equal(current.accounts.reduce((sum: number, a: Account) => sum + a.end, 0), current.totals.end);
+    for (const account of current.accounts as Account[]) {
+      checkTotals(account, day + ' · ' + account.name);
+      if (previousEnds.has(account.id)) assert.equal(account.start, previousEnds.get(account.id), day + ' · ' + account.name);
+      previousEnds.set(account.id, account.end);
+    }
+  }
+
+  const check = (await call('/accounting/check')).body;
+  assert.ok(check.ok, JSON.stringify(check.checks.filter((x: { ok: boolean }) => !x.ok)));
+});
+
+test('trial balance balances every day and journal CSV matches both accountant reports', async () => {
+  const dates = (await pool.query("SELECT d::date::text AS day FROM generate_series(current_date - 31, current_date, interval '1 day') AS days(d)")).rows;
+  const first = dates[0].day, last = dates.at(-1)!.day;
+  const cents = (value: string) => Math.round(Number(value) * 100);
+  const checkClosing = (totals: { closingDebit: number; closingCredit: number }) => {
+    assert.ok(Number.isSafeInteger(totals.closingDebit));
+    assert.equal(totals.closingDebit, totals.closingCredit);
+  };
+  for (const { day } of dates) {
+    const { status, body } = await call('/accounting/trial-balance?from=' + day + '&to=' + day);
+    assert.equal(status, 200, JSON.stringify(body));
+    checkClosing(body.totals);
+    assert.equal(body.difference, 0, day);
+  }
+
+  const getCsv = async (params: string) => {
+    const response = await fetch(base + '/accounting/ledger.csv?' + params);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type')!, /text\/csv/);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    const text = bytes.subarray(3).toString('utf8');
+    const header = 'Date,Entry no,Document no,Account code,Account name,Customer/supplier,Debit,Credit,Note\r\n';
+    assert.ok(text.startsWith(header));
+    const rows: string[][] = [];
+    let row: string[] = [];
+    for (const match of text.slice(header.length).matchAll(/(?:"((?:[^"]|"")*)"|([^,"\r\n]*))(,|\r\n)/g)) {
+      row.push(match[1]?.replaceAll('""', '"') ?? match[2]);
+      if (match[3] === '\r\n') { rows.push(row); row = []; }
+    }
+    for (const fields of rows) {
+      assert.equal(fields.length, 9);
+      assert.match(fields[0], /^\d{4}-\d{2}-\d{2}$/);
+      assert.match(fields[1], /^\d+$/);
+    }
+    return rows;
+  };
+
+  const params = 'from=' + first + '&to=' + last;
+  const summary = (await call('/accounting/trial-balance?' + params)).body;
+  const csv = await getCsv(params);
+  const { rows: [count] } = await pool.query(
+    'SELECT count(*) AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE e.entry_date BETWEEN $1 AND $2', [first, last]);
+  assert.equal(csv.length, count.n);
+  assert.equal(csv.reduce((total, row) => total + cents(row[6]), 0), summary.totals.debit);
+  assert.equal(csv.reduce((total, row) => total + cents(row[7]), 0), summary.totals.credit);
+
+  for (const a of summary.accounts) {
+    const lines = csv.filter((row) => row[3] === a.code);
+    const debit = lines.reduce((total, row) => total + cents(row[6]), 0);
+    const credit = lines.reduce((total, row) => total + cents(row[7]), 0);
+    assert.equal(debit, a.debit, a.code);
+    assert.equal(credit, a.credit, a.code);
+    assert.equal(a.opening + debit - credit, a.closingDebit - a.closingCredit, a.code);
+  }
+
+  for (const code of ['1500', '2000']) {
+    const account = summary.accounts.find((a: { code: string }) => a.code === code);
+    const parties = await call('/accounting/ledger/parties?account=' + account.id);
+    assert.equal(parties.status, 200);
+    const party = parties.body[0];
+    assert.ok(party);
+    const scope = params + '&account=' + account.id + '&party=' + party.id;
+    const history = await call('/accounting/ledger?' + scope);
+    assert.equal(history.status, 200, JSON.stringify(history.body));
+    assert.ok(history.body.entries.length > 0);
+    assert.ok(history.body.entries.every((entry: { party: string }) => entry.party === party.name));
+    const filtered = await getCsv(scope);
+    assert.ok(filtered.length > 0 && filtered.every((row) => row[3] === code && row[5] === party.name));
+    assert.equal(filtered.reduce((total, row) => total + cents(row[6]), 0), history.body.debit);
+    assert.equal(filtered.reduce((total, row) => total + cents(row[7]), 0), history.body.credit);
+    let running = history.body.opening;
+    for (const entry of history.body.entries) {
+      running += entry.debit - entry.credit;
+      assert.equal(entry.balance, running);
+    }
+  }
+
+  const check = (await call('/accounting/check')).body;
+  assert.ok(check.ok, JSON.stringify(check.checks.filter((x: { ok: boolean }) => !x.ok)));
+});
+
+test('trial balance visible rows add up with inactive accounts shown or hidden', async () => {
+  const { rows: [{ day }] } = await pool.query('SELECT (current_date - 1)::text AS day');
+  const { status, body } = await call('/accounting/trial-balance?from=' + day + '&to=' + day);
+  assert.equal(status, 200);
+  type Row = { code: string; debit: number; credit: number; closingDebit: number; closingCredit: number; opening: number; hasActivityOrBalance: boolean };
+  const accounts: Row[] = body.accounts;
+  const capital = accounts.find((row) => row.code === '3000')!;
+  assert.equal(capital.debit + capital.credit, 0);
+  assert.ok(capital.opening < 0 && capital.closingCredit > 0);
+  assert.equal(capital.hasActivityOrBalance, true);
+  assert.ok(accounts.some((row) => !row.hasActivityOrBalance));
+
+  for (const hide of [true, false]) {
+    const visible = accounts.filter((row) => !hide || row.hasActivityOrBalance);
+    for (const column of ['debit', 'credit', 'closingDebit', 'closingCredit'] as const) {
+      assert.equal(visible.reduce((total, row) => total + row[column], 0), body.totals[column], column);
+    }
+  }
+
+  const check = (await call('/accounting/check')).body;
+  assert.ok(check.ok, JSON.stringify(check.checks));
+});
+
+test('aging totals match the balance sheet on every seeded day', async () => {
+  const days = (await pool.query("SELECT d::date::text AS day FROM generate_series(current_date - 31, current_date, interval '1 day') days(d)")).rows;
+  for (const { day } of days) {
+    const sheet = (await call('/accounting/balance-sheet?asOf=' + day)).body.current.amounts;
+    for (const [kind, owed, advance] of [['customer', 'customers', 'customerAdvances'], ['supplier', 'suppliers', 'supplierAdvances']]) {
+      const result = await call(`/accounting/aging/${kind}?asOf=${day}`);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const { parties, totals, overdue } = result.body;
+      assert.equal(totals.total, sheet[owed] ?? 0, `${kind} ${day}`);
+      assert.equal(totals.advance, sheet[advance] ?? 0, `${kind} advances ${day}`);
+      assert.equal(['notDue', 'days1to30', 'days31to60', 'days61to90', 'days90plus'].reduce((sum, key) => sum + totals[key], 0), totals.total);
+      assert.equal(parties.reduce((sum: number, party: { total: number }) => sum + party.total, 0), totals.total);
+      assert.equal(overdue, totals.total - totals.notDue);
+    }
+  }
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('B5: matching a bank statement, cheques that clear or bounce', async () => {
+  const bank = (await call('/accounts?kind=money')).body.find((a: { code: string }) => a.code === '1100');
+  type Line = { doc_type: string; doc_id: number; reversal: boolean; amount: number };
+  const keys = (lines: Line[]) => lines.map(({ doc_type, doc_id, reversal }) => ({ doc_type, doc_id, reversal }));
+  const sum = (lines: Line[]) => Math.round(lines.reduce((t, l) => t + l.amount * 100, 0)) / 100;
+
+  // A customer pays by cheque, a supplier is paid by cheque.
+  const cu = (await call('/customers', { name: 'Cheque Test', phone: '01700-000555', credit_limit: 10000 })).body;
+  const rcv = await call('/customer-receipts', { customer_id: cu.id, amount: 3000, account_id: bank.id, reference: 'CHQ 777', is_cheque: true });
+  assert.equal(rcv.status, 201, JSON.stringify(rcv.body));
+  const sup = (await pool.query('SELECT id FROM suppliers ORDER BY id LIMIT 1')).rows[0].id;
+  const pay = await call('/supplier-payments', { supplier_id: sup, amount: 1200, method: 'cheque', reference: 'CHQ 9001', account_id: bank.id });
+  assert.equal(pay.status, 201, JSON.stringify(pay.body));
+  let cheques = (await call('/cheques')).body;
+  assert.equal(cheques.find((x: { doc_no: string }) => x.doc_no === rcv.body.rcv_no).status, 'waiting');
+
+  // The customer's cheque bounces: the receipt is cancelled and they owe the money again.
+  const owesBefore = (await call(`/customers/${cu.id}/statement`)).body.customer.owes;
+  assert.equal((await call('/cheques/bounce', { doc_type: 'customer_receipt', doc_id: rcv.body.id, note: 'Insufficient funds' })).status, 204);
+  assert.equal((await call(`/customers/${cu.id}/statement`)).body.customer.owes, owesBefore + 3000);
+  assert.equal((await call('/cheques/bounce', { doc_type: 'customer_receipt', doc_id: rcv.body.id })).status, 409);
+
+  // Match the statement: the bounced cheque and its reversal never reached the bank, so they are not listed.
+  let s = (await call(`/reconcile/${bank.id}`)).body;
+  assert.ok(!s.lines.some((l: Line) => l.doc_type === 'customer_receipt' && l.doc_id === rcv.body.id));
+  const wrong = await call('/reconciliations', { account_id: bank.id, statement_date: s.upTo, statement_balance: s.cleared + sum(s.lines) + 5, keys: keys(s.lines) });
+  assert.equal(wrong.status, 409);
+  assert.equal(wrong.body.difference, 5);
+  const ok = await call('/reconciliations', { account_id: bank.id, statement_date: s.upTo, statement_balance: s.cleared + sum(s.lines), keys: keys(s.lines) });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  s = (await call(`/reconcile/${bank.id}`)).body;
+  assert.equal(s.lines.length, 0);
+  assert.equal(s.cleared, s.book);
+
+  // The supplier cheque was on the statement: it is cleared and can no longer bounce until the matching is undone.
+  cheques = (await call('/cheques')).body;
+  assert.equal(cheques.find((x: { doc_no: string }) => x.doc_no === pay.body.pay_no).status, 'cleared');
+  assert.equal((await call('/cheques/bounce', { doc_type: 'supplier_payment', doc_id: pay.body.id })).status, 409);
+  assert.equal((await call(`/reconciliations/${ok.body.id}/undo`, {})).status, 204);
+  assert.ok((await call(`/reconcile/${bank.id}`)).body.lines.length > 0);
+  assert.equal((await call('/cheques/bounce', { doc_type: 'supplier_payment', doc_id: pay.body.id })).status, 204);
+
+  // Cash is counted, not matched; the books still agree.
+  const drawer = (await call('/accounts?kind=money')).body.find((a: { code: string }) => a.code === '1000');
+  assert.equal((await call(`/reconcile/${drawer.id}`)).status, 400);
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('B6: closing months and the year', async () => {
+  type Acc = { id: number; name: string };
+  const rent = ((await call('/accounts?kind=category')).body as Acc[]).find((c) => c.name === 'Rent')!.id;
+  // Rent from March: before the sample month, inside the year ending 30 June 2026.
+  assert.equal((await call('/expenses', { category_id: rent, amount: 500, expense_date: '2026-03-10', payee: 'Old rent' })).status, 201);
+
+  assert.equal((await call('/close/year', { year_end: '2026-06-30' })).status, 409); // months still open
+  assert.equal((await call('/close', { to: '2026-06-15' })).status, 400); // not a month end
+  assert.equal((await call('/close', { to: '2026-06-30' })).status, 200);
+  assert.equal((await call('/expenses', { category_id: rent, amount: 100, expense_date: '2026-05-01' })).status, 409);
+
+  const y = await call('/close/year', { year_end: '2026-06-30' });
+  assert.equal(y.status, 200, JSON.stringify(y.body));
+  assert.equal(y.body.profit, -500);
+  assert.equal((await call('/close/year', { year_end: '2026-06-30' })).status, 409);
+  // Profit & Loss still shows the old rent; the balance sheet now carries it as profit from past years.
+  const pl = (await call('/accounting/pl?from=2026-03-01&to=2026-06-30')).body.now;
+  assert.equal(pl.net, -500);
+  const today = new Date().toLocaleDateString('en-CA');
+  const bs = (await call('/accounting/balance-sheet?asOf=' + today)).body.current;
+  assert.equal(bs.amounts.retained, -50000);
+  assert.equal(bs.difference, 0);
+  assert.equal((await call('/close/reopen', { month: '2026-05-01', reason: 'Wrong rent' })).status, 409); // year is closed
+
+  // Close every finished month, then reopen the last one with a reason.
+  const st = (await call('/close')).body;
+  const last = st.open[0] as string;
+  assert.equal((await call('/close', { to: last })).status, 200, 'close up to ' + last);
+  assert.equal((await call('/expenses', { category_id: rent, amount: 100, expense_date: last })).status, 409);
+  assert.equal((await call('/close/reopen', { month: last, reason: 'no' })).status, 400);
+  assert.equal((await call('/close/reopen', { month: last, reason: 'Forgot the electricity bill' })).status, 200);
+  assert.equal((await call('/expenses', { category_id: rent, amount: 100, expense_date: last })).status, 201);
+  assert.equal((await call('/close')).body.log[0].action, 'reopen');
+
+  // Rebuilding the books from the documents gives the same closing entry.
+  const { rebuildBooks } = await import('./accounting/postings.js');
+  const c = await pool.connect();
+  try { await c.query('BEGIN'); await rebuildBooks(c); await c.query('COMMIT'); } finally { c.release(); }
+  assert.equal((await call('/accounting/balance-sheet?asOf=' + today)).body.current.amounts.retained, -50000);
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('B7: VAT on sales and supplier bills, and paying it', async () => {
+  const ym = new Date().toLocaleDateString('en-CA').slice(0, 7);
+  const before = (await call('/vat')).body;
+  const row = (r: { rows: { month: string }[] }) => r.rows.find((x) => x.month === ym) as unknown as { output: number; input: number; paid: number; due: number };
+
+  // A sale with 5% VAT adds to what is owed.
+  await call('/settings', { ...(await call('/settings')).body, vat_percent: 5 });
+  const shirt = await variant('XS-TSH-CREW-BLK-L');
+  const sale = (await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: shirt.units[0].id, quantity: 1 }] })).body;
+  await call('/settings', { ...(await call('/settings')).body, vat_percent: 0 });
+  assert.ok(Number(sale.vat) > 0);
+
+  // A supplier bill with input VAT: the goods are matched without the VAT.
+  const sup = (await call('/suppliers', { name: 'VAT Supplier Ltd', phone: '01800-000777' })).body.id;
+  const v = await variant('XS-CHG-ANK20W');
+  const po = (await call('/purchase-orders', { supplier_id: sup, send: true, lines: [{ variant_unit_id: v.units[0].id, quantity: 2, unit_price: 500 }] })).body;
+  const g = (await call(`/purchase-orders/${po.id}/receive`, { lines: [{ po_line_id: po.lines[0].id, accepted: 2, rejected: 0 }] })).body.receipt;
+  const today = new Date().toLocaleDateString('en-CA');
+  const bill = { supplier_id: sup, bill_date: today, due_date: today, receipt_ids: [g.id] };
+  const expected = 1000;
+  assert.equal((await call('/supplier-bills', { ...bill, amount: expected + 50, input_vat: expected + 50 })).status, 400);
+  const b = await call('/supplier-bills', { ...bill, amount: expected + 50, input_vat: 50 });
+  assert.equal(b.status, 201, JSON.stringify(b.body)); // no difference to explain
+
+  let now = row((await call('/vat')).body);
+  const was = row(before);
+  assert.equal(Math.round((now.output - was.output) * 100), Math.round(Number(sale.vat) * 100));
+  assert.equal(Math.round((now.input - was.input) * 100), 5000);
+
+  // Pay it from the bank; cancel restores it.
+  const bank = (await call('/accounts?kind=money')).body.find((a: { code: string }) => a.code === '1100');
+  const pay = await call('/vat-payments', { period: ym, amount: 30, account_id: bank.id, challan: 'TR-123' });
+  assert.equal(pay.status, 201, JSON.stringify(pay.body));
+  const after = (await call('/vat')).body;
+  assert.equal(row(after).paid, was.paid + 30);
+  assert.equal(after.owed_now, Math.round((before.owed_now + Number(sale.vat) - 50 - 30) * 100) / 100);
+  assert.equal((await call(`/vat-payments/${pay.body.id}/void`, {})).status, 204);
+  assert.equal((await call(`/vat-payments/${pay.body.id}/void`, {})).status, 409);
+  now = row((await call('/vat')).body);
+  assert.equal(now.paid, was.paid);
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('B8: writing off a customer debt and giving a credit note', async () => {
+  const shirt = await variant('XS-TSH-CREW-BLK-L');
+  const price = Number(shirt.units[0].selling_price);
+  const cu = (await call('/customers', { name: 'Gone Away', phone: '01999-000888', credit_limit: price * 5 })).body;
+  const sale = await call('/sales', { payment_method: 'Cash', cash_received: 0, customer_id: cu.id, on_credit: price * 2,
+    lines: [{ variant_unit_id: shirt.units[0].id, quantity: 2 }] });
+  assert.equal(sale.status, 201, JSON.stringify(sale.body));
+  const owes = async () => Number((await call(`/customers/${cu.id}/statement`)).body.customer.owes);
+  const today = new Date().toLocaleDateString('en-CA');
+  const pl = async () => (await call(`/accounting/pl?from=${today}&to=${today}`)).body.now;
+  const plBefore = await pl();
+
+  // A credit note of 100 for a scratched shirt: money off, counted like a discount.
+  const cn = await call('/customer-adjustments', { customer_id: cu.id, kind: 'credit', amount: 100, reason: 'Scratched shirt' });
+  assert.equal(cn.status, 201, JSON.stringify(cn.body));
+  assert.match(cn.body.adj_no, /^CN-/);
+  assert.equal(await owes(), price * 2 - 100);
+
+  // Writing off: never more than owed, and it shows as bad debt.
+  assert.equal((await call('/customer-adjustments', { customer_id: cu.id, kind: 'writeoff', amount: price * 2, reason: 'Moved away' })).status, 400);
+  assert.equal((await call('/customer-adjustments', { customer_id: cu.id, kind: 'writeoff', amount: 50, reason: '' })).status, 400);
+  const wo = await call('/customer-adjustments', { customer_id: cu.id, kind: 'writeoff', amount: price * 2 - 100, reason: 'Moved away' });
+  assert.equal(wo.status, 201, JSON.stringify(wo.body));
+  assert.equal(await owes(), 0);
+  const plAfter = await pl();
+  const bad = (p: { expenses: { code: string; amount: number }[] }) => p.expenses.find((e) => e.code === '5300')?.amount ?? 0;
+  assert.equal(Math.round((bad(plAfter) - bad(plBefore)) * 100), Math.round((price * 2 - 100) * 100));
+  assert.equal(Math.round((plAfter.discounts - plBefore.discounts) * 100), 10000); // the credit note
+  assert.equal((await call('/customer-adjustments?customer_id=' + cu.id)).body.length, 2);
+
+  // They pay after all: cancel the write-off, then the payment clears the debt.
+  assert.equal((await call(`/customer-adjustments/${wo.body.id}/void`, { reason: 'x' })).status, 400);
+  assert.equal((await call(`/customer-adjustments/${wo.body.id}/void`, { reason: 'Customer came back and paid' })).status, 204);
+  assert.equal((await call(`/customer-adjustments/${wo.body.id}/void`, { reason: 'Customer came back and paid' })).status, 409);
+  assert.equal(await owes(), price * 2 - 100);
+  // A credit note past the debt becomes an advance.
+  assert.equal((await call('/customer-adjustments', { customer_id: cu.id, kind: 'credit', amount: price * 2, reason: 'Goodwill' })).status, 201);
+  assert.equal(await owes(), -100);
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('loans and other income', async () => {
+  const money = (await call('/accounts?kind=money')).body as { id: number; code: string; balance: number }[];
+  const bank = money.find((a) => a.code === '1100')!;
+  const bankBal = async () => Number((await call('/accounts?kind=money')).body.find((a: { code: string }) => a.code === '1100').balance);
+  const start = await bankBal();
+  const today = new Date().toLocaleDateString('en-CA');
+  const pl = async () => (await call(`/accounting/pl?from=${today}&to=${today}`)).body.now;
+  const before = await pl();
+
+  // Borrow 50,000 from a brother: the bank goes up, the shop owes it, profit doesn't change.
+  const loan = await call('/loans', { lender: 'Brother (Rafiq)', amount: 50000, account_id: bank.id });
+  assert.equal(loan.status, 201, JSON.stringify(loan.body));
+  assert.equal(await bankBal(), start + 50000);
+  assert.equal((await pl()).net, before.net);
+  // Repay 20,000 plus 500 interest: only the interest is an expense.
+  assert.equal((await call(`/loans/${loan.body.id}/moves`, { kind: 'repay', principal: 60000, account_id: bank.id })).status, 400);
+  const rep = await call(`/loans/${loan.body.id}/moves`, { kind: 'repay', principal: 20000, interest: 500, account_id: bank.id });
+  assert.equal(rep.status, 201, JSON.stringify(rep.body));
+  assert.equal(Math.round(((await pl()).net - before.net) * 100), -50000);
+  let l = (await call('/loans')).body.find((x: { id: number }) => x.id === loan.body.id);
+  assert.equal(l.owed, 30000);
+  // The money borrowed can't be cancelled while repayments would exceed it... here 20,000 < 50,000 would leave −20,000.
+  assert.equal((await call(`/loan-moves/${loan.body.move.id}/void`, {})).status, 409);
+  assert.equal((await call(`/loan-moves/${rep.body.id}/void`, {})).status, 204);
+  l = (await call('/loans')).body.find((x: { id: number }) => x.id === loan.body.id);
+  assert.equal(l.owed, 50000);
+  const bs = (await call('/accounting/balance-sheet?asOf=' + today)).body.current;
+  assert.ok(bs.amounts.loans >= 5000000);
+  assert.equal(bs.difference, 0);
+
+  // Other income: bank interest of 320 adds to profit.
+  const cats = (await call('/accounts?kind=income')).body as { id: number; name: string }[];
+  assert.ok(!((await call('/accounts?kind=category')).body as { name: string }[]).some((c) => c.name === 'Bank interest'));
+  const interest = cats.find((c) => c.name === 'Bank interest')!;
+  assert.equal((await call('/other-income', { category_id: (await call('/accounts?kind=category')).body[0].id, account_id: bank.id, amount: 10 })).status, 400);
+  const inc = await call('/other-income', { category_id: interest.id, account_id: bank.id, amount: 320, payer: 'Bank' });
+  assert.equal(inc.status, 201, JSON.stringify(inc.body));
+  const after = await pl();
+  assert.equal(after.total_other_income - before.total_other_income, 320);
+  assert.equal(Math.round((after.net - before.net) * 100), 32000);
+  assert.equal((await call(`/other-income/${inc.body.id}/void`, {})).status, 204);
+  assert.equal((await pl()).total_other_income, before.total_other_income);
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('cost centers: profit by department adds up to Profit & Loss, and follows category changes', async () => {
+  const d = new Date(); const to = d.toLocaleDateString('en-CA'); d.setDate(d.getDate() - 40); const from = d.toLocaleDateString('en-CA');
+  const report = async () => (await call(`/accounting/departments?from=${from}&to=${to}`)).body;
+  const plNet = async () => (await call(`/accounting/pl?from=${from}&to=${to}`)).body.now.net;
+  const cats = (await call('/categories')).body as { id: number; level: number; name: string; dept_id: number | null }[];
+  const depts = (await call('/departments')).body as { id: number; name: string }[];
+  // Every top-level category became a department of its own.
+  for (const c of cats.filter((x) => x.level === 1)) assert.ok(depts.some((x) => x.id === c.dept_id && x.name === c.name), c.name);
+
+  let r = await report();
+  assert.ok(r.departments.length >= 2);
+  assert.equal(Math.round(r.total * 100), Math.round((await plNet()) * 100));
+  const salesSum = r.departments.reduce((t: number, x: { sales: number }) => t + x.sales, 0) + r.shared.sales;
+  assert.equal(Math.round(salesSum * 100), Math.round((await call(`/accounting/pl?from=${from}&to=${to}`)).body.now.sales * 100));
+
+  // An expense for one department shows there.
+  const elec = ((await call('/accounts?kind=category')).body as { id: number; name: string }[]).find((c) => c.name === 'Electricity')!.id;
+  const top = cats.filter((x) => x.level === 1);
+  const one = top[0];
+  const before = r.departments.find((x: { id: number }) => x.id === one.dept_id)?.total_expenses ?? 0;
+  assert.equal((await call('/expenses', { category_id: elec, amount: 700, dept_id: one.dept_id })).status, 201);
+  r = await report();
+  assert.equal(r.departments.find((x: { id: number }) => x.id === one.dept_id).total_expenses - before, 700);
+
+  // Moving a category into another department moves its past sales; the total stays the same.
+  const total = r.total;
+  const other = top[1];
+  const salesOf = (rep: typeof r, id: number | null) => rep.departments.find((x: { id: number }) => x.id === id)?.sales ?? 0;
+  const a0 = salesOf(r, one.dept_id), b0 = salesOf(r, other.dept_id);
+  assert.equal((await call(`/categories/${other.id}/department`, { dept_id: one.dept_id })).status, 204);
+  r = await report();
+  assert.equal(Math.round(salesOf(r, one.dept_id) * 100), Math.round((a0 + b0) * 100));
+  assert.equal(Math.round(r.total * 100), Math.round(total * 100));
+  assert.equal((await call(`/categories/${other.id}/department`, { dept_id: other.dept_id })).status, 204);
+  assert.equal((await call('/accounting/check')).body.ok, true);
+});
+
+test('customer profile: spending net of returns, visits, favourites and purchase history', async () => {
+  const shirt = await variant('XS-WTR-MUM-500ML');
+  const price = Number(shirt.units[0].selling_price);
+  const cu = (await call('/customers', { name: 'Profile Test', phone: '01999-000999' })).body;
+  const empty = (await call(`/customers/${cu.id}/profile`)).body;
+  assert.equal(empty.visits, 0);
+  assert.equal(empty.last_visit, null);
+
+  const buy = async (qty: number) => { const r = await call('/sales', { payment_method: 'Cash', cash_received: price * qty * 2, customer_id: cu.id,
+    lines: [{ variant_unit_id: shirt.units[0].id, quantity: qty }] }); assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body; };
+  const a = await buy(2);
+  await buy(1);
+  const gone = await buy(1);
+  const v = await call(`/sales/${gone.id}/void`, {}); assert.ok(v.status < 300, JSON.stringify(v.body));
+  await call('/returns', { sale_id: a.id, refund_method: 'Cash', reason: 'Too small', lines: [{ sale_line_id: a.lines[0].id, quantity: 1 }] });
+
+  const p = (await call(`/customers/${cu.id}/profile`)).body;
+  assert.equal(p.visits, 2, 'a cancelled bill is not a visit');
+  assert.equal(Math.round(p.spent * 100), Math.round(price * 2 * 100), 'three shirts bought, one returned');
+  assert.equal(p.favourites[0].times, 2);
+  assert.ok(p.last_visit);
+  assert.equal((await call(`/sales?customer_id=${cu.id}`)).body.length, 3, 'history lists cancelled bills too');
+  assert.equal((await call('/customers/999999/profile')).status, 404);
+});
+
+test('loyalty points: earn by department rate, use as money off, returns, expiry, value change, and the books agree', async () => {
+  const water = await variant('XS-WTR-MUM-500ML');
+  const u = water.units[0];
+  const price = Number(u.selling_price);
+  const cu = (await call('/customers', { name: 'Points Test', phone: '01999-000777' })).body;
+  const check = async () => { const r = (await call('/accounting/check')).body; assert.equal(r.ok, true, JSON.stringify(r)); };
+  const settings = (await call('/points/settings')).body;
+  const dept = Number((await pool.query('SELECT dept_of_variant($1) AS d', [water.id])).rows[0].d);
+  const set = (more: object) => call('/points/settings', { on: true, spend: 10, value: 1, min: 10, months: 12, ...more });
+  assert.equal((await set({ departments: [{ id: dept, points_rate: 1 }] })).status, 204);
+  const balance = async () => (await call(`/customers/${cu.id}/points`)).body.points;
+  const buy = async (qty: number, extra: object = {}) => {
+    const r = await call('/sales', { payment_method: 'Cash', cash_received: price * qty * 2, customer_id: cu.id, lines: [{ variant_unit_id: u.id, quantity: qty }], ...extra });
+    assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body;
+  };
+
+  // Tk 10 = 1 point on the bill before VAT; fractions dropped.
+  const a = await buy(20);
+  assert.equal(a.points_earned, Math.floor(price * 20 / 10));
+  assert.equal(a.points_balance, a.points_earned);
+  await check();
+
+  // Half points in this department.
+  assert.equal((await set({ departments: [{ id: dept, points_rate: 0.5 }] })).status, 204);
+  const b = await buy(10);
+  assert.equal(b.points_earned, Math.floor(price * 10 * 0.5 / 10));
+  assert.equal((await set({ departments: [{ id: dept, points_rate: 1 }] })).status, 204);
+
+  // Using points: below the minimum is refused; 10 points take Tk 10 off and earn nothing on that part.
+  assert.equal((await call('/sales', { payment_method: 'Cash', cash_received: price * 50, customer_id: cu.id, points_used: 5, lines: [{ variant_unit_id: u.id, quantity: 10 }] })).status, 400);
+  assert.equal((await call('/sales', { payment_method: 'Cash', cash_received: price * 50, points_used: 10, lines: [{ variant_unit_id: u.id, quantity: 10 }] })).status, 400);
+  const before = await balance();
+  const c = await buy(10, { points_used: 10 });
+  assert.equal(Number(c.points_paid), 10);
+  assert.equal(Number(c.change_due), Math.round((price * 20 - (Number(c.total) - 10)) * 100) / 100);
+  assert.ok(c.points_earned < Math.floor(price * 10 / 10) + 1);
+  assert.equal(await balance(), before - 10 + c.points_earned);
+  await check();
+
+  // A return of half the first bill takes back half its points.
+  const bal = await balance();
+  const ret = await call('/returns', { sale_id: a.id, refund_method: 'Cash', lines: [{ sale_line_id: a.lines[0].id, quantity: 10 }] });
+  assert.equal(ret.status, 201, JSON.stringify(ret.body));
+  assert.equal(ret.body.return.points_taken, Math.floor(a.points_earned / 2));
+  assert.equal(await balance(), bal - ret.body.return.points_taken);
+  // Returning the bill paid with points gives the points back instead of cash.
+  const r2 = await call('/returns', { sale_id: c.id, refund_method: 'Cash', lines: [{ sale_line_id: c.lines[0].id, quantity: 10 }] });
+  assert.equal(r2.body.return.points_back, 10);
+  assert.equal(Math.round(Number(r2.body.return.refund_amount) * 100), Math.round((Number(c.total) - 10) * 100));
+  await check();
+
+  // Changing what a point is worth re-values the points held.
+  assert.equal((await set({ value: 2 })).status, 204);
+  await check();
+
+  // Points older than the expiry time and never used expire.
+  const left = await balance();
+  await pool.query(`UPDATE sales SET created_at = now() - interval '13 months' WHERE id = $1`, [b.id]);
+  const p = (await call(`/customers/${cu.id}/points`)).body;
+  assert.equal(p.history[0].kind, 'expired');
+  assert.equal(p.points, left - b.points_earned);
+  await check();
+
+  await call('/points/settings', { on: settings.on, spend: settings.spend, value: settings.value, min: settings.min, months: settings.months, departments: settings.departments });
+  await check();
+});
+
+test('customer report: totals match the bills, top, new and slipping-away customers', async () => {
+  const water = await variant('XS-WTR-MUM-500ML');
+  const u = water.units[0];
+  const price = Number(u.selling_price);
+  const buy = async (cid: number, qty: number) => {
+    const r = await call('/sales', { payment_method: 'Cash', cash_received: price * qty * 2, customer_id: cid, lines: [{ variant_unit_id: u.id, quantity: qty }] });
+    assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body;
+  };
+  const fan = (await call('/customers', { name: 'Report Fan', phone: '01999-000666' })).body;
+  const gone = (await call('/customers', { name: 'Report Gone', phone: '01999-000555' })).body;
+  const a = await buy(fan.id, 3); const b = await buy(fan.id, 2);
+  const old = [await buy(gone.id, 1), await buy(gone.id, 1), await buy(gone.id, 1)];
+  await pool.query(`UPDATE sales SET created_at = now() - interval '100 days' WHERE id = ANY($1)`, [old.map((s) => s.id)]);
+
+  const today = new Date().toLocaleDateString('en-CA');
+  const r = (await call(`/reports/customers?from=${today}&to=${today}`)).body;
+  const bills = (await call(`/sales?date=${today}`)).body.filter((s: any) => !s.voided_at);
+  const expected = bills.reduce((t: number, s: any) => t + Number(s.total) - Number(s.returned_amount), 0);
+  assert.equal(Math.round(r.summary.total * 100), Math.round(expected * 100));
+  const me = r.top.find((x: any) => x.id === fan.id);
+  assert.equal(me.visits, 2);
+  assert.equal(Math.round(me.spent * 100), Math.round((Number(a.total) + Number(b.total)) * 100));
+  assert.ok(me.profit < me.spent);
+  assert.ok(r.new.find((x: any) => x.id === fan.id).came_back);
+  assert.ok(r.lost.find((x: any) => x.id === gone.id).days_away >= 99);
+  assert.ok(!r.lost.find((x: any) => x.id === fan.id));
+  assert.equal((await call(`/reports/customers?from=${today}&to=${today}&away=30`)).body.away, 30);
+});
+
+test('due reminders: who is listed, the message stage, the log, the gap and paid-after-reminder', async () => {
+  const water = await variant('XS-WTR-MUM-500ML');
+  const u = water.units[0];
+  const price = Number(u.selling_price);
+  const cu = (await call('/customers', { name: 'Remind Me', phone: '01999-000444', credit_limit: price * 10 })).body;
+  const sale = await call('/sales', { payment_method: 'Cash', cash_received: 0, customer_id: cu.id, on_credit: price * 2,
+    lines: [{ variant_unit_id: u.id, quantity: 2 }] });
+  assert.equal(sale.status, 201, JSON.stringify(sale.body));
+  const s0 = (await call('/reminders/settings')).body;
+  assert.equal((await call('/reminders/settings', { gap: 7, lang: 'en', pay_number: 'bKash 01700-112233', templates: s0.defaults })).status, 204);
+  const mine = async () => (await call('/reminders')).body.list.find((x: any) => x.id === cu.id);
+
+  let r = await mine();
+  assert.equal(r.stage, 'soon');
+  assert.match(r.message, /Remind Me/);
+  assert.match(r.message, /bKash 01700-112233/);
+
+  // 40 days old: overdue; 70 days: the firm message.
+  await pool.query(`UPDATE sales SET created_at = now() - interval '40 days' WHERE id = $1`, [sale.body.id]);
+  assert.equal((await mine()).stage, 'overdue');
+  await pool.query(`UPDATE sales SET created_at = now() - interval '70 days' WHERE id = $1`, [sale.body.id]);
+  r = await mine();
+  assert.equal(r.stage, 'late');
+  assert.match(r.message, /(69|70) days/); // whole days; clock rounding can give 69
+  assert.match((await call('/reminders?lang=bn')).body.list.find((x: any) => x.id === cu.id).message, /টাকা/);
+
+  // Logged, and marked as reminded recently.
+  assert.equal(r.recent, false);
+  const log = await call('/reminders', { customer_id: cu.id, message: r.message });
+  assert.equal(log.status, 201, JSON.stringify(log.body));
+  assert.equal((await mine()).recent, true);
+  assert.equal((await call(`/customers/${cu.id}/reminders`)).body.length, 1);
+  assert.ok((await call(`/customers/${cu.id}/profile`)).body.last_reminded);
+
+  // They pay after the reminder: counted; then they owe nothing and drop off the list.
+  const acc = (await call('/accounts?kind=money')).body.find((a: any) => a.money_type === 'cash');
+  assert.equal((await call('/customer-receipts', { customer_id: cu.id, amount: price * 2, account_id: acc.id })).status, 201);
+  const all = (await call('/reminders')).body;
+  assert.ok(all.month.paid_customers >= 1);
+  assert.equal(all.list.find((x: any) => x.id === cu.id), undefined);
+  assert.equal((await call('/reminders', { customer_id: cu.id, message: 'Paid already?' })).status, 409);
+});
+
+test('kisti: rules from Setup, plan and schedule, service charge, payments fill oldest parts, late parts, books agree', async () => {
+  const charger = await variant('XS-CHG-ANK20W');
+  const water = await variant('XS-WTR-MUM-500ML');
+  const check = async () => { const r = (await call('/accounting/check')).body; assert.equal(r.ok, true, JSON.stringify(r)); };
+  const dept = (v: any) => pool.query('SELECT dept_of_variant($1) AS d', [v.id]).then((r) => Number(r.rows[0].d));
+  const s0 = (await call('/kisti/settings')).body;
+  const set = await call('/kisti/settings', { on: true, min_down_pct: 30, plans: [{ months: 3, charge: 0 }, { months: 6, charge: 5 }], guarantor_months: 6, nid_required: true,
+    departments: [{ id: await dept(charger), kisti_allowed: true }, { id: await dept(water), kisti_allowed: false }] });
+  assert.equal(set.status, 204, JSON.stringify(set.body));
+  const cu = (await call('/customers', { name: 'Kisti Buyer', phone: '01999-000333' })).body;
+  const first = new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA');
+  // Work out the bill first, then sell with the rest on kisti.
+  const quote = async (v = charger) => { const p = Number(v.units[0].selling_price) * 3; return Math.round(p * 100) / 100; };
+  const sub = await quote();
+  const bill = (await call('/settings')).body;
+  const total = Math.round(sub * (1 + Number(bill.vat_percent) / 100) * 100) / 100;
+  const down = Math.round(total * 0.4 * 100) / 100;
+  const rest = Math.round((total - down) * 100) / 100;
+  const kisti = (months: number, k: object = {}, v = charger) => call('/sales', { payment_method: 'Cash', cash_received: down, customer_id: cu.id, on_credit: rest,
+    lines: [{ variant_unit_id: v.units[0].id, quantity: 3 }], kisti: { months, first_due: first, ...k } });
+
+  assert.equal((await kisti(3)).status, 400, 'NID needed');
+  assert.equal((await kisti(6, { nid: '1990123456789' })).status, 400, 'guarantor needed for 6 months');
+  assert.equal((await kisti(4, { nid: '1990123456789' })).status, 400, 'no 4-month plan');
+  assert.equal((await kisti(3, { nid: '1990123456789' }, water)).status, 400, 'grocery not allowed');
+  const low = await call('/sales', { payment_method: 'Cash', cash_received: 1, customer_id: cu.id, on_credit: Math.round((total - 1) * 100) / 100,
+    lines: [{ variant_unit_id: charger.units[0].id, quantity: 3 }], kisti: { months: 3, first_due: first, nid: '1990123456789' } });
+  assert.equal(low.status, 400, 'down payment below 30%');
+
+  const a = await kisti(3, { nid: '1990123456789', imei: '356789012345678' });
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+  assert.equal(a.body.kisti.parts.length, 3);
+  assert.equal(Math.round(a.body.kisti.parts.reduce((t: number, p: any) => t + Number(p.amount), 0) * 100), Math.round(rest * 100));
+  assert.equal(Number(a.body.kisti_charge), 0);
+  const b = await kisti(6, { guarantor_name: 'Karim', guarantor_phone: '01711-000000' });
+  assert.equal(b.status, 201, JSON.stringify(b.body));
+  const charge = Math.round(rest * 5) / 100;
+  assert.equal(Math.round(Number(b.body.kisti_charge) * 100), Math.round(charge * 100));
+  assert.equal(Math.round(b.body.kisti.parts.reduce((t: number, p: any) => t + Number(p.amount), 0) * 100), Math.round((rest + charge) * 100));
+  await check();
+
+  // Paying the first part of the older plan.
+  const acc = (await call('/accounts?kind=money')).body.find((x: any) => x.money_type === 'cash');
+  assert.equal((await call('/customer-receipts', { customer_id: cu.id, amount: Number(a.body.kisti.parts[0].amount), account_id: acc.id })).status, 201);
+  let plans = (await call(`/kisti?customer_id=${cu.id}`)).body;
+  const pa = plans.find((p: any) => p.sale_id === a.body.id), pb = plans.find((p: any) => p.sale_id === b.body.id);
+  assert.equal(pa.schedule[0].done, true);
+  assert.equal(pa.schedule[1].done, false);
+  assert.equal(pb.left, pb.plan_total);
+  assert.equal(pa.status, 'running');
+
+  // Its second part falls due in the past: late. Kisti bills don't make the customer "overdue" for ordinary baki.
+  await pool.query(`UPDATE kisti_installments SET due_date = current_date - 5 WHERE plan_id = $1 AND n = 2`, [pa.id]);
+  await pool.query(`UPDATE sales SET created_at = now() - interval '40 days' WHERE id = ANY($1)`, [[a.body.id, b.body.id]]);
+  plans = (await call(`/kisti?customer_id=${cu.id}`)).body;
+  const late = plans.find((p: any) => p.sale_id === a.body.id);
+  assert.equal(late.status, 'late');
+  assert.equal(late.days_late, 5);
+  assert.equal((await call('/customers')).body.find((x: any) => x.id === cu.id).overdue, false);
+  await check();
+
+  await call('/kisti/settings', { ...s0, departments: s0.departments.map((d: any) => ({ id: d.id, kisti_allowed: d.kisti_allowed })) });
+});
+
+test('offers: best offer per line, buy X get Y, bill offer, groups, personal discount, promo codes, returns, books agree', async () => {
+  const water = await variant('XS-WTR-MUM-500ML');
+  const charger = await variant('XS-CHG-ANK20W');
+  const wu = water.units.find((u: any) => Number(u.quantity) === 1), cu1 = charger.units[0];
+  const wp = Number(wu.selling_price), cp = Number(cu1.selling_price);
+  const today = new Date().toLocaleDateString('en-CA'), later = new Date(Date.now() + 40 * 86400000).toLocaleDateString('en-CA');
+  const check = async () => { const r = (await call('/accounting/check')).body; assert.equal(r.ok, true, JSON.stringify(r)); };
+  const made: number[] = [];
+  const offer = async (o: object) => { const r = await call('/offers', { starts_on: today, ends_on: later, ...o }); assert.equal(r.status, 201, JSON.stringify(r.body)); made.push(r.body.id); return r.body.id; };
+  const price = (lines: object[], extra: object = {}) => call('/offers/price', { lines, ...extra }).then((r) => r.body);
+  const W = (q: number) => ({ variant_unit_id: wu.id, quantity: q }), C = (q: number) => ({ variant_unit_id: cu1.id, quantity: q });
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+
+  try {
+    // Two offers on water: the better one wins on the line.
+    await offer({ name: 'Water 10', kind: 'pct', value: 10, all_items: false, targets: [{ kind: 'variant', ref_id: water.id }] });
+    await offer({ name: 'Water 20', kind: 'pct', value: 20, all_items: false, targets: [{ kind: 'product', ref_id: water.product_id }] });
+    let p = await price([W(2)]);
+    assert.equal(p.lines[0].label, 'Water 20');
+    assert.equal(p.total, r2(wp * 2 * 0.2));
+
+    // Buy 2 get 1 free on the charger: the free piece is the cheapest.
+    await offer({ name: 'Charger 2+1', kind: 'bxgy', value: 100, buy_qty: 2, get_qty: 1, all_items: false, targets: [{ kind: 'variant', ref_id: charger.id }] });
+    p = await price([C(3)]);
+    assert.equal(p.total, r2(cp));
+    p = await price([C(2)]);
+    assert.equal(p.total, 0);
+    assert.ok(p.hints.some((h: string) => /1 more/.test(h)), JSON.stringify(p.hints));
+
+    // Members-only bill offer needs a customer; a group offer only for the group.
+    const vip = (await call('/customer-groups', { name: 'Offer VIP ' + Date.now() })).body;
+    const a = (await call('/customers', { name: 'Offer Member', phone: '01999-100' + String(Date.now()).slice(-3) })).body;
+    const b = (await call('/customers', { name: 'Offer Other', phone: '01999-200' + String(Date.now()).slice(-3) })).body;
+    assert.equal((await call(`/customers/${a.id}/special`, { group_ids: [vip.id], personal_pct: 50, personal_cap: 5 })).status, 204);
+    await offer({ name: 'VIP 15', kind: 'pct', value: 15, audience: 'groups', audience_ids: [vip.id], all_items: false, targets: [{ kind: 'variant', ref_id: water.id }] });
+    assert.equal((await price([W(1)], { customer_id: b.id })).lines[0].label, 'Water 20');
+    // Member: personal 50% capped at Tk 5 vs 20% vs 15%. Best is whichever saves more on this line.
+    const mine = (await price([W(1)], { customer_id: a.id })).total;
+    assert.equal(mine, r2(Math.max(wp * 0.2, Math.min(5, wp * 0.5))));
+
+    // Shared promo code: competes with the item offers unless it combines.
+    await offer({ name: 'Code X30', kind: 'bill', value: 30, code_mode: 'shared', code: 'X30TEST', combine: true, per_customer: 1, min_bill: 0 });
+    assert.match((await price([W(2)], { promo_code: 'X30TEST' })).code.message, /phone number/, 'per-customer code needs the customer');
+    p = await price([W(2)], { promo_code: 'x30test', customer_id: b.id });
+    assert.equal(p.total, r2(wp * 2 * 0.2 + 30 > wp * 2 ? wp * 2 : wp * 2 * 0.2 + 30));
+    assert.ok(p.applied.some((x: any) => x.code === 'X30TEST'));
+    assert.equal((await price([W(2)], { promo_code: 'NOPE99' })).code.ok, false);
+
+    // Personal codes: one per customer, used once, picks the customer at the till.
+    const pid = await offer({ name: 'For You', kind: 'bill', value: 10, bill_pct: true, code_mode: 'personal' });
+    const codes = await call(`/offers/${pid}/codes`, { customer_ids: [b.id], days: 30, lang: 'en' });
+    assert.equal(codes.status, 201, JSON.stringify(codes.body));
+    const code = codes.body[0].code;
+    assert.match(codes.body[0].message, new RegExp(code));
+    p = await price([C(1)], { promo_code: code });
+    assert.equal(p.customer?.id, b.id);
+    const sale = await call('/sales', { payment_method: 'Cash', cash_received: 100000, lines: [C(1)], promo_code: code });
+    assert.equal(sale.status, 201, JSON.stringify(sale.body));
+    assert.equal(Number(sale.body.customer_id), b.id);
+    assert.equal(r2(Number(sale.body.discount)), r2(cp * 0.1));
+    const again = await call('/sales', { payment_method: 'Cash', cash_received: 100000, lines: [C(1)], promo_code: code });
+    assert.equal(again.status, 400, 'a personal code is used once');
+
+    // Manual discount on top of offers is refused while the rule is off.
+    const manual = await call('/sales', { payment_method: 'Cash', cash_received: 100000, lines: [W(2)], discount: 1 });
+    assert.equal(manual.status, 400);
+
+    // An offer sale, then a return refunds what the line really cost.
+    const ws = await call('/sales', { payment_method: 'Cash', cash_received: 100000, lines: [W(5)] });
+    assert.equal(ws.status, 201, JSON.stringify(ws.body));
+    const line = ws.body.lines[0];
+    assert.equal(line.offer_label, 'Water 20');
+    assert.equal(r2(Number(line.discount)), r2(wp * 5 * 0.2));
+    const ret = await call('/returns', { sale_id: ws.body.id, refund_method: 'Cash', lines: [{ sale_line_id: line.id, quantity: 1 }] });
+    assert.equal(ret.status, 201, JSON.stringify(ret.body));
+    const total = Number(ws.body.total), sub = Number(ws.body.subtotal) - Number(ws.body.discount);
+    assert.ok(Math.abs(Number(ret.body.return.amount) - r2(wp * 0.8 * total / sub)) < 0.02, JSON.stringify(ret.body));
+
+    // Report counts the offers; changing a used offer's discount is refused.
+    const rep = (await call(`/reports/offers?from=${today}&to=${today}`)).body;
+    assert.ok(rep.offers.some((o: any) => o.label === 'Water 20' && o.pieces >= 5));
+    const used = (await call(`/offers/${made[1]}`)).body;
+    assert.equal((await call(`/offers/${made[1]}`, { ...used, value: 25 })).status, 409);
+    await check();
+  } finally {
+    for (const o of made) await call(`/offers/${o}/stop`, {});
+  }
+});
+
+test('categories: rename, move, code locked once products use it, no loops', async () => {
+  const t = Date.now().toString(36).toUpperCase().slice(-5);
+  const a = (await call('/categories', { name: 'Cat A ' + t, code: 'CA' + t })).body;
+  const b = (await call('/categories', { name: 'Cat B ' + t, code: 'CB' + t })).body;
+  const leaf = (await call('/categories', { name: 'Leaf ' + t, code: 'LF' + t, parent_id: a.id })).body;
+  const r = await call(`/categories/${leaf.id}`, { name: 'Leaf two ' + t, code: 'LG' + t, parent_id: b.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(Number(r.body.parent_id), b.id);
+  assert.equal((await call(`/categories/${b.id}`, { name: b.name, code: b.code, parent_id: leaf.id })).status, 409, 'no loops');
+  // a leaf with no children can go to the top level
+  assert.equal((await call(`/categories/${leaf.id}`, { name: 'Leaf two ' + t, code: 'LG' + t, parent_id: null })).body.level, 1);
+  // a category holding products keeps its code
+  const used = (await pool.query('SELECT c.id, c.name, c.code, c.parent_id FROM categories c WHERE EXISTS (SELECT 1 FROM products p WHERE p.category_id = c.id) LIMIT 1')).rows[0];
+  assert.equal((await call(`/categories/${used.id}`, { name: used.name, code: used.code + 'X', parent_id: used.parent_id === null ? null : Number(used.parent_id) })).status, 409);
+});
+
+test('automatic departments: a top category makes one, renames it, and deleting removes it; a hand link makes it manual', async () => {
+  const t = Date.now().toString(36).toUpperCase().slice(-5);
+  const depts = async () => (await call('/departments')).body as { id: number; name: string; auto_category_id: number | null; is_active: boolean }[];
+  const top = (await call('/categories', { name: 'Auto ' + t, code: 'AU' + t })).body;
+  let d = (await depts()).find((x) => Number(x.auto_category_id) === top.id);
+  assert.ok(d, 'department made');
+  assert.equal(d!.name, 'Auto ' + t);
+  assert.equal(Number(top.dept_id), d!.id);
+  await call(`/categories/${top.id}`, { name: 'Auto two ' + t, code: 'AU' + t, parent_id: null });
+  assert.equal((await depts()).find((x) => x.id === d!.id)!.name, 'Auto two ' + t, 'renamed with its category');
+  // linking another category by hand makes it manual
+  const other = (await call('/categories', { name: 'Other ' + t, code: 'OT' + t })).body;
+  const sub = (await call('/categories', { name: 'Sub ' + t, code: 'SB' + t, parent_id: other.id })).body;
+  assert.equal((await call(`/categories/${sub.id}/department`, { dept_id: d!.id })).status, 204);
+  assert.equal((await depts()).find((x) => x.id === d!.id)!.auto_category_id, null);
+  await call(`/categories/${sub.id}/department`, { dept_id: null });
+  // an automatic department goes with its empty category
+  const gone = (await call('/categories', { name: 'Gone ' + t, code: 'GN' + t })).body;
+  const gd = (await depts()).find((x) => Number(x.auto_category_id) === gone.id)!;
+  assert.equal((await fetch(`${base}/categories/${gone.id}`, { method: 'DELETE' })).status, 204);
+  assert.equal((await depts()).some((x) => x.id === gd.id), false);
+});
