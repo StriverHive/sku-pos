@@ -1483,3 +1483,15 @@ test('backups: made on demand, listed, and only downloadable on the shop PC', as
   const { rmSync } = await import('node:fs');
   rmSync(`${list.folder}/${f.name}`);
 });
+
+test('cash drawer settings: change kept each night and the notes counted', async () => {
+  const s = (await call('/settings')).body;
+  assert.equal((await call('/settings', { ...s, cash_notes: '50, abc' })).status, 400);
+  try {
+    const saved = (await call('/settings', { ...s, drawer_float: 1500, cash_notes: '50, 20, 10, 5, 1, 0.5' })).body;
+    assert.equal(Number(saved.drawer_float), 1500);
+    const d = (await call('/drawer')).body;
+    assert.equal(d.cash_notes, '50, 20, 10, 5, 1, 0.5');
+    assert.equal(Number(d.drawer_float), 1500);
+  } finally { await call('/settings', s); }
+});

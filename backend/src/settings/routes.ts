@@ -20,13 +20,16 @@ export function registerSettings(app: Express) {
       currency_symbol: z.string().trim().min(1, 'Enter the currency symbol').max(8).default('Tk'), currency_after: z.boolean().default(false),
       number_format: z.enum(['en-US', 'en-IN', 'de-DE', 'fr-FR']).default('en-US'),
       time_zone: z.string().trim().default(shop.tz).refine(validTz, 'Choose a time zone from the list'),
+      drawer_float: money.default(2000),
+      cash_notes: z.string().trim().max(200).default('').refine((s) => !s || s.split(',').every((x) => /^\d+(\.\d{1,2})?$/.test(x.trim()) && Number(x) > 0),
+        'Notes and coins: numbers separated by commas, e.g. 1000, 500, 100, 50'),
     }).parse(req.body);
     const saved = (await pool.query(`UPDATE shop_settings SET name = $1, address = $2, phone = $3, vat_percent = $4, receipt_footer = $5,
       over_receipt_rule = $6, over_receipt_limit_pct = $7, expired_sale_rule = $8, min_margin_pct = $9,
       drawer_required = $10, cash_short_flag = $11, credit_limit_rule = $12, credit_days = $13,
-      currency_symbol = $14, currency_after = $15, number_format = $16, time_zone = $17 RETURNING *`,
+      currency_symbol = $14, currency_after = $15, number_format = $16, time_zone = $17, drawer_float = $18, cash_notes = $19 RETURNING *`,
       [b.name, b.address, b.phone, b.vat_percent, b.receipt_footer, b.over_receipt_rule, b.over_receipt_limit_pct, b.expired_sale_rule, b.min_margin_pct,
-        b.drawer_required, b.cash_short_flag, b.credit_limit_rule, b.credit_days, b.currency_symbol, b.currency_after, b.number_format, b.time_zone])).rows[0];
+        b.drawer_required, b.cash_short_flag, b.credit_limit_rule, b.credit_days, b.currency_symbol, b.currency_after, b.number_format, b.time_zone, b.drawer_float, b.cash_notes])).rows[0];
     setCurrency(saved);
     shop.tz = saved.time_zone;
     res.json(saved);

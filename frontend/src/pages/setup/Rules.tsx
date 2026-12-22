@@ -1,5 +1,6 @@
 // Setup → Rules: how the shop works. Each section has its title and purpose on the left and its settings on the right;
 // one save bar appears only when something changed, and saves the shop rules and the loyalty points together.
+import { notesOf } from '../accounts/Drawer';
 import { useEffect, useState } from 'react';
 import { api, tk, type Settings, cur } from '../../app/api';
 import type { PointSettings } from '../sales/Loyalty';
@@ -119,6 +120,11 @@ export function Rules() {
           <Segmented label="Open drawer" value={shop.drawer_required} options={ONOFF} onChange={(v) => ed({ drawer_required: v })} /></Row>
         <Row label="Flag a cash shortage from" hint="Shortages this size or bigger show in red in the day history.">
           <Num label="Shortage flag" unit={cur()} before value={shop.cash_short_flag} onChange={(v) => ed({ cash_short_flag: v as unknown as number })} /></Row>
+        <Row label="Change kept in the drawer each night" hint="Suggested when closing the drawer; the rest goes to the safe. Next morning the drawer opens with this amount.">
+          <Num label="Change kept" unit={cur()} before value={shop.drawer_float} onChange={(v) => ed({ drawer_float: v as unknown as number })} /></Row>
+        <Row label="Notes and coins to count" hint={`Shown when counting the drawer, biggest first, separated by commas. Leave empty for the usual ones of your currency (${notesOf({ ...shop, cash_notes: "" }).join(', ')}).`}>
+          <input aria-label="Notes and coins" value={shop.cash_notes} placeholder={notesOf({ ...shop, cash_notes: '' }).join(', ')} style={{ width: 260 }}
+            onChange={(e) => ed({ cash_notes: e.target.value })} /></Row>
         <Row label="Customer over their credit limit" rec={shop.credit_limit_rule !== 'block' ? 'Block' : undefined}
           hint={shop.credit_limit_rule === 'block' ? 'The till refuses credit above the limit.' : 'The cashier is asked and can still allow it.'}>
           <Segmented label="Over credit limit" value={shop.credit_limit_rule} options={BW} onChange={(v) => ed({ credit_limit_rule: v })} /></Row>

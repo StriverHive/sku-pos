@@ -70,6 +70,9 @@ ALTER TABLE supplier_refunds ADD COLUMN IF NOT EXISTS account_id BIGINT REFERENC
 ALTER TABLE supplier_bills ADD COLUMN IF NOT EXISTS grn_value NUMERIC(12,2);  -- value its deliveries were booked at
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS drawer_required BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS cash_short_flag NUMERIC(12,2) NOT NULL DEFAULT 100;
+-- Cash drawer: change kept in the drawer each night, and the notes and coins counted at closing ('' = the currency's usual ones).
+ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS drawer_float NUMERIC(12,2) NOT NULL DEFAULT 2000 CHECK (drawer_float >= 0);
+ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS cash_notes VARCHAR(200) NOT NULL DEFAULT '';
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS credit_limit_rule VARCHAR(5) NOT NULL DEFAULT 'block' CHECK (credit_limit_rule IN ('block', 'warn'));
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS credit_days SMALLINT NOT NULL DEFAULT 30 CHECK (credit_days > 0);
 

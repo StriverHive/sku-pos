@@ -5,7 +5,6 @@ import { Fragment, useEffect, useState } from 'react';
 import { Cheques, Reconcile } from './Reconcile';
 import { api, ApiError, day, today, tk, type Account, type Customer, type Settings, type Variant, cur } from '../../app/api';
 
-const NOTES = [1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
 const FLOW: Record<string, string> = {
   sale: 'Cash sales', return: 'Cash refunds', customer_receipt: 'Customer credit payments', expense: 'Expenses paid', expense_pay: 'Expenses paid',
   transfer: 'Moved to / from safe or bank', supplier_payment: 'Paid to suppliers', supplier_refund: 'Refunds from suppliers', owner: "Owner's money", opening: 'Opening balance',
@@ -19,149 +18,8 @@ const useMoney = () => {
 };
 const Msg = ({ m }: { m: { ok?: string; err?: string } }) => <>{m.ok && <div className="ok">{m.ok}</div>}{m.err && <div className="err">{m.err}</div>}</>;
 
-// ---------- Today's cash ----------
-type DrawerState = { open: Session | null; last: Session | null; expected: number; flows: { doc_type: string; amount: number; n: number }[]; stale: boolean; drawer_required: boolean; cash_short_flag: number };
-type Session = { id: number; cls_no: string; opened_at: string; opened_by: string; open_expected: number; open_counted: number; open_reason: string;
-  expected: number | null; counted: number | null; left_float: number | null; to_safe: number | null; reason: string; closed_by: string | null; closed_at: string | null; difference?: number; notes?: Record<string, number> | null };
-
-export function Drawer() {
-  const [d, setD] = useState<DrawerState | null>(null);
-  const [hist, setHist] = useState<Session[]>([]);
-  const [z, setZ] = useState<Session | null>(null);
-  const load = () => { api<DrawerState>('/drawer').then(setD); api<Session[]>('/drawer/history').then(setHist); };
-  useEffect(load, []);
-  if (!d) return null;
-  return (
-    <>
-      <div className="spread page-head"><h1>Cash drawer</h1>{d.open && <span className="muted">{d.open.cls_no} · opened {new Date(d.open.opened_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} by {d.open.opened_by || '—'}</span>}</div>
-      {d.open ? <OpenDrawer d={d} onClosed={(s) => { setZ(s); load(); }} /> : <OpenForm d={d} onOpened={load} />}
-      <div className="card">
-        <h2>Past days</h2>
-        <table className="ledger pl">
-          <thead><tr><th>Number</th><th>Opened</th><th>Closed</th><th className="r">Should be</th><th className="r">Counted</th><th className="r">Difference</th><th>Why</th><th /></tr></thead>
-          <tbody>{hist.filter((s) => s.closed_at).map((s) => {
-            const diff = Number(s.difference);
-            return (
-              <tr key={s.id}>
-                <td className="mono">{s.cls_no}</td>
-                <td>{day(s.opened_at)}<div className="muted">{s.opened_by}</div></td>
-                <td>{day(s.closed_at)}<div className="muted">{s.closed_by}</div></td>
-                <td className="r">{tk(Number(s.expected))}</td>
-                <td className="r">{tk(Number(s.counted))}</td>
-                <td className={'r ' + (diff < 0 ? (-diff >= d.cash_short_flag ? 'bad-text' : 'warn-text') : '')}>{diff === 0 ? '—' : `${diff > 0 ? '+' : '−'}${tk(Math.abs(diff))}`}</td>
-                <td className="muted">{s.reason}</td>
-                <td><button className="link" onClick={() => setZ(s)}>Z-report</button></td>
-              </tr>);
-          })}</tbody>
-        </table>
-        {!hist.some((s) => s.closed_at) && <div className="empty">No closed days yet</div>}
-      </div>
-      {z && <ZReport s={z} onClose={() => setZ(null)} />}
-    </>
-  );
-}
-
-function OpenForm({ d, onOpened }: { d: DrawerState; onOpened: () => void }) {
-  const [counted, setCounted] = useState(String(d.expected));
-  const [reason, setReason] = useState('');
-  const [msg, setMsg] = useState<{ err?: string }>({});
-  const differs = n(counted) !== d.expected;
-  return (
-    <div className="card" style={{ maxWidth: 560 }}>
-      <h2>Open the drawer</h2>
-      <p className="muted">Count the float in the drawer before the first sale. {d.drawer_required && 'Cash sales wait until the drawer is open; card and mobile payments work any time.'}</p>
-      <div className="spread"><span>Left in the drawer at the last closing</span><b>{tk(d.expected)}</b></div>
-      <label className="stack">Counted now ({cur()})<input autoFocus className="num" inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} /></label>
-      {differs && <label className="stack">Why is it different?<input value={reason} placeholder="e.g. Owner took 500 for change" onChange={(e) => setReason(e.target.value)} /></label>}
-      <Msg m={msg} />
-      <button className="primary" disabled={differs && !reason.trim()} onClick={async () => {
-        try { await api('/drawer/open', { counted: n(counted), reason }); onOpened(); } catch (e) { setMsg({ err: (e as Error).message }); }
-      }}>Open drawer</button>
-    </div>
-  );
-}
-
-function OpenDrawer({ d, onClosed }: { d: DrawerState; onClosed: (s: Session) => void }) {
-  const o = d.open!;
-  const [notes, setNotes] = useState<Record<number, string>>({});
-  const [left, setLeft] = useState('2000');
-  const [reason, setReason] = useState('');
-  const [drop, setDrop] = useState(false);
-  const [msg, setMsg] = useState<{ err?: string }>({});
-  const counted = NOTES.reduce((t, x) => t + x * n(notes[x]), 0);
-  const anyCount = Object.values(notes).some((v) => v !== '');
-  const diff = Math.round((counted - d.expected) * 100) / 100;
-  const opening = Number(o.open_counted);
-  const close = async () => {
-    try {
-      const s = await api<Session>('/drawer/close', { notes: Object.fromEntries(NOTES.filter((x) => n(notes[x])).map((x) => [String(x), n(notes[x])])),
-        left_float: Math.min(n(left), counted), reason });
-      onClosed(s);
-    } catch (e) { setMsg({ err: (e as Error).message }); }
-  };
-  return (
-    <div className="cols">
-      <div className="card">
-        {d.stale && <div className="err">This drawer was opened on {day(o.opened_at)} and never closed. Count it and close it now; then open today's.</div>}
-        <h2>Cash in the drawer</h2>
-        <table className="ledger pl">
-          <tbody>
-            <tr><td>Opening float</td><td className="r">{tk(opening)}</td></tr>
-            {d.flows.map((f) => <tr key={f.doc_type}><td>{FLOW[f.doc_type] ?? f.doc_type} <span className="muted">({f.n})</span></td>
-              <td className={'r ' + (Number(f.amount) < 0 ? 'bad-text' : '')}>{Number(f.amount) < 0 ? '− ' : '+ '}{tk(Math.abs(Number(f.amount)))}</td></tr>)}
-            <tr className="sub"><td><b>Should be in the drawer</b></td><td className="r"><b>{tk(d.expected)}</b></td></tr>
-          </tbody>
-        </table>
-        <div className="row" style={{ marginTop: 12 }}>
-          <button onClick={() => setDrop(true)}>Move cash to the safe</button>
-          <button onClick={() => { location.hash = 'expenses'; }}>Pay a small expense</button>
-        </div>
-      </div>
-      <div className="card">
-        <h2>Close the day</h2>
-        <p className="muted">Count the notes. The system works out the total and the difference.</p>
-        <table className="notes"><tbody>{NOTES.map((x) => (
-          <tr key={x}><td>{tk(x)}</td><td>×</td>
-            <td><input inputMode="numeric" aria-label={`Number of ${tk(x)} notes`} value={notes[x] ?? ''} placeholder="0" onChange={(e) => setNotes({ ...notes, [x]: e.target.value.replace(/\D/g, '') })} /></td>
-            <td className="r">{n(notes[x]) ? tk(x * n(notes[x])) : ''}</td></tr>))}</tbody></table>
-        <div className="spread figure" style={{ marginTop: 8 }}>Counted <span>{tk(counted)}</span></div>
-        {anyCount && <div className={'spread ' + (diff < 0 ? 'bad-text' : diff > 0 ? 'warn-text' : 'good-text')} style={{ fontWeight: 600 }}>
-          {diff === 0 ? 'Matches' : diff < 0 ? 'Short' : 'Over'} <span>{diff === 0 ? '' : tk(Math.abs(diff))}</span></div>}
-        {anyCount && diff !== 0 && <label className="stack">What happened?{diff < 0 && ' (required)'}<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Gave too much change" /></label>}
-        <label className="stack">Leave in the drawer for tomorrow ({cur()})<input className="num" inputMode="decimal" value={left} onChange={(e) => setLeft(e.target.value)} /></label>
-        {anyCount && <div className="muted">{tk(Math.max(0, counted - Math.min(n(left), counted)))} goes to the safe.</div>}
-        <Msg m={msg} />
-        <button className="primary big" style={{ marginTop: 8 }} disabled={!anyCount || (diff < 0 && !reason.trim())} onClick={close}>Close the drawer</button>
-      </div>
-      {drop && <TransferModal fromCode="1000" toCode="1010" title="Move cash to the safe" onClose={(done) => { setDrop(false); if (done) location.reload(); }} />}
-    </div>
-  );
-}
-
-function ZReport({ s, onClose }: { s: Session; onClose: () => void }) {
-  const diff = Number(s.counted) - Number(s.expected);
-  return (
-    <div className="backdrop"><div className="modal" style={{ maxWidth: 420 }} role="dialog" aria-labelledby="z-title">
-      <h2 id="z-title">Z-report {s.cls_no}</h2>
-      <table className="ledger pl"><tbody>
-        <tr><td>Opened</td><td className="r">{new Date(s.opened_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} · {s.opened_by}</td></tr>
-        <tr><td>Closed</td><td className="r">{s.closed_at && new Date(s.closed_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} · {s.closed_by}</td></tr>
-        <tr><td>Opening float</td><td className="r">{tk(Number(s.open_counted))}</td></tr>
-        <tr><td>Should be in drawer</td><td className="r">{tk(Number(s.expected))}</td></tr>
-        <tr><td>Counted</td><td className="r">{tk(Number(s.counted))}</td></tr>
-        <tr className="sub"><td>{diff < 0 ? 'Short' : diff > 0 ? 'Over' : 'Difference'}</td><td className={'r ' + (diff < 0 ? 'bad-text' : '')}>{tk(Math.abs(diff))}</td></tr>
-        {s.reason && <tr><td>Reason</td><td className="r">{s.reason}</td></tr>}
-        <tr><td>Left for tomorrow</td><td className="r">{tk(Number(s.left_float))}</td></tr>
-        <tr><td>To the safe</td><td className="r">{tk(Number(s.to_safe))}</td></tr>
-      </tbody></table>
-      {s.notes && Object.keys(s.notes).length > 0 && <p className="muted">Notes: {Object.entries(s.notes).sort((a, b) => Number(b[0]) - Number(a[0])).map(([k, v]) => `${v} × ${k}`).join(', ')}</p>}
-      <div className="row end no-print"><button onClick={() => print()}>Print</button><button className="primary" onClick={onClose}>Done</button></div>
-    </div></div>
-  );
-}
-
 // ---------- Transfers ----------
-function TransferModal({ fromCode, toCode, title = 'Move money', onClose }: { fromCode?: string; toCode?: string; title?: string; onClose: (done: boolean) => void }) {
+export function TransferModal({ fromCode, toCode, title = 'Move money', onClose }: { fromCode?: string; toCode?: string; title?: string; onClose: (done: boolean) => void }) {
   const { active } = useMoney();
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(0);

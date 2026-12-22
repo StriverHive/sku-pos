@@ -12,7 +12,8 @@ export type Variant = {
 export type Settings = { name: string; address: string; phone: string; vat_percent: number; receipt_footer: string; over_receipt_rule: 'block' | 'warn' | 'limit'; over_receipt_limit_pct: number;
   expired_sale_rule: 'block' | 'warn'; min_margin_pct: number;
   drawer_required: boolean; cash_short_flag: number; credit_limit_rule: 'block' | 'warn'; credit_days: number;
-  currency_symbol: string; currency_after: boolean; number_format: 'en-US' | 'en-IN' | 'de-DE' | 'fr-FR'; time_zone: string };
+  currency_symbol: string; currency_after: boolean; number_format: 'en-US' | 'en-IN' | 'de-DE' | 'fr-FR'; time_zone: string;
+  drawer_float: number; cash_notes: string };
 export type Supplier = { id: number; name: string; phone: string; address: string; last_delivery: string | null };
 export type Sale = {
   id: number; subtotal: number; discount: number; vat: number; total: number; payment_method: string;

@@ -21,7 +21,8 @@ import { Returns } from '../pages/sales/Returns';
 import { StockHistory } from '../pages/inventory/History';
 import { Expiry } from '../pages/inventory/Batches';
 import { SupplierBills, SupplierReturns, Suppliers } from '../pages/purchasing/Payables';
-import { Accounts, Drawer, Expenses, Opening, Owner, ProfitLoss } from '../pages/accounts/Money';
+import { Accounts, Expenses, Opening, Owner, ProfitLoss } from '../pages/accounts/Money';
+import { Drawer, DrawerPill } from '../pages/accounts/Drawer';
 import { Customers } from '../pages/sales/Customers';
 import { BalanceSheet } from '../pages/reports/BalanceSheet';
 import { CashFlow } from '../pages/reports/CashFlow';
@@ -186,6 +187,7 @@ function App() {
       <main>
         {item.key === 'pos' && (
           <div className="till-bar">
+            <DrawerPill />
             <button onClick={() => { location.hash = 'returns'; }}>Return / exchange</button>
             <button onClick={() => setTill(!till)}>{till ? 'Show menu (Esc)' : 'Full-screen till'}</button>
           </div>

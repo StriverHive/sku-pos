@@ -73,7 +73,7 @@ async function drawerState(c: Db) {
   const flows = open ? (await c.query(`SELECT e.doc_type, sum(l.debit - l.credit) AS amount, count(*)::int AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
     WHERE l.account_id = $1 AND e.id > (SELECT max(id) FROM journal_entries WHERE doc_type = 'drawer_open' AND doc_id = $2) GROUP BY e.doc_type ORDER BY 2 DESC`,
     [drawer, open.id])).rows : [];
-  const settings = (await c.query('SELECT drawer_required, cash_short_flag FROM shop_settings')).rows[0];
+  const settings = (await c.query('SELECT drawer_required, cash_short_flag, drawer_float, cash_notes, currency_symbol FROM shop_settings')).rows[0];
   return { open, last: s, expected: expected / 100, flows, stale: open ? shopToday(new Date(open.opened_at)) !== shopToday() : false, ...settings };
 }
 
@@ -357,13 +357,13 @@ export function registerAccounting(app: Express) {
 
   app.post('/api/drawer/close', async (req, res) => {
     const b = z.object({
-      notes: z.record(z.string().regex(/^\d+$/), z.coerce.number().int().min(0)).default({}),
+      notes: z.record(z.string().regex(/^\d+(\.\d{1,2})?$/), z.coerce.number().int().min(0)).default({}),
       counted: money.optional(), left_float: money, reason: text(200),
     }).parse(req.body);
     const by = preparedBy(req);
     const out = await tx(async (c) => {
       const s = (await c.query('SELECT * FROM drawer_sessions WHERE closed_at IS NULL FOR UPDATE')).rows[0] ?? fail(409, 'The drawer is not open');
-      const fromNotes = Object.entries(b.notes).reduce((t, [note, n]) => t + Number(note) * 100 * n, 0);
+      const fromNotes = Object.entries(b.notes).reduce((t, [note, n]) => t + Math.round(Number(note) * 100) * n, 0);
       const counted = b.counted !== undefined ? cents(b.counted) : fromNotes;
       if (b.counted !== undefined && Object.keys(b.notes).length && fromNotes !== counted) fail(400, 'The notes do not add up to the amount counted');
       const expected = await balance(c, { accountId: await accountId(c, CASH_DRAWER) });
