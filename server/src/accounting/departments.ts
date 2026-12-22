@@ -2,8 +2,8 @@
 // Income and expense lines carry dept_id (NULL = Shared); the report splits Profit & Loss without changing its totals.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { fail, id } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { fail, id } from '../core/util.js';
 import { rebuildBooks } from './postings.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');

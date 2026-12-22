@@ -3,12 +3,12 @@
 // our money (an advance, or credit from returns); it is used up by the next bills, or they give it back as a refund.
 // Payments and debit notes clear the oldest bills first.
 import type { Express } from 'express';
-import { postDoc, voidDoc } from './accounting/postings.js';
-import { moneyAccount } from './accounting/engine.js';
+import { postDoc, voidDoc } from '../accounting/postings.js';
+import { moneyAccount } from '../accounting/engine.js';
 import { z } from 'zod';
-import { pool, tx } from './db.js';
-import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from './stock.js';
-import { cents, fail, fmtMoney, id, money } from './util.js';
+import { pool, tx } from '../core/db.js';
+import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
+import { cents, fail, fmtMoney, id, money } from '../core/util.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
 

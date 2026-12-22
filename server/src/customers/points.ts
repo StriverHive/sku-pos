@@ -2,9 +2,9 @@
 // The books carry the points customers hold as a debt, "Points owed to customers" (2500), valued at today's point value.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { preparedBy, type Db } from '../stock.js';
-import { cents, fail, id } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { preparedBy, type Db } from '../inventory/stock.js';
+import { cents, fail, id } from '../core/util.js';
 import { postDoc } from '../accounting/postings.js';
 
 export type PointRules = { on: boolean; spend: number; value: number; min: number; months: number };

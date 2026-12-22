@@ -1,4 +1,4 @@
-﻿import type { Db } from '../stock.js';
+﻿import type { Db } from '../inventory/stock.js';
 
 type Period = { from: string; to: string };
 type MoneyAccount = { id: number; name: string; start: number; end: number; previous_start: number; previous_end: number };

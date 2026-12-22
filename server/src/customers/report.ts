@@ -1,7 +1,7 @@
 // Reports → Customers: who brings in the money, who stopped coming, who is new. Read-only; numbers come from bills and returns.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool } from '../db.js';
+import { pool } from '../core/db.js';
 import { customerDues } from '../accounting/controller.js';
 import { pointBalance } from './points.js';
 

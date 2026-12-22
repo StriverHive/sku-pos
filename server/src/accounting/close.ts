@@ -2,9 +2,9 @@
 // Year-end close moves the year's profit into 3200 Profit from past years, so Profit & Loss starts again from zero.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { preparedBy, type Db } from '../stock.js';
-import { fail } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { preparedBy, type Db } from '../inventory/stock.js';
+import { fail } from '../core/util.js';
 import { postDoc } from './postings.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');

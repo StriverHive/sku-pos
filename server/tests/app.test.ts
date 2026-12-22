@@ -6,9 +6,9 @@ const url = new URL(process.env.DATABASE_URL!);
 url.pathname += '_test';
 process.env.DATABASE_URL = url.toString();
 
-const { migrate } = await import('./migrate.js');
-const { app } = await import('./app.js');
-const { pool } = await import('./db.js');
+const { migrate } = await import('../src/migrate.js');
+const { app } = await import('../src/app.js');
+const { pool } = await import('../src/core/db.js');
 
 let base = '';
 let server: ReturnType<typeof app.listen>;
@@ -902,7 +902,7 @@ test('B6: closing months and the year', async () => {
   assert.equal((await call('/close')).body.log[0].action, 'reopen');
 
   // Rebuilding the books from the documents gives the same closing entry.
-  const { rebuildBooks } = await import('./accounting/postings.js');
+  const { rebuildBooks } = await import('../src/accounting/postings.js');
   const c = await pool.connect();
   try { await c.query('BEGIN'); await rebuildBooks(c); await c.query('COMMIT'); } finally { c.release(); }
   assert.equal((await call('/accounting/balance-sheet?asOf=' + today)).body.current.amounts.retained, -50000);

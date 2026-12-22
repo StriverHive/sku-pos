@@ -1,8 +1,8 @@
 // Posting rules: which accounts each document moves. One function per document type, reading the saved document,
 // so the same rules serve live posting and rebuilding the books from history.
 import fs from 'node:fs';
-import type { Db } from '../stock.js';
-import { cents, fmtMoney } from '../util.js';
+import type { Db } from '../inventory/stock.js';
+import { cents, fmtMoney } from '../core/util.js';
 import { CASH_DRAWER, methodAccount, payAccount, post, reverse, type Line } from './engine.js';
 
 type Opts = { guard?: boolean; by?: string };

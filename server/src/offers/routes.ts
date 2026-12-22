@@ -3,9 +3,9 @@
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { loadUnits, preparedBy, type Db } from '../stock.js';
-import { cents, fail, fmtMoney, id } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { loadUnits, preparedBy, type Db } from '../inventory/stock.js';
+import { cents, fail, fmtMoney, id } from '../core/util.js';
 import { priceCart } from './engine.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');

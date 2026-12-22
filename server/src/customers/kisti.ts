@@ -3,9 +3,9 @@
 // write-offs and reminders all work as usual; this file adds the plan, its dates, and which parts are paid or late.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { nextNo, preparedBy, type Db } from '../stock.js';
-import { cents, fail, fmtMoney, id } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
+import { cents, fail, fmtMoney, id } from '../core/util.js';
 
 export type KistiRules = { on: boolean; min_down_pct: number; plans: { months: number; charge: number }[]; guarantor_months: number; nid_required: boolean };
 

@@ -1,10 +1,10 @@
 // Inventory → Expiry: what has expired, what expires soon, and old stock whose dates are not known yet.
 import type { Express } from 'express';
-import { postDoc } from './accounting/postings.js';
+import { postDoc } from '../accounting/postings.js';
 import { z } from 'zod';
-import { pool, tx } from './db.js';
+import { pool, tx } from '../core/db.js';
 import { moveStock, nextNo, preparedBy } from './stock.js';
-import { fail, id } from './util.js';
+import { fail, id } from '../core/util.js';
 
 export const EXPIRY_SELECT = `
   SELECT b.id, b.batch_no, b.expiry_date, b.quantity, b.unit_cost, b.created_at, v.id AS variant_id, v.sku, v.cost_price,

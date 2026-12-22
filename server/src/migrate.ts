@@ -26,7 +26,8 @@ export async function migrate(url: string, opts: { fresh?: boolean; seed?: boole
     if (opts.fresh) await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
     const exists = (await c.query("SELECT to_regclass('public.categories') AS t")).rows[0].t;
     if (!exists) {
-      await c.query(sql('./schema.sql'));
+      // Each engine's base tables; the order matters because later tables point at earlier ones.
+      for (const engine of ['catalog', 'settings', 'purchasing', 'sales', 'inventory']) await c.query(sql(`./${engine}/schema.sql`));
       console.log(`Created tables in ${name}`);
     } else if (opts.seed) {
       throw new Error(`Tables already exist in ${name}. Run "npm run db:reset" to wipe and reseed`);
@@ -44,5 +45,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Set DATABASE_URL in server/.env');
   await migrate(url, { seed: process.argv.includes('--seed'), fresh: process.argv.includes('--fresh') });
-  (await import('./db.js')).pool.end();
+  (await import('./core/db.js')).pool.end();
 }

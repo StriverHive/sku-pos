@@ -1,11 +1,11 @@
-import { fmtMoney } from '../util.js';
+import { fmtMoney } from '../core/util.js';
 // Accounting controller: money accounts, today's cash, expenses, customers and credit, owner's money,
 // opening balances and reports. Every write goes through the engine (postings.ts → engine.ts).
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { nextNo, preparedBy, type Db } from '../stock.js';
-import { cents, fail, id, money } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
+import { cents, fail, id, money } from '../core/util.js';
 import { accountId, balance, CASH_DRAWER, customerBalance, moneyAccount } from './engine.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';

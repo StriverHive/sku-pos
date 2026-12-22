@@ -3,7 +3,7 @@ import { rebuildBooks } from './accounting/postings.js';
 // Everything goes through the real API, so the sample data obeys the same rules as data typed in by hand.
 import type { AddressInfo } from 'node:net';
 import { app } from './app.js';
-import { pool } from './db.js';
+import { pool } from './core/db.js';
 
 let base = '';
 let who = 'Owner'; // goes on documents as "prepared by"

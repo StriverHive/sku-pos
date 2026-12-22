@@ -1,11 +1,11 @@
-import { fmtMoney } from '../util.js';
+import { fmtMoney } from '../core/util.js';
 // Offers engine: works out every discount on a bill. The till's preview and the saved sale use this same function,
 // so the price the cashier sees is the price the sale is saved at.
 //
 // Order: (1) item offers — each line gets the single best one (personal discount competes here too);
 // (2) the best automatic bill offer, on the total after item offers; (3) a promo code: it either adds on top
 // ("works with other offers") or competes — the customer gets whichever saves more.
-import type { Db } from '../stock.js';
+import type { Db } from '../inventory/stock.js';
 
 export type CartLine = { variant_id: number; line: number; base: number }; // line = price × quantity in paisa; base = pieces
 export type Applied = { offer_id: number | null; label: string; code: string | null; amount: number; pieces: number };

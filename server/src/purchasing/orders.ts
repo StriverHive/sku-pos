@@ -1,11 +1,11 @@
 // Purchase orders (what we asked for) and goods receipts (what actually came).
 // Only a goods receipt changes stock; a purchase order is a promise.
 import type { Express } from 'express';
-import { postDoc, voidDoc } from './accounting/postings.js';
+import { postDoc, voidDoc } from '../accounting/postings.js';
 import { z } from 'zod';
-import { pool, tx } from './db.js';
-import { type Db, expiryDate, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc } from './stock.js';
-import { cents, fail, id, money } from './util.js';
+import { pool, tx } from '../core/db.js';
+import { type Db, expiryDate, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
+import { cents, fail, id, money } from '../core/util.js';
 
 const options = (v: string) => `COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
   JOIN attribute_values av ON av.id = vv.attribute_value_id JOIN attributes a ON a.id = vv.attribute_id WHERE vv.variant_id = ${v}.id), '')`;

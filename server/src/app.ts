@@ -1,11 +1,11 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { pool, tx } from './db.js';
+import { pool, tx } from './core/db.js';
 import { rebuildBooks } from './accounting/postings.js';
-import { type Db, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc, StockError } from './stock.js';
-import { registerPurchasing } from './purchasing.js';
-import { registerPayables } from './payables.js';
-import { EXPIRY_SELECT, registerBatches } from './batches.js';
+import { type Db, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc, StockError } from './inventory/stock.js';
+import { registerPurchasing } from './purchasing/orders.js';
+import { registerPayables } from './purchasing/payables.js';
+import { EXPIRY_SELECT, registerBatches } from './inventory/batches.js';
 import { registerAccounting } from './accounting/controller.js';
 import { registerCustomers } from './customers/customers.js';
 import { registerOffers } from './offers/routes.js';
@@ -14,7 +14,7 @@ import { priceCart } from './offers/engine.js';
 import { checkVoidPoints, pointBalance, pointRules, pointsEarned, pointsOnReturn, usePoints } from './customers/points.js';
 import { customerBalance } from './accounting/engine.js';
 import { postDoc, voidDoc } from './accounting/postings.js';
-import { cents, code, fail, fmtMoney, HttpError, id, money, setCurrency } from './util.js';
+import { cents, code, fail, fmtMoney, HttpError, id, money, setCurrency } from './core/util.js';
 
 export const app = express();
 app.use(express.json());

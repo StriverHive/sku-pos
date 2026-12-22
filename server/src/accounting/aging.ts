@@ -1,4 +1,4 @@
-import type { Db } from '../stock.js';
+import type { Db } from '../inventory/stock.js';
 
 type Kind = 'customer' | 'supplier';
 type Event = { party_id: number; party: string; phone: string; doc_no: string; doc_type: string; doc_id: number; date: string; due_date: string | null; amount: number; entry_id: number };

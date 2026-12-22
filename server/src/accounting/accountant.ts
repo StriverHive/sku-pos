@@ -1,5 +1,5 @@
-﻿import type { Db } from '../stock.js';
-import { fail } from '../util.js';
+﻿import type { Db } from '../inventory/stock.js';
+import { fail } from '../core/util.js';
 
 type Period = { from: string; to: string };
 type Filter = Period & { account?: number; party?: number };

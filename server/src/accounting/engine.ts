@@ -1,7 +1,7 @@
 // The accounting engine: the only code that writes the books.
 // Other modules never build debits and credits; they call postDoc / voidDoc from ./postings with a document id.
-import type { Db } from '../stock.js';
-import { fail, fmtMoney } from '../util.js';
+import type { Db } from '../inventory/stock.js';
+import { fail, fmtMoney } from '../core/util.js';
 
 // amount in paisa: + debit, − credit. party marks whose due it is (customer or supplier sub-ledger).
 export type Line = { code?: string; accountId?: number; amount: number; party?: { type: 'customer' | 'supplier'; id: number }; dept?: number | null };

@@ -1,10 +1,10 @@
-import { fmtMoney } from '../util.js';
+import { fmtMoney } from '../core/util.js';
 // B8: write off what a customer will never pay (bad debt), or give a credit note (money off, no goods back).
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { nextNo, preparedBy } from '../stock.js';
-import { fail, id, money } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { nextNo, preparedBy } from '../inventory/stock.js';
+import { fail, id, money } from '../core/util.js';
 import { customerBalance } from './engine.js';
 import { postDoc, voidDoc } from './postings.js';
 

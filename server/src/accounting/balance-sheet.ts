@@ -1,4 +1,4 @@
-﻿import type { Db } from '../stock.js';
+﻿import type { Db } from '../inventory/stock.js';
 
 const layout = {
   has: ['money', 'stock', 'customers', 'supplierAdvances', 'staff', 'otherAssets', 'otherAssetReductions'],

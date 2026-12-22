@@ -2,9 +2,9 @@
 // and a VAT payment to the government (treasury challan) empties it.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { nextNo, preparedBy } from '../stock.js';
-import { fail, id, money } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { nextNo, preparedBy } from '../inventory/stock.js';
+import { fail, id, money } from '../core/util.js';
 import { moneyAccount } from './engine.js';
 import { postDoc, voidDoc } from './postings.js';
 

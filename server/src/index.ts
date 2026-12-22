@@ -3,13 +3,13 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { app } from './app.js';
 import { installAccounting } from './accounting/postings.js';
-import { pool } from './db.js';
+import { pool } from './core/db.js';
 
 // An older database gets the accounting tables (and its history posted) on first start.
 { const c = await pool.connect(); try { await installAccounting(c); } finally { c.release(); } }
 
 // After the client is built, the API also serves the app itself, so one port is enough.
-const web = fileURLToPath(new URL('../../client/dist/', import.meta.url));
+const web = fileURLToPath(new URL('../../client/dist', import.meta.url));
 if (fs.existsSync(web)) app.use(express.static(web));
 
 const port = Number(process.env.PORT ?? 4000);

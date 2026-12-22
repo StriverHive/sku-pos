@@ -1,11 +1,11 @@
-import { fmtMoney } from '../util.js';
+import { fmtMoney } from '../core/util.js';
 // B5: match bank / bKash / card machine statements with the books, and follow cheques until they clear or bounce.
 // Read-only towards the books except a bounce, which cancels its payment through voidDoc (a normal reversal).
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../db.js';
-import { nextNo, preparedBy, type Db } from '../stock.js';
-import { cents, fail, id, money } from '../util.js';
+import { pool, tx } from '../core/db.js';
+import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
+import { cents, fail, id, money } from '../core/util.js';
 import { balance, moneyAccount } from './engine.js';
 import { voidDoc } from './postings.js';
 

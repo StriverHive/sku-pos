@@ -2,9 +2,9 @@
 // and a log of every reminder sent, so nobody is reminded twice in a week. Amounts owed are read from accounting.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool } from '../db.js';
-import { preparedBy, type Db } from '../stock.js';
-import { currency, fail, id } from '../util.js';
+import { pool } from '../core/db.js';
+import { preparedBy, type Db } from '../inventory/stock.js';
+import { currency, fail, id } from '../core/util.js';
 import { customerDues } from '../accounting/controller.js';
 
 export type Stage = 'soon' | 'overdue' | 'late';

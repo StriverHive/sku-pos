@@ -2,8 +2,8 @@
 // (what they buy, how often, how much). Money they owe stays in accounting/ (statement, payments, write-offs).
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool } from '../db.js';
-import { fail, id, money } from '../util.js';
+import { pool } from '../core/db.js';
+import { fail, id, money } from '../core/util.js';
 import { customerDues } from '../accounting/controller.js';
 import { pointBalance, registerPoints } from './points.js';
 import { registerCustomerReport } from './report.js';
