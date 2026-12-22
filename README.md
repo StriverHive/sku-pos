@@ -1,6 +1,24 @@
 # SKU POS
 
+Point of sale, inventory, purchasing, accounting and customer management for a retail store.
 React + TypeScript (Vite) frontend, Express + TypeScript backend, PostgreSQL.
+
+## Project layout
+
+```
+client/          React app
+  src/app/         entry, API client, styles
+  src/components/  shared pieces (receipt, printouts)
+  src/pages/       one folder per menu group: sales, purchasing, inventory, accounts, reports, setup
+server/          Express API
+  src/<engine>/    core, catalog, inventory, sales, purchasing, settings, accounting, customers, offers
+  tests/           API tests
+docs/            architecture.md, handover notes
+```
+
+See [docs/architecture.md](docs/architecture.md) for how the engines fit together.
+
+## Running it
 
 ```
 npm install
