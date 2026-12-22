@@ -1,4 +1,5 @@
 // Money: today's cash, expenses, accounts, owner's money, profit & loss, opening balances.
+import { ask, askText, tell } from '../../components/Dialog';
 import { monthPeriod, PeriodPicker, type Period } from '../../components/Period';
 import { Fragment, useEffect, useState } from 'react';
 import { Cheques, Reconcile } from './Reconcile';
@@ -32,7 +33,7 @@ export function Drawer() {
   if (!d) return null;
   return (
     <>
-      <div className="spread page-head"><h1>Today's cash</h1>{d.open && <span className="muted">{d.open.cls_no} · opened {new Date(d.open.opened_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} by {d.open.opened_by || '—'}</span>}</div>
+      <div className="spread page-head"><h1>Cash drawer</h1>{d.open && <span className="muted">{d.open.cls_no} · opened {new Date(d.open.opened_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} by {d.open.opened_by || '—'}</span>}</div>
       {d.open ? <OpenDrawer d={d} onClosed={(s) => { setZ(s); load(); }} /> : <OpenForm d={d} onOpened={load} />}
       <div className="card">
         <h2>Past days</h2>
@@ -215,7 +216,7 @@ export function Accounts({ sub }: { sub: string }) {
   const total = accounts.filter((a) => a.is_active).reduce((t, a) => t + Number(a.balance), 0);
   return (
     <>
-      <div className="spread page-head"><h1>Cash &amp; bank</h1>
+      <div className="spread page-head"><h1>Bank &amp; wallets</h1>
         <div className="row tight"><button onClick={() => { location.hash = 'accounts/cheques'; }}>Cheques</button><button onClick={() => setAdding(true)}>+ Add account</button><button className="primary" onClick={() => setMove(true)}>Move money</button></div></div>
       <div className="card flush">
         <table>
@@ -239,7 +240,7 @@ export function Accounts({ sub }: { sub: string }) {
             <tr key={t.id} className={t.voided_at ? 'void' : ''}>
               <td className="mono">{t.trf_no}</td><td>{day(t.created_at)}</td><td>{t.from_name} → {t.to_name}</td>
               <td className="r">{tk(Number(t.amount))}</td><td className="r">{Number(t.fee) ? tk(Number(t.fee)) : ''}</td><td className="muted">{t.note}</td>
-              <td>{!t.voided_at && <button className="link" onClick={async () => { if (!confirm(`Cancel ${t.trf_no}?`)) return; try { await api(`/transfers/${t.id}/void`, {}); loadT(); reload(); } catch (e) { alert((e as Error).message); } }}>Cancel</button>}</td>
+              <td>{!t.voided_at && <button className="link" onClick={async () => { if (!await ask(`Cancel ${t.trf_no}?`)) return; try { await api(`/transfers/${t.id}/void`, {}); loadT(); reload(); } catch (e) { tell((e as Error).message); } }}>Cancel</button>}</td>
             </tr>))}</tbody>
         </table>
         {transfers.length === 0 && <div className="empty">No transfers yet</div>}
@@ -366,7 +367,7 @@ export function Expenses() {
                   <td>{e.paid_from ?? <span className="badge low">Not paid</span>}</td>
                   <td className="r">{tk(Number(e.amount))}{Number(e.advance) > 0 && <div className="muted">less advance {tk(Number(e.advance))}</div>}</td>
                   <td>{!e.voided_at && <button className="link" onClick={async () => {
-                    const reason = prompt(`Cancel ${e.exp_no}? The money goes back to ${e.paid_from ?? 'nobody (it was not paid)'}.\n\nReason:`);
+                    const reason = await askText(`Cancel ${e.exp_no}? The money goes back to ${e.paid_from ?? 'nobody (it was not paid)'}.\n\nReason:`);
                     if (!reason?.trim()) return;
                     try { await api(`/expenses/${e.id}/void`, { reason }); load(); reload(); } catch (x) { setMsg({ err: (x as Error).message }); }
                   }}>Cancel</button>}</td>
@@ -447,7 +448,7 @@ export function Owner() {
   const total = (k: 'in' | 'out') => list.filter((o) => !o.voided_at && o.kind === k).reduce((t, o) => t + Number(o.amount), 0);
   return (
     <>
-      <div className="spread page-head"><h1>Owner's money</h1><button onClick={() => setGoods(true)}>Goods taken home</button></div>
+      <div className="spread page-head"><h1>Owner in / out</h1><button onClick={() => setGoods(true)}>Goods taken home</button></div>
       <p className="muted" style={{ marginTop: -8 }}>Money you put into the shop or take out for yourself. It never counts as profit or expense. Borrowed money goes under <a href="#loans">Loans</a>, because it must be paid back.</p>
       <div className="cols">
         <div className="card flush">
@@ -458,7 +459,7 @@ export function Owner() {
               <tr key={o.id} className={o.voided_at ? 'void' : ''}>
                 <td className="mono">{o.own_no}</td><td>{day(o.created_at)}</td><td>{o.kind === 'in' ? 'Put in' : 'Taken out'}<div className="muted">{o.note}</div></td>
                 <td>{o.account}</td><td className="r">{tk(Number(o.amount))}</td>
-                <td>{!o.voided_at && <button className="link" onClick={async () => { if (!confirm(`Cancel ${o.own_no}?`)) return; try { await api(`/owner/${o.id}/void`, {}); load(); reload(); } catch (e) { setMsg({ err: (e as Error).message }); } }}>Cancel</button>}</td>
+                <td>{!o.voided_at && <button className="link" onClick={async () => { if (!await ask(`Cancel ${o.own_no}?`)) return; try { await api(`/owner/${o.id}/void`, {}); load(); reload(); } catch (e) { setMsg({ err: (e as Error).message }); } }}>Cancel</button>}</td>
               </tr>))}</tbody>
           </table>
           {list.length === 0 && <div className="empty">Nothing yet</div>}
@@ -628,7 +629,7 @@ export function Opening() {
   if (!o) return null;
   if (o.done) return (
     <>
-      <h1>Opening balances</h1>
+      <h1>Starting balances</h1>
       <div className="card" style={{ maxWidth: 640 }}>
         <p>Confirmed on {day(o.done.confirmed_at)}{o.done.prepared_by && ` by ${o.done.prepared_by}`}. Later corrections are made with a transfer or an owner's money entry, so the history stays honest.</p>
         <table><tbody>{o.done.lines.map((l, i) => (
@@ -640,7 +641,7 @@ export function Opening() {
   const sumDiff = o.accounts.reduce((t, a) => t + n(amounts[a.id]) - Number(a.balance), 0) + owed.reduce((t, x) => t + n(x.amount), 0);
   return (
     <>
-      <h1>Opening balances</h1>
+      <h1>Starting balances</h1>
       <p className="muted" style={{ marginTop: -8 }}>Do this once, on your first day with the money pages. Type what is really there today; the difference from the books becomes owner's capital.</p>
       <div className="cols">
         <div className="card">
@@ -670,7 +671,7 @@ export function Opening() {
           <div className="spread total" style={{ marginTop: 12 }}>Change to owner's capital <span>{tk(sumDiff)}</span></div>
           {err && <div className="err">{err}</div>}
           <button className="primary big" style={{ marginTop: 8 }} disabled={owed.some((x) => !x.customer_id || n(x.amount) <= 0)} onClick={async () => {
-            if (!confirm('Confirm the opening balances? This is done once and cannot be edited.')) return;
+            if (!await ask('Confirm the opening balances? This is done once and cannot be edited.')) return;
             try {
               await api('/opening', { accounts: o.accounts.map((a) => ({ account_id: a.id, amount: n(amounts[a.id]) })), customers: owed.map((x) => ({ customer_id: x.customer_id, amount: n(x.amount) })) });
               load();

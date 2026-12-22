@@ -1,3 +1,4 @@
+import { ask, askText } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { api, apiAll, day, packs, tk, type Grn, type PO, type POStatus, type POSummary, type Supplier, type Variant, today, shift } from '../../app/api';
 import { GRNDoc, PODoc, StatusBadge } from '../../components/Docs';
@@ -375,8 +376,8 @@ function Detail({ id, go }: { id: number; go: (v: View) => void }) {
             {s === 'draft' && <button onClick={() => go({ kind: 'edit', po })}>Edit</button>}
             {s === 'draft' && <button className="primary" onClick={() => act('send')}>Mark as sent</button>}
             {(s === 'sent' || s === 'partial') && <button className="primary" onClick={() => go({ kind: 'receive', id })}>Receive goods</button>}
-            {s === 'partial' && <button onClick={() => { const r = prompt('Close this order and stop waiting for the rest? Reason:', 'Supplier cannot send the rest'); if (r !== null) act('close', { reason: r }); }}>Close (rest not coming)</button>}
-            {canCancel && <button onClick={() => confirm(`Cancel ${po.po_no}?`) && act('cancel')}>Cancel order</button>}
+            {s === 'partial' && <button onClick={async () => { const r = await askText('Close this order and stop waiting for the rest? Reason:', 'Supplier cannot send the rest'); if (r !== null) act('close', { reason: r }); }}>Close (rest not coming)</button>}
+            {canCancel && <button onClick={async () => await ask(`Cancel ${po.po_no}?`) && act('cancel')}>Cancel order</button>}
           </div>
         </div>
         {err && <div className="err">{err}</div>}
@@ -409,7 +410,7 @@ function Detail({ id, go }: { id: number; go: (v: View) => void }) {
             <span className="row" style={{ margin: 0 }}>
               {r.voided_at ? <span className="badge out">Cancelled</span> : <>
                 <button onClick={async () => setGrn(await api<Grn>(`/receipts/${r.id}`))}>Print</button>
-                <button onClick={async () => { if (!confirm(`Cancel ${r.grn_no}? Its goods are taken back out of stock.`)) return;
+                <button onClick={async () => { if (!await ask(`Cancel ${r.grn_no}? Its goods are taken back out of stock.`)) return;
                   try { await api(`/receipts/${r.id}/void`, {}); load(); } catch (e) { setErr((e as Error).message); } }}>Cancel</button>
               </>}
             </span>

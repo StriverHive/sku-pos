@@ -21,7 +21,7 @@ const lastYearClosed = async (c: Db) => (await one(c, `SELECT max(year_end)::tex
 async function checks(c: Db, to: string) {
   const blockers: string[] = [], warnings: string[] = [];
   const drawer = await one(c, `SELECT opened_at::date::text AS d FROM drawer_sessions WHERE closed_at IS NULL AND opened_at::date <= $1`, [to]);
-  if (drawer) blockers.push(`The cash drawer opened on ${drawer.d} is still open. Close it in Accounts → Today's cash`);
+  if (drawer) blockers.push(`The cash drawer opened on ${drawer.d} is still open. Close it in Money → Cash drawer`);
   // Bank, bKash and card accounts with entries up to `to` that were not matched with a statement that far.
   const unmatched = (await c.query(`
     SELECT a.name, (SELECT max(r.statement_date)::text FROM reconciliations r WHERE r.account_id = a.id AND r.undone_at IS NULL) AS upto

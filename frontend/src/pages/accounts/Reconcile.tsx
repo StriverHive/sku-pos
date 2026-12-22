@@ -1,4 +1,5 @@
 // B5: match a bank / bKash / card statement with the books, and follow cheques.
+import { ask, askText } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { api, ApiError, day, today, tk, type Account, cur } from '../../app/api';
 
@@ -79,7 +80,7 @@ export function Reconcile({ id }: { id: number }) {
             {msg.ok && <div className="ok">{msg.ok}</div>}{msg.err && <div className="err" role="alert">{msg.err}</div>}
             <button className="primary big" style={{ marginTop: 8 }} disabled={!!why} onClick={save}>Save matching</button>
             {why && <div className="muted">{why}</div>}
-            <p className="muted">The books say {s.account.name} holds {tk(s.book)} today. A charge or profit on the statement that is not in the list? Add it first (Expenses, bank fees; or Owner's money), then it appears here.</p>
+            <p className="muted">The books say {s.account.name} holds {tk(s.book)} today. A charge or profit on the statement that is not in the list? Add it first (Expenses, bank fees; or Owner in / out), then it appears here.</p>
           </div>
           <div className="card">
             <h2>Matched statements</h2>
@@ -88,7 +89,7 @@ export function Reconcile({ id }: { id: number }) {
                 <span><span className="mono">{h.rec_no}</span> · {day(h.statement_date)}<div className="muted">{h.ticked} entries{h.prepared_by && ` · ${h.prepared_by}`}{h.undone_at && ' · undone'}</div></span>
                 <span className="row tight"><b>{tk(Number(h.statement_balance))}</b>
                   {h === latest && <button className="link" onClick={async () => {
-                    if (!confirm(`Undo ${h.rec_no}? Its entries go back to the not-matched list.`)) return;
+                    if (!await ask(`Undo ${h.rec_no}? Its entries go back to the not-matched list.`)) return;
                     try { await api(`/reconciliations/${h.id}/undo`, {}); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
                   }}>Undo</button>}</span>
               </div>))}
@@ -140,7 +141,7 @@ export function Cheques() {
               <td className="r">{c.direction === 'in' ? '+ ' : '− '}{tk(Number(c.amount))}</td>
               <td><span className={'badge ' + STATUS[c.status][1]}>{STATUS[c.status][0]}</span>{c.bounce_note && <div className="muted">{c.bounce_note}</div>}</td>
               <td className="r">{c.status === 'waiting' && <button className="link" style={{ color: 'var(--bad)' }} onClick={async () => {
-                const note = prompt(`${c.cheque_no || c.doc_no} bounced?\n\nThe ${c.direction === 'in' ? 'payment from ' + c.party + ' is cancelled and they owe the money again' : 'payment to ' + c.party + ' is cancelled and you owe them again'}.\n\nReason (e.g. insufficient funds):`);
+                const note = await askText(`${c.cheque_no || c.doc_no} bounced?\n\nThe ${c.direction === 'in' ? 'payment from ' + c.party + ' is cancelled and they owe the money again' : 'payment to ' + c.party + ' is cancelled and you owe them again'}.\n\nReason (e.g. insufficient funds):`);
                 if (note === null) return;
                 setErr('');
                 try { await api('/cheques/bounce', { doc_type: c.doc_type, doc_id: c.doc_id, note }); load(); } catch (e) { setErr((e as Error).message); }

@@ -1,4 +1,5 @@
 // Phase 3: money with suppliers. Supplier bills (with the three-way check), payments, statement, return to supplier.
+import { ask, askText } from '../../components/Dialog';
 import { showDate } from '../inventory/Batches';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api, apiAll, day, packs, tk, type Account, type Variant, shift } from '../../app/api';
@@ -39,7 +40,7 @@ function BillList() {
   const load = () => api<Bill[]>(`/supplier-bills?status=${filter}`).then(setRows);
   useEffect(() => { load(); }, [filter]);
   const cancel = async (b: Bill) => {
-    if (!confirm(`Cancel ${b.bill_no}? Its deliveries become unbilled again.`)) return;
+    if (!await ask(`Cancel ${b.bill_no}? Its deliveries become unbilled again.`)) return;
     try { setErr(''); await api(`/supplier-bills/${b.id}/void`, {}); load(); } catch (e) { setErr((e as Error).message); }
   };
   const owed = (rows ?? []).reduce((s, b) => s + b.due, 0);
@@ -285,7 +286,7 @@ function SupplierStatement({ id }: { id: number }) {
   useEffect(() => { load(); }, [id]);
   if (!st) return <p className="muted">Loading…</p>;
   const voidMoney = async (l: StLine) => {
-    if (!confirm(`Cancel ${l.no} (${tk(l.paid || l.charge)})?`)) return;
+    if (!await ask(`Cancel ${l.no} (${tk(l.paid || l.charge)})?`)) return;
     try { setErr(''); await api(`/supplier-${l.kind === 'payment' ? 'payments' : 'refunds'}/${l.id}/void`, {}); load(); } catch (e) { setErr((e as Error).message); }
   };
   const holds = Math.max(0, -st.balance);
@@ -457,7 +458,7 @@ export function SupplierReturns({ sub }: { sub: string }) {
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [doc, setDoc] = useState<DebitNote | null>(null);
   const cancel = async (d: DebitNote) => {
-    const reason = prompt(`Cancel ${d.dn_no}? The goods come back into stock and the ${tk(d.amount)} credit is removed.\n\nReason (e.g. "Entered by mistake", "Supplier refused the return"):`);
+    const reason = await askText(`Cancel ${d.dn_no}? The goods come back into stock and the ${tk(d.amount)} credit is removed.\n\nReason (e.g. "Entered by mistake", "Supplier refused the return"):`);
     if (!reason?.trim()) return;
     try { setMsg({}); await api(`/supplier-returns/${d.id}/void`, { reason }); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };

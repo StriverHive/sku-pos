@@ -1,4 +1,5 @@
 // B7: VAT summary. VAT collected on sales, VAT paid on supplier bills, what was paid to the government, month by month.
+import { ask } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, day, tk, type Account, cur, shift } from '../../app/api';
 
@@ -90,7 +91,7 @@ export function Vat() {
                   <div className="muted">{day(p.created_at)} · {p.account}{p.challan && ` · ${p.challan}`}{p.voided_at && ' · cancelled'}</div></span>
                 <span className="row tight"><b>{tk(Number(p.amount))}</b>
                   {!p.voided_at && <button className="link" onClick={async () => {
-                    if (!confirm(`Cancel ${p.pay_no}? The money goes back to ${p.account}.`)) return;
+                    if (!await ask(`Cancel ${p.pay_no}? The money goes back to ${p.account}.`)) return;
                     try { await api(`/vat-payments/${p.id}/void`, {}); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
                   }}>Cancel</button>}</span>
               </div>))}

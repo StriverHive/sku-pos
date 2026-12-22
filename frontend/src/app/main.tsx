@@ -6,6 +6,8 @@ import { StrictMode, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { Backups } from '../pages/setup/Backups';
+import { DialogHost } from '../components/Dialog';
+import { Search, SearchButton } from '../components/Search';
 import { api, userName, type POSummary, type Settings, setCurrency, currency } from './api';
 import { StockCount } from '../pages/inventory/StockCount';
 import { Purchasing } from '../pages/purchasing/Purchasing';
@@ -50,34 +52,34 @@ type Group = { key: string; label: string; items: Item[] };
 const one = (key: string, label: string, page: Item['page']): Group => ({ key, label, items: [{ key, label, page }] });
 const NAV: Group[] = [
   one('dashboard', 'Dashboard', Dashboard),
-  one('pos', 'POS (Sell)', Sell),
+  one('pos', 'Sell', Sell),
   one('returns', 'Returns & exchanges', Returns),
   { key: 'sales', label: 'Sales', items: [
-    { key: 'sales', label: 'Sales history', page: Sales },
+    { key: 'sales', label: 'Bills', page: Sales },
     { key: 'customers', label: 'Customers', page: Customers },
     { key: 'installments', label: 'Installments', page: KistiPage },
     { key: 'offers', label: 'Offers', page: OffersPage },
   ] },
-  { key: 'purchasing', label: 'Purchasing', items: [
+  { key: 'purchasing', label: 'Buying', items: [
     { key: 'purchase-orders', label: 'Purchase orders', page: Purchasing },
     { key: 'quick-purchase', label: 'Quick purchase', page: QuickPurchase },
-    { key: 'goods-received', label: 'Goods received', page: GoodsReceived },
+    { key: 'goods-received', label: 'Deliveries received', page: GoodsReceived },
     { key: 'supplier-bills', label: 'Supplier bills', page: SupplierBills },
-    { key: 'supplier-returns', label: 'Return to supplier', page: SupplierReturns },
+    { key: 'supplier-returns', label: 'Returns to suppliers', page: SupplierReturns },
     { key: 'suppliers', label: 'Suppliers & payments', page: Suppliers },
   ] },
-  { key: 'inventory', label: 'Inventory', items: [
+  { key: 'inventory', label: 'Stock', items: [
     { key: 'products', label: 'Products', page: Products },
     { key: 'stock-count', label: 'Stock count', page: StockCount },
     { key: 'expiry', label: 'Expiry', page: Expiry },
     { key: 'stock-history', label: 'Stock history', page: StockHistory },
   ] },
-  { key: 'money', label: 'Accounts', items: [
-    { key: 'cash', label: "Today's cash", page: Drawer },
+  { key: 'money', label: 'Money', items: [
+    { key: 'cash', label: 'Cash drawer', page: Drawer },
     { key: 'expenses', label: 'Expenses', page: Expenses },
     { key: 'other-income', label: 'Other income', page: OtherIncome },
-    { key: 'accounts', label: 'Cash & bank', page: Accounts },
-    { key: 'owner', label: "Owner's money", page: Owner },
+    { key: 'accounts', label: 'Bank & wallets', page: Accounts },
+    { key: 'owner', label: 'Owner in / out', page: Owner },
     { key: 'loans', label: 'Loans', page: Loans },
   ] },
   { key: 'reports', label: 'Reports', items: [
@@ -85,19 +87,19 @@ const NAV: Group[] = [
     { key: 'department-profit', label: 'Profit by department', page: DepartmentProfit },
     { key: 'customer-report', label: 'Customers', page: CustomerReport },
     { key: 'offer-report', label: 'Offers', page: OfferReport },
-    { key: 'balance-sheet', label: 'Balance sheet', page: BalanceSheet },
-    { key: 'cash-flow', label: 'Cash flow', page: CashFlow },
     { key: 'vat', label: 'VAT', page: Vat },
-    { key: 'accountant', label: 'Accountant view', page: Accountant },
+    { key: 'cash-flow', label: 'Cash flow', page: CashFlow },
+    { key: 'balance-sheet', label: 'Balance sheet', page: BalanceSheet },
+    { key: 'accountant', label: 'For your accountant', page: Accountant },
   ] },
   { key: 'setup', label: 'Setup', items: [
     { key: 'shop', label: 'Shop details', page: () => <Setup tab="shop" /> },
     { key: 'structure', label: 'Product structure', page: () => <Setup tab="structure" /> },
     { key: 'rules', label: 'Rules', page: Rules },
-    { key: 'chart-of-accounts', label: 'Chart of accounts', page: ChartOfAccounts },
-    { key: 'opening', label: 'Opening balances', page: Opening },
-    { key: 'close-month', label: 'Close month', page: CloseBooks },
     { key: 'backups', label: 'Backups', page: Backups },
+    { key: 'chart-of-accounts', label: 'Account list', page: ChartOfAccounts },
+    { key: 'opening', label: 'Starting balances', page: Opening },
+    { key: 'close-month', label: 'Lock past months', page: CloseBooks },
   ] },
 ];
 const ALL = NAV.flatMap((gr) => gr.items.map((it) => ({ ...it, group: gr.key })));
@@ -118,6 +120,11 @@ function App() {
   const [till, setTill] = useState(false);
   // Any request that fails without its own handling shows here, so an empty page never hides an error.
   const [failed, setFailed] = useState('');
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching(true); } };
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k);
+  }, []);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const f = (e: PromiseRejectionEvent) => { setFailed(e.reason instanceof Error ? e.reason.message : String(e.reason)); e.preventDefault(); };
@@ -146,6 +153,7 @@ function App() {
       <aside>
         <div className="brand">SKU POS</div>
         <div className="shop">{shop?.name}</div>
+        <SearchButton onOpen={() => setSearching(true)} />
         <nav>
           {NAV.map((gr) => {
             const single = gr.items.length === 1 && gr.key !== 'sales';
@@ -191,6 +199,8 @@ function App() {
         )}
         <Page key={`${item.key}/${sub}/${retry}`} sub={sub} />
       </main>
+      {searching && <Search pages={ALL.map((i) => ({ key: i.key, label: i.label, group: NAV.find((g) => g.key === i.group)!.label }))} onClose={() => setSearching(false)} />}
+      <DialogHost />
     </>
   );
 }

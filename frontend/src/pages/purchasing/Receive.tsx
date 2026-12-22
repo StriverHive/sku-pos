@@ -1,3 +1,4 @@
+import { ask } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, ApiError, packs, tk, type Grn, type Supplier, type Variant } from '../../app/api';
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
@@ -20,7 +21,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   const loadGrns = () => api<Grn[]>('/receipts').then(setGrns);
   useEffect(() => { loadGrns(); }, []);
   const cancelGrn = async (g: Grn) => {
-    if (!confirm(`Cancel ${g.grn_no}? Its stock is taken back out.`)) return;
+    if (!await ask(`Cancel ${g.grn_no}? Its stock is taken back out.`)) return;
     try { await api(`/receipts/${g.id}/void`, {}); loadGrns(); search(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };
   useEffect(() => { api<Supplier[]>('/suppliers').then(setSuppliers); }, []);

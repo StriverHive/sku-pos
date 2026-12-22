@@ -1,4 +1,5 @@
 // Setup → Product structure: the Attributes and Units cards.
+import { ask } from '../../components/Dialog';
 import { useState } from 'react';
 import { api, type AttrValue, type Attribute, type Unit } from '../../app/api';
 
@@ -127,7 +128,7 @@ function ValueEdit({ v, onDone }: { v: AttrValue; onDone: () => Promise<unknown>
       </div>
       <div className="spread">
         <span className="muted cat-hint">{used ? `Used by ${used} item${used === 1 ? '' : 's'}: the code is in their SKUs, so it is locked` : 'Not used yet'}</span>
-        {!used && <button className="link danger-link" onClick={() => confirm(`Delete "${v.value}"?`) && run(api(`/attribute-values/${v.id}/delete`, {}))}>Delete value</button>}
+        {!used && <button className="link danger-link" onClick={async () => await ask(`Delete "${v.value}"?`) && run(api(`/attribute-values/${v.id}/delete`, {}))}>Delete value</button>}
       </div>
       {err && <div className="err-line">{err}</div>}
     </div>
@@ -159,7 +160,7 @@ export function Units({ units, onChange }: { units: Unit[]; onChange: () => Prom
             <span className="row tight">
               <span className="muted unit-used">{u.used ? `${u.used} item${u.used === 1 ? '' : 's'}` : 'not used'}</span>
               <button className="link" onClick={() => { setEdit(u.id); setName(u.name); }}>Rename</button>
-              {!u.used && <button className="link danger-link" onClick={() => confirm(`Delete the unit "${u.name}"?`) && run(api(`/units/${u.id}/delete`, {}))}>Delete</button>}
+              {!u.used && <button className="link danger-link" onClick={async () => await ask(`Delete the unit "${u.name}"?`) && run(api(`/units/${u.id}/delete`, {}))}>Delete</button>}
             </span>
           </>}
         </li>))}</ul>
@@ -204,12 +205,12 @@ export function Departments({ depts, cats, onChange }: { depts: Dept[]; cats: { 
             {d.auto_category_id ? <span className="muted unit-used">Rename or delete the category to change it</span> : <span className="row tight">
               <button className="link" onClick={() => { setEdit(d.id); setRename(d.name); }}>Rename</button>
               {d.is_active
-                ? <button className="link danger-link" onClick={() => {
-                    if (!confirm(`Remove "${d.name}"?`)) return;
+                ? <button className="link danger-link" onClick={async () => {
+                    if (!await ask(`Remove "${d.name}"?`)) return;
                     setErr('');
-                    api(`/departments/${d.id}/delete`, {}).then(onChange).catch((e) => {
+                    api(`/departments/${d.id}/delete`, {}).then(onChange).catch(async (e) => {
                       // Used in past sales: keep it for the reports, but switch it off so it leaves the lists.
-                      if (/switched off/.test(e.message) && confirm(`${e.message}. Switch "${d.name}" off now? Old reports keep it.`)) run(api(`/departments/${d.id}`, { is_active: false }));
+                      if (/switched off/.test(e.message) && await ask(`${e.message}. Switch "${d.name}" off now? Old reports keep it.`)) run(api(`/departments/${d.id}`, { is_active: false }));
                       else setErr(e.message);
                     });
                   }}>Remove</button>

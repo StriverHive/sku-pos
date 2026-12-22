@@ -45,8 +45,8 @@ async function drawerGuard(c: Db) {
   const s = (await c.query('SELECT drawer_required FROM shop_settings')).rows[0];
   if (!s?.drawer_required) return;
   const open = (await c.query('SELECT opened_at::date = current_date AS today FROM drawer_sessions WHERE closed_at IS NULL')).rows[0];
-  if (!open) fail(409, "The cash drawer is closed. Open today's cash first (Accounts → Today's cash)");
-  if (!open.today) fail(409, "Yesterday's cash drawer was not closed. Close it first (Accounts → Today's cash)");
+  if (!open) fail(409, "The cash drawer is closed. Open the cash drawer first (Money → Cash drawer)");
+  if (!open.today) fail(409, "Yesterday's cash drawer was not closed. Close it first (Money → Cash drawer)");
 }
 
 export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: number } = {}) {
@@ -67,7 +67,7 @@ export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: num
     const lock = (await c.query(`SELECT books_locked_to::text AS d FROM shop_settings`)).rows[0]?.d as string | null;
     if (lock && e.date <= lock) {
       const m = new Date(`${e.date}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-      fail(409, `${m} is closed (books locked to ${lock}). Use today's date, or reopen the month in Setup → Close month`);
+      fail(409, `${m} is closed (books locked to ${lock}). Use today's date, or reopen the month in Setup → Lock past months`);
     }
     const drawer = await accountId(c, CASH_DRAWER);
     if (lines.some((l) => l.accountId === drawer)) await drawerGuard(c);

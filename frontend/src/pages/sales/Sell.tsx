@@ -1,3 +1,4 @@
+import { ask } from '../../components/Dialog';
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -253,11 +254,11 @@ export function Sell() {
     } catch (e) {
       // Shop rule Warn: the server asks once; the cashier decides.
       if (e instanceof ApiError && e.data.expired && e.data.confirm) {
-        if (confirm(e.message)) return pay({ ...flags, confirm_expired: true });
+        if (await ask(e.message)) return pay({ ...flags, confirm_expired: true });
         return;
       }
       if (e instanceof ApiError && e.data.credit_over && e.data.confirm) {
-        if (confirm(e.message)) return pay({ ...flags, confirm_credit: true });
+        if (await ask(e.message)) return pay({ ...flags, confirm_credit: true });
         return;
       }
       if (
@@ -265,7 +266,7 @@ export function Sell() {
         e.status === 409 &&
         /drawer/i.test(e.message)
       ) {
-        setErr(e.message + " Open it from Accounts, Today's cash.");
+        setErr(e.message + " Open it from Money → Cash drawer.");
         return;
       }
       setErr((e as Error).message);

@@ -440,3 +440,28 @@ button.balance-amount:hover { text-decoration: underline; }
 .unit-used { font-size: 12px; }
 .unit-list li { padding: 8px 0; }
 .load-error { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 16px; border: 1px solid #fecdca; background: #fef3f2; color: #912018; border-radius: 10px; }
+.modal.ask { max-width: 440px; }
+.modal.ask h2 { margin: 0 0 8px; font-size: 16px; line-height: 1.4; }
+.ask-text { margin: 0 0 12px; color: var(--muted); white-space: pre-line; }
+.modal.ask input { width: 100%; margin-bottom: 4px; }
+.ask-actions { justify-content: flex-end; margin-top: 16px; }
+.modal.ask .danger-btn { background: var(--bad); color: #fff; border-color: var(--bad); }
+.search-btn { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 12px; padding: 8px 12px; background: rgb(255 255 255 / .06); border: 1px solid rgb(255 255 255 / .1); color: inherit; border-radius: 8px; text-align: left; }
+.search-btn:hover { background: rgb(255 255 255 / .1); }
+kbd { font: 11px/1 ui-monospace, monospace; padding: 2px 5px; border: 1px solid currentColor; border-radius: 4px; opacity: .7; }
+.modal.search { max-width: 600px; padding: 0; overflow: hidden; margin-top: 40px; }
+.modal.search > input { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 16px 20px; font-size: 16px; outline: none; }
+.search-list { list-style: none; margin: 0; padding: 8px; max-height: 420px; overflow-y: auto; }
+.search-list li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+.search-list li.on { background: var(--accent-soft); }
+.search-list li.empty { cursor: default; }
+.search-list .kind { width: 72px; font-size: 12px; color: var(--muted); }
+.search-foot { padding: 8px 20px; border-top: 1px solid var(--line); font-size: 12px; }
+.getting-started { margin-bottom: 16px; }
+.getting-started h2 { margin: 0; font-size: 16px; }
+.getting-started ol { list-style: none; margin: 12px 0 0; padding: 0; }
+.getting-started li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.getting-started .tick { width: 20px; height: 20px; flex: none; border: 1.5px solid var(--line); border-radius: 50%; display: grid; place-items: center; font-size: 12px; color: #fff; }
+.getting-started li.done .tick { background: var(--accent); border-color: var(--accent); }
+.getting-started li.done b { color: var(--muted); font-weight: 500; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

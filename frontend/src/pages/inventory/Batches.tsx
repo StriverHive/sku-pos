@@ -1,4 +1,5 @@
 // Phase 4: batch + expiry inputs, the price check at receiving, and Inventory → Expiry.
+import { ask } from '../../components/Dialog';
 import { Fragment, useEffect, useState } from 'react';
 import { api, tk } from '../../app/api';
 
@@ -101,7 +102,7 @@ export function Expiry() {
     setMsg({});
     try { await f(); setMsg({ ok }); setRet(null); setDating(null); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };
-  const writeOff = (r: ExpRow) => confirm(`Write off ${r.quantity} ${r.unit} of ${r.product_name} (batch ${r.batch_no})? ${tk(r.value)} leaves stock.`)
+  const writeOff = async (r: ExpRow) => await ask(`Write off ${r.quantity} ${r.unit} of ${r.product_name} (batch ${r.batch_no})? ${tk(r.value)} leaves stock.`)
     && run(() => api('/adjustments', { reason: 'Expired', note: `Batch ${r.batch_no}`, lines: [{ variant_id: r.variant_id, batch_id: r.id, counted: 0 }] }), `Written off batch ${r.batch_no}`);
 
   return (

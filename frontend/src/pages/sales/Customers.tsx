@@ -1,4 +1,5 @@
 // Sales → Customers: the customer list, each customer's profile (purchases, favourites) and their credit (baki) statement.
+import { askText } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, apiAll, day, payLabel, tk, type Account, type Customer, type Sale, cur, today } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
@@ -322,7 +323,7 @@ function Statement({ id }: { id: number }) {
               <div className="muted">{a.reason}{a.prepared_by && ` · ${a.prepared_by}`}{a.voided_at && ` · cancelled: ${a.void_reason}`}</div></span>
             <span className="row tight"><b>{tk(Number(a.amount))}</b>
               {!a.voided_at && <button className="link" onClick={async () => {
-                const why = prompt(`Cancel ${a.adj_no}? ${tk(Number(a.amount))} goes back on what ${c.name} owes.\n\nReason (e.g. "Customer paid after all"):`);
+                const why = await askText(`Cancel ${a.adj_no}? ${tk(Number(a.amount))} goes back on what ${c.name} owes.\n\nReason (e.g. "Customer paid after all"):`);
                 if (!why) return;
                 try { setErr(''); await api(`/customer-adjustments/${a.id}/void`, { reason: why }); load(); } catch (e) { setErr((e as Error).message); }
               }}>Cancel</button>}</span>

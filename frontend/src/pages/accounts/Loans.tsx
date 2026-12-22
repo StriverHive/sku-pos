@@ -1,4 +1,5 @@
 // Loans the shop owes back, and income from outside sales (bank interest, scrap and cartons, supplier bonus).
+import { ask, askText } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, day, tk, type Account, cur, today } from '../../app/api';
 
@@ -54,7 +55,7 @@ export function Loans() {
                 <td className="r">{l.owed ? <b>{tk(l.owed)}</b> : <span className="good-text">Paid off</span>}</td>
               </tr>))}</tbody>
           </table>
-          {loans.length === 0 && <div className="empty"><b>No loans</b><span className="muted">Borrowed money? Add it on the right, not under Owner's money</span></div>}
+          {loans.length === 0 && <div className="empty"><b>No loans</b><span className="muted">Borrowed money? Add it on the right, not under Owner in / out</span></div>}
           {sel && <div className="pad">
             <h2>{sel.lender}: history</h2>
             {sel.moves.map((m) => (
@@ -63,7 +64,7 @@ export function Loans() {
                   <div className="muted">{m.account}{num(m.interest) > 0 && ` · interest ${tk(num(m.interest))}`}{m.note && ` · ${m.note}`}{m.voided_at && ' · cancelled'}</div></span>
                 <span className="row tight"><b>{tk(num(m.principal) + num(m.interest))}</b>
                   {!m.voided_at && <button className="link" onClick={async () => {
-                    if (!confirm(`Cancel ${m.move_no}?`)) return;
+                    if (!await ask(`Cancel ${m.move_no}?`)) return;
                     try { await api(`/loan-moves/${m.id}/void`, {}); done(`${m.move_no} cancelled`); } catch (e) { fail(e); }
                   }}>Cancel</button>}</span>
               </div>))}
@@ -145,7 +146,7 @@ export function OtherIncome() {
                 <td>{i.category}<div className="muted">{[i.payer, i.note].filter(Boolean).join(' · ')}</div></td>
                 <td>{i.account}</td><td className="r">{tk(num(i.amount))}</td>
                 <td>{!i.voided_at && <button className="link" onClick={async () => {
-                  if (!confirm(`Cancel ${i.inc_no}?`)) return;
+                  if (!await ask(`Cancel ${i.inc_no}?`)) return;
                   try { await api(`/other-income/${i.id}/void`, {}); load(); money.load(); } catch (e) { setMsg({ err: (e as Error).message }); }
                 }}>Cancel</button>}</td>
               </tr>))}</tbody>
@@ -157,7 +158,7 @@ export function OtherIncome() {
           <label className="stack">What for<select value={f.category_id} onChange={(e) => setF({ ...f, category_id: Number(e.target.value) })}>
             {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <button className="link" style={{ marginBottom: 12 }} onClick={async () => {
-            const name = prompt('Name of the new kind of income (e.g. "Display rent from Unilever"):');
+            const name = await askText('Name of the new kind of income (e.g. "Display rent from Unilever"):');
             if (!name?.trim()) return;
             try { const a = await api<Account>('/accounts', { name, kind: 'income' }); await loadCats(); setF((x) => ({ ...x, category_id: a.id })); } catch (e) { setMsg({ err: (e as Error).message }); }
           }}>+ New kind of income</button>

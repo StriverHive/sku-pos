@@ -1,4 +1,5 @@
 // Setup → Product structure → Categories: a foldable tree on the left, the chosen category's details on the right.
+import { ask } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { api, del, pathOf, type Category } from '../../app/api';
 
@@ -135,9 +136,9 @@ function Detail({ c, cats, depts, kids, below, onSelect, onAdd, onChange }: {
       <div className="cat-section">
         <div className="rule-label">Department</div>
         <p className="muted cat-hint">Profit by department adds this category's sales to the department you choose.</p>
-        <select aria-label={`Department of ${c.name}`} value={c.dept_id ?? ''} onChange={(e) => {
+        <select aria-label={`Department of ${c.name}`} value={c.dept_id ?? ''} onChange={async (e) => {
           const v = e.target.value ? Number(e.target.value) : null;
-          if (confirm(`Count "${c.name}" in ${v ? deptName(v) : c.parent_id ? `its parent's department (${inheritedDept ?? 'none'})` : 'no department'}? Past sales move too; the shop's totals stay the same.`))
+          if (await ask(`Count "${c.name}" in ${v ? deptName(v) : c.parent_id ? `its parent's department (${inheritedDept ?? 'none'})` : 'no department'}? Past sales move too; the shop's totals stay the same.`))
             run(api(`/categories/${c.id}/department`, { dept_id: v }));
         }}>
           <option value="">{c.parent_id ? `Same as parent${inheritedDept ? ` (${inheritedDept})` : ''}` : 'No department'}</option>
@@ -153,7 +154,7 @@ function Detail({ c, cats, depts, kids, below, onSelect, onAdd, onChange }: {
       </div>
 
       <div className="cat-section danger">
-        <button className="danger-btn" disabled={!!why} onClick={() => confirm(`Delete "${c.name}"? This cannot be undone.`) && run(del(`/categories/${c.id}`), true)}>Delete category</button>
+        <button className="danger-btn" disabled={!!why} onClick={async () => await ask(`Delete "${c.name}"? This cannot be undone.`) && run(del(`/categories/${c.id}`), true)}>Delete category</button>
         <span className="muted">{why ? `Can't delete: ${why}.` : 'It is empty, so it can be deleted.'}</span>
       </div>
     </>

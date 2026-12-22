@@ -110,7 +110,7 @@ export function Accountant() {
   };
 
   return <>
-    <div className="page-head"><h1>Accountant view</h1></div>
+    <div className="page-head"><h1>For your accountant</h1></div>
     <div className="card accountant-workspace">
       <div className="accountant-toolbar no-print">
         <div className="accountant-tabs">

@@ -1,3 +1,4 @@
+import { ask } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { HistoryModal } from './History';
 import { showDate } from './Batches';
@@ -5,11 +6,11 @@ import { api, apiAll, packs, pathOf, tk, type Attribute, type Category, type Sup
 
 type Filter = 'all' | 'low' | 'out' | 'inactive';
 
-export function Products() {
+export function Products({ sub = '' }: { sub?: string }) {
   const [list, setList] = useState<Variant[]>([]);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Variant | null>(null);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(decodeURIComponent(sub)); // #products/<sku> opens filtered (from Search)
   const [filter, setFilter] = useState<Filter>('all');
   const load = () => apiAll<Variant>('/variants?all=1').then(setList);
   useEffect(() => { load(); }, []);
@@ -77,7 +78,7 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
   const run = async (fn: () => Promise<unknown>) => { try { await fn(); close(true); } catch (e) { setErr((e as Error).message); } };
 
   const save = () => run(async () => {
-    if (!track && v.track_batch && !confirm(`Stop tracking batches for every variant of ${v.product_name}? Its expiry dates are forgotten.`)) throw new Error('Not saved');
+    if (!track && v.track_batch && !await ask(`Stop tracking batches for every variant of ${v.product_name}? Its expiry dates are forgotten.`)) throw new Error('Not saved');
     if (name !== v.product_name || sup !== (v.supplier_id ?? 0) || track !== !!v.track_batch || Number(warn) !== v.expiry_warn_days)
       await api(`/products/${v.product_id}`, { name, supplier_id: sup || null, track_batch: track, expiry_warn_days: Number(warn) || 30 });
     await api(`/variants/${v.id}`, { reorder_level: Number(reorder), units: units.map((u) => ({ ...u, selling_price: Number(u.selling_price) })) });
@@ -139,7 +140,7 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
               ? <button onClick={() => run(() => api(`/variants/${v.id}`, { is_active: false }))}>Stop selling this variant</button>
               : <button onClick={() => run(() => api(`/variants/${v.id}`, { is_active: true }))}>Sell this variant again</button>}
             {v.product_active
-              ? <button onClick={() => confirm(`Stop selling every variant of ${v.product_name}?`) && run(() => api(`/products/${v.product_id}`, { is_active: false }))}>Stop selling product</button>
+              ? <button onClick={async () => await ask(`Stop selling every variant of ${v.product_name}?`) && run(() => api(`/products/${v.product_id}`, { is_active: false }))}>Stop selling product</button>
               : <button onClick={() => run(() => api(`/products/${v.product_id}`, { is_active: true }))}>Sell product again</button>}
           </div>
           <div className="row" style={{ margin: 0 }}>

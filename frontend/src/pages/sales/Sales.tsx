@@ -1,18 +1,21 @@
+import { ask } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
-import { api, apiAll, payLabel, tk, type Sale, today } from '../../app/api';
+import { api, apiAll, iso, payLabel, tk, type Sale, today } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
 
 
-export function Sales() {
+export function Sales({ sub = '' }: { sub?: string }) {
   const [day, setDay] = useState(today());
   const [sales, setSales] = useState<Sale[]>([]);
   const [open, setOpen] = useState<Sale | null>(null);
   const [err, setErr] = useState('');
   const load = () => apiAll<Sale>(`/sales?date=${day}`).then(setSales);
   useEffect(() => { load(); }, [day]);
+  // #sales/INV-2026-00123 (from Search) opens that bill on its day.
+  useEffect(() => { if (sub) api<Sale>(`/sales/find/${encodeURIComponent(sub)}`).then((s) => { setDay(iso(new Date(s.created_at))); setOpen(s); }); }, [sub]);
 
   const cancel = async (id: number, no: string) => {
-    if (!confirm(`Cancel ${no}? Its items go back into stock.`)) return;
+    if (!await ask(`Cancel ${no}? Its items go back into stock.`)) return;
     try { await api(`/sales/${id}/void`, {}); load(); } catch (e) { setErr((e as Error).message); }
   };
 
@@ -21,7 +24,7 @@ export function Sales() {
 
   return (
     <>
-      <div className="spread"><h1>Sales history</h1>
+      <div className="spread"><h1>Bills</h1>
         <input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} /></div>
       <div className="grid4">
         <div className="card stat"><div className="label">Total</div><div className="value">{tk(live.reduce((t, s) => t + s.total, 0))}</div>

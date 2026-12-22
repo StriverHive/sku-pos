@@ -1,3 +1,4 @@
+import { ask } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, exchange, payLabel, returnValue, tk, type Return, type Sale } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
@@ -107,7 +108,7 @@ export function Returns() {
               <div className="row">
                 {['Cash', 'Mobile', 'Card'].map((m) => <button key={m} className={'grow ' + (m === method ? 'primary' : '')} onClick={() => setMethod(m)}>{payLabel(m)}</button>)}
               </div>
-              <button className="big" onClick={() => confirm(`Refund ${tk(credit)} by ${payLabel(method)}?`) && refund()}>Refund {tk(credit)}</button>
+              <button className="big" onClick={async () => await ask(`Refund ${tk(credit)} by ${payLabel(method)}?`) && refund()}>Refund {tk(credit)}</button>
             </>
           )}
         </div>

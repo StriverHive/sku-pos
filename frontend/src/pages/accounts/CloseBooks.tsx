@@ -1,4 +1,5 @@
 // B6: close months (nothing can be posted into them any more) and close the year (profit moves to the owner's share).
+import { ask } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, day, tk } from '../../app/api';
 
@@ -31,14 +32,14 @@ export function CloseBooks() {
     setMsg({});
     try { await api(path, body); setMsg({ ok }); setReason(''); setReopen(''); setTo(''); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };
-  const blockers = [...(books && !books.ok ? ['The books check does not pass. Open Accounts → Profit & Loss to see which check fails'] : []), ...(s.checks?.blockers ?? [])];
+  const blockers = [...(books && !books.ok ? ['The books check does not pass. Open Reports → Profit & Loss to see which check fails'] : []), ...(s.checks?.blockers ?? [])];
   const why = !s.to ? 'Every finished month is already closed' : blockers.length ? 'Fix the red items first' : '';
   const closed = s.months.filter((d) => s.locked_to && d <= s.locked_to && (!s.last_year_closed || d > s.last_year_closed));
   const canYear = (y: Year) => !y.created_at && !!s.locked_to && s.locked_to >= y.year_end;
 
   return (
     <>
-      <div className="spread page-head"><h1>Close month</h1>
+      <div className="spread page-head"><h1>Lock past months</h1>
         <span className="muted">{s.locked_to ? <>Books closed up to <b>{day(s.locked_to)}</b></> : 'No month closed yet'}</span></div>
       {msg.ok && <div className="ok">{msg.ok}</div>}{msg.err && <div className="err" role="alert">{msg.err}</div>}
       <div className="cols report-cols">
@@ -58,8 +59,8 @@ export function CloseBooks() {
               {s.checks && !s.checks.warnings.length && <li className="good-text">Bank, mobile wallet and card accounts are matched with their statements</li>}
             </ul>}
             {s.checks?.warnings.length ? <p className="muted">Yellow items don't stop the close, but it is better to match statements first (Cash &amp; bank → account → Match statement).</p> : null}
-            <button className="primary big" disabled={!!why} onClick={() => {
-              if (confirm(`Close the books up to ${day(s.to!)}? Nothing dated on or before it can be changed afterwards.`)) run('/close', { to: s.to }, `Books closed up to ${day(s.to!)}`);
+            <button className="primary big" disabled={!!why} onClick={async () => {
+              if (await ask(`Close the books up to ${day(s.to!)}? Nothing dated on or before it can be changed afterwards.`)) run('/close', { to: s.to }, `Books closed up to ${day(s.to!)}`);
             }}>{s.to ? `Close ${month(s.to)}` : 'Close month'}</button>
             {why && <div className="muted">{why}</div>}
           </div>
@@ -87,8 +88,8 @@ export function CloseBooks() {
               <div key={y.year_end} className="spread list-row">
                 <span>Year to {day(y.year_end)}{y.created_at && <div className="muted">Closed{y.prepared_by && ` by ${y.prepared_by}`} · profit {Number(y.profit) < 0 ? '−' : ''}{tk(Math.abs(Number(y.profit)))}</div>}</span>
                 {y.created_at ? <span className="good-text">Closed</span>
-                  : canYear(y) ? <button className="primary" onClick={() => {
-                    if (confirm(`Close the year to ${day(y.year_end)}? This cannot be undone.`)) run('/close/year', { year_end: y.year_end }, `Year to ${day(y.year_end)} closed`);
+                  : canYear(y) ? <button className="primary" onClick={async () => {
+                    if (await ask(`Close the year to ${day(y.year_end)}? This cannot be undone.`)) run('/close/year', { year_end: y.year_end }, `Year to ${day(y.year_end)} closed`);
                   }}>Close year</button>
                   : <span className="muted">Close every month to June first</span>}
               </div>))}

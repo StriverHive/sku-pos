@@ -1,4 +1,5 @@
 // Profit by department (cost centers), and the chart of accounts.
+import { askText } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, tk, today, type Account } from '../../app/api';
 import { monthPeriod, PeriodPicker, type Period } from '../../components/Period';
@@ -72,7 +73,7 @@ export function ChartOfAccounts() {
 
   return (
     <>
-      <div className="spread page-head"><h1>Chart of accounts</h1>
+      <div className="spread page-head"><h1>Account list</h1>
         <label className="row tight no-print"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Show hidden accounts</label></div>
       <p className="muted" style={{ marginTop: -8 }}>Every account the books use. Locked accounts are kept by the system; your own can be renamed or hidden. Click an account to see its entries.</p>
       {err && <div className="err" role="alert">{err}</div>}
@@ -90,7 +91,7 @@ export function ChartOfAccounts() {
                     <td>{a.name}{a.system ? <span className="muted"> · locked</span> : null}{!a.is_active && <span className="muted"> · hidden</span>}</td>
                     <td className="r">{signed(Number(a.balance) * (g.credit ? -1 : 1))}</td>
                     <td className="r" onClick={(e) => e.stopPropagation()} style={{ width: 150 }}>{!a.system && <div className="row end tight">
-                      <button className="link" onClick={() => { const n = prompt('New name', a.name); if (n?.trim() && n !== a.name) run(api(`/accounts/${a.id}`, { name: n })); }}>Rename</button>
+                      <button className="link" onClick={async () => { const n = await askText('New name', a.name); if (n?.trim() && n !== a.name) run(api(`/accounts/${a.id}`, { name: n })); }}>Rename</button>
                       <button className="link" onClick={() => run(api(`/accounts/${a.id}`, { is_active: !a.is_active }))}>{a.is_active ? 'Hide' : 'Show'}</button>
                     </div>}</td>
                   </tr>))}</tbody>

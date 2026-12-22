@@ -1,3 +1,4 @@
+import { GettingStarted } from '../components/GettingStarted';
 import { useEffect, useState } from 'react';
 import { api, packs, tk, type Variant } from '../app/api';
 
@@ -22,6 +23,7 @@ export function Dashboard() {
   return (
     <>
       <h1>Dashboard</h1>
+      <GettingStarted />
       <div className="grid4" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
         <div className="card stat"><div className="label">Today's sales</div><div className="value">{tk(today.revenue)}</div><div className="muted">{today.sales} bills</div></div>
         <div className="card stat"><div className="label">Today's profit</div><div className="value">{tk(today.profit)}</div>

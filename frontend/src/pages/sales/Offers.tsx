@@ -1,4 +1,5 @@
 // Sales → Offers: product and bill offers, promo codes (shared or one per customer), customer groups and personal discounts.
+import { ask } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, day, tk, type Customer, type Variant, cur, iso } from '../../app/api';
 
@@ -50,7 +51,7 @@ function OfferList() {
     setEdit(copy ? { ...f, id: 0, name: `${f.name} (copy)`, code: null, starts_on: iso(new Date()), ends_on: f.ends_on < iso(new Date()) ? iso(new Date(Date.now() + 7 * 86400000)) : f.ends_on } : f);
   };
   const stop = async (o: Row) => {
-    if (!confirm(`Stop "${o.name}" now? Bills already made keep their discount.`)) return;
+    if (!await ask(`Stop "${o.name}" now? Bills already made keep their discount.`)) return;
     try { await api(`/offers/${o.id}/stop`, {}); load(); } catch (e) { setErr((e as Error).message); }
   };
   const shown = show === 'now' ? rows.filter((r) => r.status === 'running' || r.status === 'waiting' || r.status === 'scheduled') : rows;
@@ -325,7 +326,7 @@ function Groups() {
   useEffect(() => { load(); }, []);
   const add = async () => { setErr(''); try { await api('/customer-groups', { name }); setName(''); load(); } catch (e) { setErr((e as Error).message); } };
   const del = async (g: Group) => {
-    if (!confirm(`Delete the group "${g.name}"? Its ${g.members} customers stay, only the group goes.`)) return;
+    if (!await ask(`Delete the group "${g.name}"? Its ${g.members} customers stay, only the group goes.`)) return;
     try { await api(`/customer-groups/${g.id}/delete`, {}); load(); } catch (e) { setErr((e as Error).message); }
   };
   if (!list) return null;

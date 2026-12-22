@@ -1,0 +1,55 @@
+// The app's own confirm / question / message box, used instead of the browser's confirm(), prompt() and alert():
+// same look as the rest of the app, can't be blocked by the browser, Esc or "Go back" cancels, Enter confirms.
+//   if (!(await ask('Cancel INV-2026-00012? Its items go back into stock.'))) return;
+//   const why = await askText('Reason for cancelling', { placeholder: 'Entered by mistake' });
+import { useEffect, useRef, useState } from 'react';
+
+type Req = { message: string; title?: string; ok?: string; danger?: boolean; input?: { value: string; placeholder?: string }; info?: boolean;
+  done: (v: string | boolean | null) => void };
+let open: (r: Req) => void = () => {};
+
+// Undoing actions get the red button; everything else the normal one.
+const risky = (m: string) => /^(cancel|delete|remove|stop|close the|close this|write off|undo|confirm the opening)/i.test(m.trim());
+// A question's first line is its title when the message has more after a blank line.
+const split = (m: string) => { const [head, ...rest] = m.split(/\n\s*\n/); return rest.length ? { title: head, message: rest.join('\n\n') } : { message: m }; };
+
+export const ask = (message: string, o: { ok?: string; danger?: boolean; title?: string } = {}) =>
+  new Promise<boolean>((done) => open({ ...split(message), ...o, danger: o.danger ?? risky(message), done: (v) => done(v === true) }));
+
+export const askText = (message: string, defaultValue = '', o: { ok?: string; placeholder?: string } = {}) =>
+  new Promise<string | null>((done) => open({ ...split(message), ok: o.ok, danger: risky(message), input: { value: defaultValue, placeholder: o.placeholder },
+    done: (v) => done(typeof v === 'string' ? v : null) }));
+
+export const tell = (message: string) => new Promise<void>((done) => open({ ...split(message), info: true, done: () => done() }));
+
+export function DialogHost() {
+  const [q, setQ] = useState<Req[]>([]);
+  const [text, setText] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const okBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => { open = (r) => setQ((x) => [...x, r]); }, []);
+  const r = q[0];
+  useEffect(() => {
+    if (!r) return;
+    setText(r.input?.value ?? '');
+    setTimeout(() => (r.input ? field.current?.select() : okBtn.current?.focus()), 0);
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } };
+    addEventListener('keydown', k, true); return () => removeEventListener('keydown', k, true);
+  }, [r]);
+  if (!r) return null;
+  function close(v: string | boolean | null) { r.done(v); setQ((x) => x.slice(1)); }
+  return (
+    <div className="backdrop" onClick={() => close(null)}>
+      <form className="modal ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text"
+        onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); close(r.input ? text : true); }}>
+        <h2 id="ask-title">{r.title ?? (r.info ? 'Please note' : r.message)}</h2>
+        {(r.title || r.info) && <p id="ask-text" className="ask-text">{r.message}</p>}
+        {r.input && <input ref={field} value={text} placeholder={r.input.placeholder} aria-label={r.title ?? r.message} onChange={(e) => setText(e.target.value)} />}
+        <div className="row tight ask-actions">
+          {!r.info && <button type="button" onClick={() => close(null)}>Go back</button>}
+          <button ref={okBtn} type="submit" className={r.danger ? 'danger-btn' : 'primary'}>{r.ok ?? (r.info ? 'OK' : r.danger ? 'Yes, do it' : 'Yes')}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
