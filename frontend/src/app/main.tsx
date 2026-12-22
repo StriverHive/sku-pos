@@ -120,9 +120,9 @@ function App() {
   const [till, setTill] = useState(false);
   // Any request that fails without its own handling shows here, so an empty page never hides an error.
   const [failed, setFailed] = useState('');
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearching] = useState<string | null>(null);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching(true); } };
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching(''); } };
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
   }, []);
   const [retry, setRetry] = useState(0);
@@ -153,7 +153,7 @@ function App() {
       <aside>
         <div className="brand">SKU POS</div>
         <div className="shop">{shop?.name}</div>
-        <SearchButton onOpen={() => setSearching(true)} />
+        <SearchButton onOpen={setSearching} />
         <nav>
           {NAV.map((gr) => {
             const single = gr.items.length === 1 && gr.key !== 'sales';
@@ -199,7 +199,7 @@ function App() {
         )}
         <Page key={`${item.key}/${sub}/${retry}`} sub={sub} />
       </main>
-      {searching && <Search pages={ALL.map((i) => ({ key: i.key, label: i.label, group: NAV.find((g) => g.key === i.group)!.label }))} onClose={() => setSearching(false)} />}
+      {searching !== null && <Search initial={searching} pages={ALL.map((i) => ({ key: i.key, label: i.label, group: NAV.find((g) => g.key === i.group)!.label }))} onClose={() => setSearching(null)} />}
       <DialogHost />
     </>
   );

@@ -9,23 +9,26 @@ type Supplier = { id: number; name: string; phone: string };
 
 const go = (hash: string) => { location.hash = hash; };
 
-export function SearchButton({ onOpen }: { onOpen: () => void }) {
+// The sidebar box: type straight into it; the results open in the big search window with what was typed.
+export function SearchButton({ onOpen }: { onOpen: (q: string) => void }) {
   return (
-    <button className="search-btn" onClick={onOpen} aria-keyshortcuts="Control+K">
+    <label className="search-btn">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-      <span className="grow">Search</span><kbd>Ctrl K</kbd>
-    </button>
+      <input className="grow" value="" placeholder="Search" aria-label="Search" aria-keyshortcuts="Control+K"
+        onChange={(e) => onOpen(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'ArrowDown') onOpen(''); }} onClick={() => onOpen('')} />
+      <kbd>Ctrl K</kbd>
+    </label>
   );
 }
 
-export function Search({ pages, onClose }: { pages: PageLink[]; onClose: () => void }) {
-  const [q, setQ] = useState('');
+export function Search({ pages, initial = '', onClose }: { pages: PageLink[]; initial?: string; onClose: () => void }) {
+  const [q, setQ] = useState(initial);
   const [hits, setHits] = useState<Hit[]>([]);
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const suppliers = useRef<Supplier[] | null>(null);
-  useEffect(() => { box.current?.focus(); }, []);
+  useEffect(() => { const b = box.current; if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, []);
 
   useEffect(() => {
     const t = q.trim(), low = t.toLowerCase();

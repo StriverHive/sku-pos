@@ -465,3 +465,7 @@ kbd { font: 11px/1 ui-monospace, monospace; padding: 2px 5px; border: 1px solid 
 .getting-started li.done .tick { background: var(--accent); border-color: var(--accent); }
 .getting-started li.done b { color: var(--muted); font-weight: 500; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.search-btn { cursor: text; }
+.search-btn input { min-width: 0; background: transparent; border: 0; padding: 0; color: inherit; font: inherit; outline: none; }
+.search-btn input::placeholder { color: inherit; opacity: .8; }
+.search-btn:focus-within { border-color: rgb(255 255 255 / .35); }
