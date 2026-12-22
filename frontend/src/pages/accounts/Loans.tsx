@@ -1,6 +1,6 @@
 // Loans the shop owes back, and income from outside sales (bank interest, scrap and cartons, supplier bonus).
 import { useEffect, useState } from 'react';
-import { api, day, tk, type Account, cur } from '../../app/api';
+import { api, day, tk, type Account, cur, today } from '../../app/api';
 
 type Move = { id: number; move_no: string; kind: 'in' | 'repay'; principal: string; interest: string; account: string; note: string; created_at: string; voided_at: string | null };
 type Loan = { id: number; lender: string; phone: string; note: string; borrowed: string; repaid: string; interest: string; owed: number; moves: Move[] };
@@ -127,7 +127,7 @@ export function OtherIncome() {
   const loadCats = () => api<Account[]>('/accounts?kind=income').then((c) => { const a = c.filter((x) => x.is_active); setCats(a); setF((x) => ({ ...x, category_id: x.category_id || a[0]?.id || 0 })); });
   useEffect(() => { load(); loadCats(); }, []);
   useEffect(() => { if (!f.account_id && money.list.length) setF((x) => ({ ...x, account_id: money.list[0].id })); }, [money.list]);
-  const month = new Date().toLocaleDateString('en-CA').slice(0, 7);
+  const month = today().slice(0, 7);
   const thisMonth = list.filter((i) => !i.voided_at && i.created_at.slice(0, 7) === month).reduce((t, i) => t + num(i.amount), 0);
   const why = !f.category_id ? 'Choose what it is for' : num(f.amount) <= 0 ? 'Enter the amount' : '';
 

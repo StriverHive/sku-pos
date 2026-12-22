@@ -67,6 +67,7 @@ td.r, th.r { text-align: right; }
 .badge.out { background: #fee4e2; color: var(--bad); }
 .badge.blue { background: #e0eaff; color: #2e4fbd; }
 .badge.green { background: #dcfae6; color: #067647; }
+.badge.amber { background: #fef0c7; color: #93370d; }
 td input.num { width: 74px; }
 .changed { background: #fffaeb !important; }
 .steps { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
@@ -438,3 +439,4 @@ button.balance-amount:hover { text-decoration: underline; }
 .unit-list li { display: flex; justify-content: space-between; align-items: center; min-height: 40px; border-top: 1px solid var(--line); gap: 8px; }
 .unit-used { font-size: 12px; }
 .unit-list li { padding: 8px 0; }
+.load-error { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 16px; border: 1px solid #fecdca; background: #fef3f2; color: #912018; border-radius: 10px; }

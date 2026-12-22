@@ -50,6 +50,11 @@ export function Setup({ tab }: { tab: SetupTab }) {
             <option value="en-US">1,234,567.50</option><option value="en-IN">12,34,567.50 (lakh)</option>
             <option value="de-DE">1.234.567,50</option><option value="fr-FR">1 234 567,50</option></select></label>
           <p className="muted">Example: <b>{(() => { const s = (1234567.5).toLocaleString(shop.number_format, { minimumFractionDigits: 2 }); const c = shop.currency_symbol || '?'; return shop.currency_after ? `${s} ${c}` : `${c} ${s}`; })()}</b></p>
+          <h2 style={{ marginTop: 16 }}>Time zone</h2>
+          <p className="muted" style={{ marginTop: 0 }}>The shop's clock: "today", offer hours, due dates and report days all follow it.</p>
+          <label className="stack">Time zone<select value={shop.time_zone} onChange={(e) => edit({ time_zone: e.target.value })}>
+            {Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}</select></label>
+          <p className="muted">Shop time now: <b>{new Date().toLocaleString('en-GB', { timeZone: shop.time_zone || 'UTC', dateStyle: 'medium', timeStyle: 'short' })}</b></p>
           {saveBar}
         </form></>
       )}

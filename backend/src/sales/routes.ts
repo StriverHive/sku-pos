@@ -2,7 +2,7 @@
 import { variantSelect } from '../catalog/routes.js';
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../core/db.js';
+import { pool, tx, shopToday } from '../core/db.js';
 import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
 import { EXPIRY_SELECT } from '../inventory/batches.js';
 import { checkKisti, kistiBody, saveKisti } from '../customers/kisti.js';
@@ -10,7 +10,7 @@ import { priceCart } from '../offers/engine.js';
 import { checkVoidPoints, pointBalance, pointRules, pointsEarned, pointsOnReturn, usePoints } from '../customers/points.js';
 import { customerBalance } from '../accounting/engine.js';
 import { postDoc, voidDoc } from '../accounting/postings.js';
-import { cents, fail, fmtMoney, id, money } from '../core/util.js';
+import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
 const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive() })).min(1);
 const saleBody = z.object({
   lines,
@@ -37,7 +37,11 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     return { ...l, u, base: l.quantity * u.quantity, line };
   });
   // Offers (item offers, bill offers, personal discount, promo code), then the cashier's own discount.
-  // ponytail: offer limits (pieces, uses) are checked without a lock; two tills at the same instant could pass one over.
+  // Offer limits (pieces in total, code uses, per customer) count earlier bills, so bills that may use offers take turns:
+  // a second till waits here until the first bill is saved, then sees its pieces. Plain bills never wait (no offers running).
+  // ponytail: one shop-wide lock, per-offer locks if many tills queue up at once.
+  if ((await c.query('SELECT 1 FROM offers WHERE stopped_at IS NULL AND current_date BETWEEN starts_on AND ends_on LIMIT 1')).rowCount)
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('sku-pos:offers'))");
   const offer = await priceCart(c, priced.map((l) => ({ variant_id: l.u.variant_id, line: l.line, base: l.base })), { customerId: b.customer_id ?? null, code: b.promo_code });
   const manual = cents(b.discount);
   if (manual > 0 && offer.total > 0 && !(await c.query('SELECT manual_with_offers FROM shop_settings')).rows[0].manual_with_offers)
@@ -156,7 +160,7 @@ export function registerSales(app: Express) {
   // Accepts the full number (INV-2026-00123) or just the digits (123 = this year's 123rd bill).
   app.get('/api/sales/find/:no', async (req, res) => {
     const raw = req.params.no.trim().toUpperCase();
-    const digits = /^\d+$/.test(raw) ? `INV-${new Date().getFullYear()}-${raw.padStart(5, '0')}` : raw;
+    const digits = /^\d+$/.test(raw) ? `INV-${shopToday().slice(0, 4)}-${raw.padStart(5, '0')}` : raw;
     const r = (await pool.query('SELECT id FROM sales WHERE invoice_no = $1', [digits])).rows[0] ?? fail(404, `No sale with invoice number ${req.params.no}`);
     res.json(await saleById(r.id));
   });
@@ -245,8 +249,10 @@ export function registerSales(app: Express) {
   app.get('/api/sales', async (req, res) => {
     const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().parse(req.query.date);
     const cust = id.optional().parse(req.query.customer_id);
-    res.json((await pool.query(`${salesSelect} WHERE ($1::date IS NULL OR s.created_at::date = $1::date) AND ($2::bigint IS NULL OR s.customer_id = $2)
-      GROUP BY s.id ORDER BY s.id DESC LIMIT 300`, [day ?? null, cust ?? null])).rows);
+    const pg = pageOf(req.query, 300);
+    sendPage(res, (await pool.query(`SELECT x.*, count(*) OVER () AS total_rows FROM (${salesSelect}
+      WHERE ($1::date IS NULL OR s.created_at::date = $1::date) AND ($2::bigint IS NULL OR s.customer_id = $2) GROUP BY s.id) x
+      ORDER BY x.id DESC LIMIT $3 OFFSET $4`, [day ?? null, cust ?? null, pg.limit, pg.offset])).rows);
   });
 
   app.post('/api/sales/:id/void', async (req, res) => {

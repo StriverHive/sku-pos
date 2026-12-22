@@ -1,6 +1,6 @@
 // Sales → Customers: the customer list, each customer's profile (purchases, favourites) and their credit (baki) statement.
 import { useEffect, useState } from 'react';
-import { api, day, payLabel, tk, type Account, type Customer, type Sale, cur } from '../../app/api';
+import { api, apiAll, day, payLabel, tk, type Account, type Customer, type Sale, cur, today } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
 import { ago as agoShort, Remind, ReminderLog } from './Reminders';
 import { KistiList } from './Installments';
@@ -246,7 +246,7 @@ function Overview({ p }: { p: Profile }) {
 function Purchases({ id }: { id: number }) {
   const [sales, setSales] = useState<Sale[] | null>(null);
   const [open, setOpen] = useState<Sale | null>(null);
-  useEffect(() => { api<Sale[]>(`/sales?customer_id=${id}`).then(setSales); }, [id]);
+  useEffect(() => { apiAll<Sale>(`/sales?customer_id=${id}`).then(setSales); }, [id]);
   if (!sales) return null;
   return (
     <div className="card">
@@ -283,7 +283,7 @@ function Statement({ id }: { id: number }) {
   if (!s) return null;
   const c = s.customer;
   const owes = Number(c.owes);
-  const msg = `Dear ${c.name}, your balance with us is ${tk(owes)} as of ${day(new Date().toISOString())}. Thank you.`;
+  const msg = `Dear ${c.name}, your balance with us is ${tk(owes)} as of ${day(today())}. Thank you.`;
   const wa = `https://wa.me/${c.phone.replace(/\D/g, '').replace(/^0/, '880')}?text=${encodeURIComponent(msg)}`;
   return (
     <>

@@ -1,4 +1,5 @@
 // The only code that changes stock. Every change updates the variant and writes one stock history row.
+import { shopToday } from '../core/db.js';
 import type { Request } from 'express';
 import type pg from 'pg';
 
@@ -17,7 +18,7 @@ export function preparedBy(req: Request) {
 
 // GRN-2026-00001. The counter row is locked until the transaction ends, so numbers never repeat.
 export async function nextNo(c: Db, prefix: string) {
-  const year = new Date().getFullYear();
+  const year = Number(shopToday().slice(0, 4));
   const r = await c.query(
     `INSERT INTO doc_counters (prefix, year, last) VALUES ($1, $2, 1)
      ON CONFLICT (prefix, year) DO UPDATE SET last = doc_counters.last + 1 RETURNING last`, [prefix, year]);
@@ -32,7 +33,7 @@ export type ExpiredMode = 'block' | 'last' | 'first';
 export type BatchIn = { batch_no?: string; expiry: string | null; quantity: number };
 export type Part = { batch_id: number | null; change: number };
 
-const today = () => new Date().toLocaleDateString('en-CA');
+const today = shopToday;
 // "2027-03" (month only, as printed on many packs) means the last day of that month.
 export function expiryDate(s: string) {
   const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(s.trim());

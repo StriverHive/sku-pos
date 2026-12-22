@@ -4,22 +4,25 @@ import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
 import { moveStock, nextNo, preparedBy } from './stock.js';
 import { postDoc } from '../accounting/postings.js';
-import { fail, id } from '../core/util.js';
+import { fail, id, pageOf, sendPage } from '../core/util.js';
 
 const ADJ_REASONS = ['Count correction', 'Damaged', 'Expired', 'Lost / stolen', 'Found', 'Own use / sample', 'Expiry dates entered'] as const;
 
 export function registerInventory(app: Express) {
   // Latest stock movements across all items, for the Stock history page.
-  app.get('/api/movements', async (_req, res) => {
-    res.json((await pool.query(`
-      SELECT m.*, v.sku, p.name AS product_name, b.batch_no, b.expiry_date FROM stock_movements m
+  app.get('/api/movements', async (req, res) => {
+    const pg = pageOf(req.query, 300);
+    const q = z.string().trim().max(100).default('').parse(req.query.q);
+    sendPage(res, (await pool.query(`
+      SELECT m.*, v.sku, p.name AS product_name, b.batch_no, b.expiry_date, count(*) OVER () AS total_rows FROM stock_movements m
       JOIN variants v ON v.id = m.variant_id JOIN products p ON p.id = v.product_id LEFT JOIN batches b ON b.id = m.batch_id
-      ORDER BY m.id DESC LIMIT 300`)).rows);
+      WHERE $3 = '' OR p.name ILIKE '%' || $3 || '%' OR v.sku ILIKE '%' || $3 || '%' OR m.doc_no ILIKE '%' || $3 || '%'
+      ORDER BY m.id DESC LIMIT $1 OFFSET $2`, [pg.limit, pg.offset, q])).rows);
   });
 
   app.get('/api/variants/:id/movements', async (req, res) => {
     res.json((await pool.query(`SELECT m.*, b.batch_no, b.expiry_date FROM stock_movements m LEFT JOIN batches b ON b.id = m.batch_id
-      WHERE m.variant_id = $1 ORDER BY m.id DESC LIMIT 500`, [id.parse(req.params.id)])).rows);
+      WHERE m.variant_id = $1 ORDER BY m.id DESC LIMIT 500`, [id.parse(req.params.id)])).rows); // ponytail: one item's last 500 moves; page it like /movements if needed
   });
 
   // The shelf count is the truth: type what is really there and the difference is posted.

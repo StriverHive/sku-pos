@@ -4,6 +4,7 @@ import express from 'express';
 import { app } from './app.js';
 import { installAccounting } from './accounting/postings.js';
 import { pool } from './core/db.js';
+import { scheduleBackups } from './settings/backup.js';
 
 // An older database gets the accounting tables (and its history posted) on first start.
 { const c = await pool.connect(); try { await installAccounting(c); } finally { c.release(); } }
@@ -13,4 +14,5 @@ const web = fileURLToPath(new URL('../../frontend/dist', import.meta.url));
 if (fs.existsSync(web)) app.use(express.static(web));
 
 const port = Number(process.env.PORT ?? 4000);
+if (process.env.AUTO_BACKUP !== 'off') scheduleBackups(); // a backup a day, kept 30 days (BACKUP_DIR, BACKUP_KEEP)
 app.listen(port, '0.0.0.0', () => console.log(`SKU POS ready on http://localhost:${port}`));

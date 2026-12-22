@@ -3,7 +3,7 @@
 // write-offs and reminders all work as usual; this file adds the plan, its dates, and which parts are paid or late.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../core/db.js';
+import { pool, tx, shopToday } from '../core/db.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, fmtMoney, id } from '../core/util.js';
 
@@ -86,7 +86,7 @@ export async function kistiPlans(c: Db, customerId?: number) {
     let left = Math.max(0, owes.get(cid) ?? 0);
     for (const b of bills) if (Number(b.customer_id) === cid) { const n = Math.min(left, cents(b.owed)); open.set(Number(b.id), n); left -= n; }
   }
-  const today = new Date().toLocaleDateString('en-CA');
+  const today = shopToday();
   return plans.map((p) => {
     const parts = p.parts as { n: number; due_date: string; amount: number }[];
     const planTotal = parts.reduce((t, x) => t + cents(x.amount), 0);

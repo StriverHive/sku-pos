@@ -34,6 +34,7 @@ const offerBody = z.object({
 }).superRefine((o, ctx) => {
   const bad = (message: string) => ctx.addIssue({ code: 'custom', message });
   if (o.ends_on < o.starts_on) bad('The end date is before the start date');
+  if (o.time_from && o.time_to && o.time_to <= o.time_from) bad('The end time must be later than the start time (for example 5:10 PM to 9:10 PM)');
   if (o.kind === 'pct' && (o.value <= 0 || o.value > 100)) bad('Enter a % between 1 and 100');
   if (['amount', 'price'].includes(o.kind) && o.value <= 0) bad('Enter the amount');
   if (o.kind === 'bxgy' && (o.buy_qty < 1 || o.get_qty < 1 || o.value <= 0 || o.value > 100)) bad('Buy X get Y needs X, Y and the % off the Y pieces (100 = free)');
@@ -58,8 +59,8 @@ export const describe = (o: { kind: string; value: number | string; bill_pct: bo
   }
 };
 
-const status = (o: { stopped_at: unknown; starts_on: string; ends_on: string }, today: string) =>
-  o.stopped_at ? 'stopped' : today < o.starts_on ? 'scheduled' : today > o.ends_on ? 'ended' : 'running';
+const status = (o: { stopped_at: unknown; starts_on: string; ends_on: string; on_now: boolean }, today: string) =>
+  o.stopped_at ? 'stopped' : today < o.starts_on ? 'scheduled' : today > o.ends_on ? 'ended' : o.on_now ? 'running' : 'waiting';
 
 async function saveOffer(c: Db, b: OfferIn, by: string, oid?: number) {
   if (b.code) {
@@ -130,7 +131,9 @@ export function registerOffers(app: Express) {
     const rows = (await pool.query(`
       SELECT o.*, o.starts_on::text AS starts_on, o.ends_on::text AS ends_on,
         COALESCE(u.bills, 0)::int AS bills, COALESCE(u.amount, 0) AS given, COALESCE(u.pieces, 0)::int AS pieces,
-        (SELECT count(*) FROM offer_codes k WHERE k.offer_id = o.id)::int AS codes
+        (SELECT count(*) FROM offer_codes k WHERE k.offer_id = o.id)::int AS codes,
+        ((o.days IS NULL OR extract(dow FROM now())::int = ANY (o.days))
+          AND (o.time_from IS NULL OR localtime >= o.time_from) AND (o.time_to IS NULL OR localtime <= o.time_to)) AS on_now
       FROM offers o LEFT JOIN LATERAL (SELECT count(DISTINCT so.sale_id) AS bills, sum(so.amount) AS amount, sum(so.pieces) AS pieces
         FROM sale_offers so JOIN sales s ON s.id = so.sale_id WHERE so.offer_id = o.id AND s.voided_at IS NULL) u ON true
       ORDER BY o.stopped_at IS NOT NULL, o.ends_on < current_date, o.starts_on DESC, o.id DESC`)).rows;

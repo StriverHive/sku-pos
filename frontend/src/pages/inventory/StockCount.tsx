@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, tk, type Variant } from '../../app/api';
+import { api, apiAll, tk, type Variant } from '../../app/api';
 import { HistoryModal } from './History';
 import { showDate, toIso } from './Batches';
 
@@ -26,7 +26,7 @@ export function StockCount({ sub = '' }: { sub?: string }) {
   // Batches found on the shelf that the system does not know: variant id → rows of { expiry, batch no, count }.
   const [found, setFound] = useState<Record<number, { expiry: string; batch_no: string }[]>>({});
   const withNew = (v: Variant): CountRow[] => [...rowsOf(v), ...(found[v.id] ?? []).map((_, n) => ({ key: `${v.id}:new${n}`, v, sys: 0, extra: n }))];
-  const load = () => { api<Variant[]>('/variants?q=').then(setAll); api<Adj[]>('/adjustments').then(setList); };
+  const load = () => { apiAll<Variant>('/variants?q=').then(setAll); api<Adj[]>('/adjustments').then(setList); };
   useEffect(load, []);
 
   const t = q.trim().toLowerCase();

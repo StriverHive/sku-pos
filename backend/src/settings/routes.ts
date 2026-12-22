@@ -1,7 +1,7 @@
 // Settings engine routes: shop details, currency and shop-wide rules.
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool } from '../core/db.js';
+import { pool, shop, validTz } from '../core/db.js';
 import { money, setCurrency } from '../core/util.js';
 
 export function registerSettings(app: Express) {
@@ -19,14 +19,16 @@ export function registerSettings(app: Express) {
       credit_limit_rule: z.enum(['block', 'warn']).default('block'), credit_days: z.coerce.number().int().min(1).max(365).default(30),
       currency_symbol: z.string().trim().min(1, 'Enter the currency symbol').max(8).default('Tk'), currency_after: z.boolean().default(false),
       number_format: z.enum(['en-US', 'en-IN', 'de-DE', 'fr-FR']).default('en-US'),
+      time_zone: z.string().trim().default(shop.tz).refine(validTz, 'Choose a time zone from the list'),
     }).parse(req.body);
     const saved = (await pool.query(`UPDATE shop_settings SET name = $1, address = $2, phone = $3, vat_percent = $4, receipt_footer = $5,
       over_receipt_rule = $6, over_receipt_limit_pct = $7, expired_sale_rule = $8, min_margin_pct = $9,
       drawer_required = $10, cash_short_flag = $11, credit_limit_rule = $12, credit_days = $13,
-      currency_symbol = $14, currency_after = $15, number_format = $16 RETURNING *`,
+      currency_symbol = $14, currency_after = $15, number_format = $16, time_zone = $17 RETURNING *`,
       [b.name, b.address, b.phone, b.vat_percent, b.receipt_footer, b.over_receipt_rule, b.over_receipt_limit_pct, b.expired_sale_rule, b.min_margin_pct,
-        b.drawer_required, b.cash_short_flag, b.credit_limit_rule, b.credit_days, b.currency_symbol, b.currency_after, b.number_format])).rows[0];
+        b.drawer_required, b.cash_short_flag, b.credit_limit_rule, b.credit_days, b.currency_symbol, b.currency_after, b.number_format, b.time_zone])).rows[0];
     setCurrency(saved);
+    shop.tz = saved.time_zone;
     res.json(saved);
   });
 }

@@ -4,8 +4,10 @@ import { day, today } from '../app/api';
 
 export type Period = { from: string; to: string; label: string; prevFrom?: string; prevTo?: string };
 type Mode = 'month' | 'year' | 'custom';
+// Calendar math only (no clock): format a local date as written.
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-const iso = (d: Date) => d.toLocaleDateString('en-CA');
+
 const capped = (d: string) => (d > today() ? today() : d);
 const lastDay = (y: number, m: number) => iso(new Date(y, m, 0)); // m = 1..12
 // The financial year that contains a date: it starts on 1 July.

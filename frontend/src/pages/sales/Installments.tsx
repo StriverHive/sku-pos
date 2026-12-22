@@ -1,6 +1,6 @@
 // Customer engine, kisti (installments): the till panel, the Kisti page, and plan cards on the customer profile.
 import { useEffect, useState } from 'react';
-import { api, day, payLabel, tk, type Customer, cur } from '../../app/api';
+import { api, day, payLabel, tk, type Customer, cur, shift, today, iso } from '../../app/api';
 import { ReceivePayment } from './Customers';
 
 export type KistiRules = { on: boolean; min_down_pct: number; plans: { months: number; charge: number }[]; guarantor_months: number; nid_required: boolean;
@@ -11,8 +11,7 @@ type Plan = { id: number; plan_no: string; sale_id: number; invoice_no: string; 
   guarantor_name: string; guarantor_phone: string; sold_at: string; total: number; down_payment: number; financed: number; charge_pct: number; charge: number; months: number;
   plan_total: number; left: number; schedule: Part[]; next: Part | null; late_count: number; late_amount: number; days_late: number; status: 'running' | 'late' | 'done' };
 
-const iso = (d: Date) => d.toLocaleDateString('en-CA');
-const nextMonth = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return iso(d); };
+const nextMonth = () => shift({ months: 1 });
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 // Same rule as the server: same day each month, equal parts, the last one takes the rounding.
@@ -35,7 +34,7 @@ export function kistiProblem(rules: KistiRules, f: KistiForm, due: number, custo
   const down = Number(f.down) || 0, min = Math.ceil(due * rules.min_down_pct) / 100;
   if (down < min) return `Down payment at least ${tk(min)} (${rules.min_down_pct}%)`;
   if (down >= due) return 'The down payment covers the whole bill; use Cash instead';
-  if (f.first_due <= iso(new Date())) return 'Choose the first installment date';
+  if (f.first_due <= today()) return 'Choose the first installment date';
   if (rules.nid_required && !f.nid.trim() && !customer.nid) return 'Enter the NID number';
   if (rules.guarantor_months && f.months >= rules.guarantor_months && (!f.guarantor_name.trim() || !f.guarantor_phone.trim())) return 'Enter the guarantor';
   return '';
@@ -106,7 +105,7 @@ function PlanCard({ p, shop, onPay }: { p: Plan; shop: string; onPay: (p: Plan) 
         <div className="muted">Sold {day(p.sold_at)} on {p.invoice_no} · bill {tk(p.total)} · down payment {tk(p.down_payment)}
           {p.charge > 0 && ` · service charge ${p.charge_pct}% ${tk(p.charge)}`}{p.nid && ` · NID ${p.nid}`}{p.guarantor_name && ` · guarantor ${p.guarantor_name} ${p.guarantor_phone}`}</div>
         <div className="kisti-parts">{p.schedule.map((x) => (
-          <div key={x.n} className={'kisti-part' + (x.done ? ' done' : x.due_date < new Date().toLocaleDateString('en-CA') ? ' late' : '')}>
+          <div key={x.n} className={'kisti-part' + (x.done ? ' done' : x.due_date < today() ? ' late' : '')}>
             <span>{x.n}. {day(x.due_date)}</span><b>{tk(x.amount)}</b><span className="muted">{x.done ? 'Paid' : x.paid > 0 ? `${tk(x.paid)} paid` : 'Open'}</span></div>))}</div>
       </td></tr>}
     </>

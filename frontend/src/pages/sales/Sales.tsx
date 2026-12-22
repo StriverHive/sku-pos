@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { api, payLabel, tk, type Sale } from '../../app/api';
+import { api, apiAll, payLabel, tk, type Sale, today } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
 
-const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export function Sales() {
-  const [day, setDay] = useState(isoDay(new Date()));
+  const [day, setDay] = useState(today());
   const [sales, setSales] = useState<Sale[]>([]);
   const [open, setOpen] = useState<Sale | null>(null);
   const [err, setErr] = useState('');
-  const load = () => api<Sale[]>(`/sales?date=${day}`).then(setSales);
+  const load = () => apiAll<Sale>(`/sales?date=${day}`).then(setSales);
   useEffect(() => { load(); }, [day]);
 
   const cancel = async (id: number, no: string) => {
@@ -23,7 +22,7 @@ export function Sales() {
   return (
     <>
       <div className="spread"><h1>Sales history</h1>
-        <input type="date" value={day} max={isoDay(new Date())} onChange={(e) => setDay(e.target.value)} /></div>
+        <input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} /></div>
       <div className="grid4">
         <div className="card stat"><div className="label">Total</div><div className="value">{tk(live.reduce((t, s) => t + s.total, 0))}</div>
           <div className="muted">{live.length} bills{sales.length > live.length && `, ${sales.length - live.length} cancelled`}</div></div>

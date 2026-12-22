@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
 import { rebuildBooks } from '../accounting/postings.js';
 import { logPrice, preparedBy } from '../inventory/stock.js';
-import { cents, code, fail, id, money } from '../core/util.js';
+import { cents, code, fail, id, money, pageOf, sendPage } from '../core/util.js';
 
 const SHOP = process.env.SHOP_CODE ?? 'XS';
 const productBody = z.object({
@@ -231,11 +231,12 @@ export function registerCatalog(app: Express) {
 
   app.get('/api/variants', async (req, res) => {
     const q = z.object({ q: z.string().default(''), category_id: id.optional(), all: z.string().optional() }).parse(req.query);
-    res.json((await pool.query(`${variantSelect}
+    const pg = pageOf(req.query, 500);
+    sendPage(res, (await pool.query(`SELECT x.*, count(*) OVER () AS total_rows FROM (${variantSelect}
       WHERE ((v.is_active AND p.is_active) OR $3)
         AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR v.sku ILIKE '%' || $1 || '%')
-        AND ($2::bigint IS NULL OR p.category_id = $2)
-      ORDER BY p.name, v.sku LIMIT 500`, [q.q.trim(), q.category_id ?? null, q.all === '1'])).rows);
+        AND ($2::bigint IS NULL OR p.category_id = $2)) x
+      ORDER BY x.product_name, x.sku LIMIT $4 OFFSET $5`, [q.q.trim(), q.category_id ?? null, q.all === '1', pg.limit, pg.offset])).rows);
   });
 
   // Scan: exact SKU (base unit) or a pack barcode.

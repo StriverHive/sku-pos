@@ -6,7 +6,7 @@ import type { Express } from 'express';
 import { postDoc, voidDoc } from '../accounting/postings.js';
 import { moneyAccount } from '../accounting/engine.js';
 import { z } from 'zod';
-import { pool, tx } from '../core/db.js';
+import { pool, tx, shopToday } from '../core/db.js';
 import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
 import { cents, fail, fmtMoney, id, money } from '../core/util.js';
 
@@ -36,7 +36,7 @@ async function billsWithPaid(c: Db, supplierId: number | null) {
                + COALESCE((SELECT sum(amount) FROM supplier_returns x WHERE x.supplier_id = s.id AND x.voided_at IS NULL), 0)
                - COALESCE((SELECT sum(amount) FROM supplier_refunds f WHERE f.supplier_id = s.id AND f.voided_at IS NULL), 0) AS credit
     FROM suppliers s`)).rows.map((r) => [Number(r.id), cents(r.credit)]));
-  const today = new Date().toLocaleDateString('en-CA');
+  const today = shopToday();
   return bills.map((b) => {
     const left = credit.get(Number(b.supplier_id)) ?? 0;
     const paid = Math.min(left, cents(b.amount));

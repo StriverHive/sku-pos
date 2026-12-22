@@ -1,7 +1,7 @@
 // Phase 3: money with suppliers. Supplier bills (with the three-way check), payments, statement, return to supplier.
 import { showDate } from '../inventory/Batches';
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { api, day, packs, tk, type Account, type Variant } from '../../app/api';
+import { api, apiAll, day, packs, tk, type Account, type Variant, shift } from '../../app/api';
 import { Head, Sheet } from '../../components/Docs';
 import { Aging } from '../sales/Aging';
 
@@ -16,7 +16,7 @@ type Statement = { supplier: Payable; lines: StLine[]; balance: number; overdue:
 type DebitNote = { id: number; dn_no: string; voided_at: string | null; void_reason: string; supplier: string; supplier_phone: string; supplier_address: string; reason: string; note: string; amount: number;
   prepared_by: string; created_at: string; lines: { name: string; sku: string; unit: string; quantity: number; unit_price: number }[] };
 
-const iso = (days = 0) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toLocaleDateString('en-CA'); };
+const isoIn = (days = 0) => shift({ days });
 const addDays = (from: string, days: number) => { const d = new Date(from + 'T00:00'); d.setDate(d.getDate() + days); return d.toLocaleDateString('en-CA'); };
 const METHODS = [['cash', 'Cash'], ['bank', 'Bank'], ['mobile', 'Mobile wallet'], ['cheque', 'Cheque']] as const;
 const BILL_BADGE = { paid: ['green', 'Paid'], part: ['blue', 'Part paid'], unpaid: ['', 'Unpaid'] } as const;
@@ -94,8 +94,8 @@ function NewBill({ supplierId }: { supplierId: number }) {
   const [recs, setRecs] = useState<Unbilled[] | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [ref, setRef] = useState('');
-  const [billDate, setBillDate] = useState(iso());
-  const [due, setDue] = useState(iso(15));
+  const [billDate, setBillDate] = useState(isoIn());
+  const [due, setDue] = useState(isoIn(15));
   const [amount, setAmount] = useState('');
   const [typed, setTyped] = useState(false);
   const [note, setNote] = useState('');
@@ -141,7 +141,7 @@ function NewBill({ supplierId }: { supplierId: number }) {
             </select>
           </label>
           <label className="stack">Their invoice number<input value={ref} placeholder="as printed on the bill" onChange={(e) => setRef(e.target.value)} /></label>
-          <label className="stack">Bill date<input type="date" value={billDate} max={iso()} onChange={(e) => setBillDate(e.target.value)} /></label>
+          <label className="stack">Bill date<input type="date" value={billDate} max={isoIn()} onChange={(e) => setBillDate(e.target.value)} /></label>
           <div className="stack">
             <label htmlFor="due">Pay by</label>
             <div className="row tight">
@@ -461,7 +461,7 @@ export function SupplierReturns({ sub }: { sub: string }) {
     if (!reason?.trim()) return;
     try { setMsg({}); await api(`/supplier-returns/${d.id}/void`, { reason }); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };
-  const load = () => { api<DebitNote[]>('/supplier-returns').then(setList); api<Variant[]>('/variants?q=').then(setAll); api<Payable[]>('/payables').then(setSuppliers); };
+  const load = () => { api<DebitNote[]>('/supplier-returns').then(setList); apiAll<Variant>('/variants?q=').then(setAll); api<Payable[]>('/payables').then(setSuppliers); };
   useEffect(load, []);
 
   const owed = suppliers.find((s) => s.id === supplier)?.owed ?? 0;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, day, packs, tk, type Grn, type PO, type POStatus, type POSummary, type Supplier, type Variant } from '../../app/api';
+import { api, apiAll, day, packs, tk, type Grn, type PO, type POStatus, type POSummary, type Supplier, type Variant, today, shift } from '../../app/api';
 import { GRNDoc, PODoc, StatusBadge } from '../../components/Docs';
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
 
@@ -38,7 +38,7 @@ function List({ go }: { go: (v: View) => void }) {
   const [rows, setRows] = useState<POSummary[]>([]);
   const [suggest, setSuggest] = useState(false);
   useEffect(() => { api<POSummary[]>(`/purchase-orders?status=${filter}`).then(setRows); }, [filter]);
-  const today = new Date().toISOString().slice(0, 10);
+  const now = today();
 
   return (
     <>
@@ -58,7 +58,7 @@ function List({ go }: { go: (v: View) => void }) {
         <table>
           <thead><tr><th>Order</th><th>Supplier</th><th>Ordered</th><th>Expected</th><th className="r">Items</th><th className="r">Value</th><th>Received</th><th>Status</th></tr></thead>
           <tbody>{rows.map((r) => {
-            const late = r.expected_date && r.expected_date.slice(0, 10) < today && ['sent', 'partial'].includes(r.status);
+            const late = r.expected_date && r.expected_date.slice(0, 10) < now && ['sent', 'partial'].includes(r.status);
             return (
               <tr key={r.id} className="click" onClick={() => go({ kind: 'view', id: r.id })}>
                 <td className="mono">{r.po_no}<div className="muted">{r.prepared_by}</div></td>
@@ -129,7 +129,7 @@ function Suggest({ close, pick }: { close: () => void; pick: (p: { supplier_id: 
 
 // ---------- create / edit a draft ----------
 const unitsOf = (v: Variant) => v.units.map((u) => ({ id: u.id, label: u.unit + (u.quantity > 1 ? ` of ${u.quantity}` : ''), pack: u.quantity }));
-const isoIn = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toLocaleDateString('en-CA'); };
+const isoIn = (days: number) => shift({ days });
 
 function Editor({ po, prefill, go }: { po?: PO; prefill?: { supplier_id: number | null; lines: Draft[] }; go: (v: View) => void }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -147,7 +147,7 @@ function Editor({ po, prefill, go }: { po?: PO; prefill?: { supplier_id: number 
 
   useEffect(() => {
     api<Supplier[]>('/suppliers').then(setSuppliers);
-    api<Variant[]>('/variants?q=').then((vs) => {
+    apiAll<Variant>('/variants?q=').then((vs) => {
       setAll(vs);
       // Give prefilled / existing lines their full unit list.
       const find = (vuId: number) => vs.find((v) => v.units.some((u) => u.id === vuId));

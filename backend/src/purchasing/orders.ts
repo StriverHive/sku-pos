@@ -3,7 +3,7 @@
 import type { Express } from 'express';
 import { postDoc, voidDoc } from '../accounting/postings.js';
 import { z } from 'zod';
-import { pool, tx } from '../core/db.js';
+import { pool, tx, shopToday } from '../core/db.js';
 import { type Db, expiryDate, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
 
@@ -24,7 +24,7 @@ async function checkBatches(c: Db, lines: GrnLine[]) {
   const tracked = new Map<number, { sku: string; name: string }>((await c.query(
     'SELECT v.id, v.sku, p.name FROM variants v JOIN products p ON p.id = v.product_id WHERE v.id = ANY($1) AND p.track_batch',
     [lines.map((l) => l.variant_id)])).rows.map((r) => [r.id, r]));
-  const today = new Date().toLocaleDateString('en-CA');
+  const today = shopToday();
   for (const l of lines) {
     const t = tracked.get(l.variant_id);
     if (!t) { if (l.batches?.length) fail(400, 'Batches were given for an item that does not track them'); continue; }

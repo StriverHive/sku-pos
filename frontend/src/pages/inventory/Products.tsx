@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { HistoryModal } from './History';
 import { showDate } from './Batches';
-import { api, packs, pathOf, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
+import { api, apiAll, packs, pathOf, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
 
 type Filter = 'all' | 'low' | 'out' | 'inactive';
 
@@ -11,7 +11,7 @@ export function Products() {
   const [editing, setEditing] = useState<Variant | null>(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const load = () => api<Variant[]>('/variants?all=1').then(setList);
+  const load = () => apiAll<Variant>('/variants?all=1').then(setList);
   useEffect(() => { load(); }, []);
 
   const active = (v: Variant) => v.is_active && v.product_active;

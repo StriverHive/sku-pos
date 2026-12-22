@@ -3,7 +3,7 @@ import { fmtMoney } from '../core/util.js';
 // opening balances and reports. Every write goes through the engine (postings.ts → engine.ts).
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../core/db.js';
+import { pool, tx, shopToday } from '../core/db.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
 import { accountId, balance, CASH_DRAWER, customerBalance, moneyAccount } from './engine.js';
@@ -74,7 +74,7 @@ async function drawerState(c: Db) {
     WHERE l.account_id = $1 AND e.id > (SELECT max(id) FROM journal_entries WHERE doc_type = 'drawer_open' AND doc_id = $2) GROUP BY e.doc_type ORDER BY 2 DESC`,
     [drawer, open.id])).rows : [];
   const settings = (await c.query('SELECT drawer_required, cash_short_flag FROM shop_settings')).rows[0];
-  return { open, last: s, expected: expected / 100, flows, stale: open ? new Date(open.opened_at).toDateString() !== new Date().toDateString() : false, ...settings };
+  return { open, last: s, expected: expected / 100, flows, stale: open ? shopToday(new Date(open.opened_at)) !== shopToday() : false, ...settings };
 }
 
 export function registerAccounting(app: Express) {

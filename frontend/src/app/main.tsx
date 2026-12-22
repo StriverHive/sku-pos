@@ -5,7 +5,8 @@ import { Rules } from '../pages/setup/Rules';
 import { StrictMode, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { api, userName, type POSummary, type Settings, setCurrency } from './api';
+import { Backups } from '../pages/setup/Backups';
+import { api, userName, type POSummary, type Settings, setCurrency, currency } from './api';
 import { StockCount } from '../pages/inventory/StockCount';
 import { Purchasing } from '../pages/purchasing/Purchasing';
 import { Dashboard } from '../pages/Dashboard';
@@ -96,6 +97,7 @@ const NAV: Group[] = [
     { key: 'chart-of-accounts', label: 'Chart of accounts', page: ChartOfAccounts },
     { key: 'opening', label: 'Opening balances', page: Opening },
     { key: 'close-month', label: 'Close month', page: CloseBooks },
+    { key: 'backups', label: 'Backups', page: Backups },
   ] },
 ];
 const ALL = NAV.flatMap((gr) => gr.items.map((it) => ({ ...it, group: gr.key })));
@@ -114,6 +116,14 @@ function App() {
   const [now, setNow] = useState(new Date());
   const [user, setUser] = useState(userName.get());
   const [till, setTill] = useState(false);
+  // Any request that fails without its own handling shows here, so an empty page never hides an error.
+  const [failed, setFailed] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const f = (e: PromiseRejectionEvent) => { setFailed(e.reason instanceof Error ? e.reason.message : String(e.reason)); e.preventDefault(); };
+    addEventListener('unhandledrejection', f); return () => removeEventListener('unhandledrejection', f);
+  }, []);
+  useEffect(() => setFailed(''), [item.key, sub]);
   useEffect(() => {
     api<Settings>('/settings').then(setShop);
     api<POSummary[]>('/purchase-orders?status=open').then((r) => setWaiting(r.filter((p) => p.status !== 'draft').length));
@@ -162,8 +172,8 @@ function App() {
         <label className="foot">Your name, printed on documents
           <input value={user} placeholder="e.g. Sumi" onChange={(e) => { setUser(e.target.value); userName.set(e.target.value); }} />
         </label>
-        <div className="foot">{now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
-          {' · '}{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</div>
+        <div className="foot">{now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: currency.tz })}
+          {' · '}{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: currency.tz })}</div>
       </aside>
       <main>
         {item.key === 'pos' && (
@@ -172,7 +182,14 @@ function App() {
             <button onClick={() => setTill(!till)}>{till ? 'Show menu (Esc)' : 'Full-screen till'}</button>
           </div>
         )}
-        <Page key={`${item.key}/${sub}`} sub={sub} />
+        {failed && (
+          <div className="load-error" role="alert">
+            <span className="grow">Couldn't load everything on this page: {failed}</span>
+            <button onClick={() => { setFailed(''); setRetry((n) => n + 1); }}>Try again</button>
+            <button className="link" onClick={() => setFailed('')}>Dismiss</button>
+          </div>
+        )}
+        <Page key={`${item.key}/${sub}/${retry}`} sub={sub} />
       </main>
     </>
   );

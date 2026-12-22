@@ -1,6 +1,6 @@
 // Sales → Offers: product and bill offers, promo codes (shared or one per customer), customer groups and personal discounts.
 import { useEffect, useState } from 'react';
-import { api, day, tk, type Customer, type Variant, cur } from '../../app/api';
+import { api, day, tk, type Customer, type Variant, cur, iso } from '../../app/api';
 
 type Kind = 'pct' | 'amount' | 'price' | 'bxgy' | 'bill';
 type Target = { kind: 'product' | 'variant' | 'category' | 'department'; ref_id: number; name: string };
@@ -10,16 +10,15 @@ type Offer = {
   time_from: string | null; time_to: string | null; per_bill: number; stock_limit: number; code_mode: 'none' | 'shared' | 'personal'; code: string | null;
   uses_limit: number; per_customer: number; combine: boolean;
 };
-type Row = Offer & { status: 'running' | 'scheduled' | 'ended' | 'stopped'; describe: string; bills: number; given: number; pieces: number; codes: number };
+type Row = Offer & { status: 'running' | 'waiting' | 'scheduled' | 'ended' | 'stopped'; describe: string; bills: number; given: number; pieces: number; codes: number };
 type Full = Offer & { targets: Target[]; audience_ids: number[]; audience_names: { ref_id: number; name: string }[] };
 type Group = { id: number; name: string; members: number };
 type Preview = { items: { id: number; sku: string; name: string; options: string; price: number; cost: number; offer: number; margin: number; below_cost: boolean; below_margin: boolean }[];
   below_cost: number; below_margin: number; min_margin_pct?: number };
 
-const iso = (d: Date) => d.toLocaleDateString('en-CA');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const KINDS: [Kind, string][] = [['pct', '% off'], ['amount', 'Amount off'], ['price', 'Special price'], ['bxgy', 'Buy X get Y'], ['bill', 'Bill offer']];
-const STATUS: Record<Row['status'], string> = { running: 'green', scheduled: 'blue', ended: '', stopped: '' };
+const STATUS: Record<Row['status'], string> = { running: 'green', waiting: 'amber', scheduled: 'blue', ended: '', stopped: '' };
 
 export function OffersPage({ sub }: { sub: string }) {
   const tab = sub === 'groups' ? 'groups' : 'offers';
@@ -54,7 +53,7 @@ function OfferList() {
     if (!confirm(`Stop "${o.name}" now? Bills already made keep their discount.`)) return;
     try { await api(`/offers/${o.id}/stop`, {}); load(); } catch (e) { setErr((e as Error).message); }
   };
-  const shown = show === 'now' ? rows.filter((r) => r.status === 'running' || r.status === 'scheduled') : rows;
+  const shown = show === 'now' ? rows.filter((r) => r.status === 'running' || r.status === 'waiting' || r.status === 'scheduled') : rows;
   const running = rows.filter((r) => r.status === 'running');
   return (
     <>
@@ -80,12 +79,12 @@ function OfferList() {
               <td>{day(o.starts_on)} – {day(o.ends_on)}{o.days && <div className="muted">{o.days.map((d) => DAYS[d]).join(', ')}</div>}</td>
               <td>{o.audience === 'everyone' ? 'Everyone' : o.audience === 'members' ? 'Known customers' : o.audience === 'groups' ? 'Chosen groups' : 'Chosen customers'}</td>
               <td className="r">{o.bills}</td><td className="r">{tk(o.given)}</td>
-              <td><span className={`badge ${STATUS[o.status]}`}>{o.status}</span></td>
+              <td><span className={`badge ${STATUS[o.status]}`}>{o.status === 'waiting' ? 'not now (days / hours)' : o.status}</span></td>
               <td><div className="row tight end">
                 {o.code_mode === 'personal' && o.status !== 'stopped' && o.status !== 'ended' && <button onClick={() => setCodes(o)}>Send codes</button>}
                 <button onClick={() => open(o.id)}>Edit</button>
                 <button onClick={() => open(o.id, true)}>Copy</button>
-                {(o.status === 'running' || o.status === 'scheduled') && <button onClick={() => stop(o)}>Stop</button>}
+                {(o.status === 'running' || o.status === 'waiting' || o.status === 'scheduled') && <button onClick={() => stop(o)}>Stop</button>}
               </div></td>
             </tr>))}</tbody>
         </table>

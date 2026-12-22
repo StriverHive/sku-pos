@@ -428,5 +428,7 @@ CREATE TRIGGER category_department_follow AFTER UPDATE OR DELETE ON categories F
 
 -- Currency shown on screens, receipts and messages (money is still stored in 1/100 units).
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS currency_symbol VARCHAR(8) NOT NULL DEFAULT 'Tk';
+-- The shop's clock: "today", offer hours, due dates and document years all follow it.
+ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS time_zone VARCHAR(60) NOT NULL DEFAULT 'Asia/Dhaka';
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS currency_after BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS number_format VARCHAR(10) NOT NULL DEFAULT 'en-US';

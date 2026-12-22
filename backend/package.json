@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:setup": "tsx --env-file=.env src/migrate.ts --seed",
     "db:reset": "tsx --env-file=.env src/migrate.ts --fresh --seed",
+    "db:restore": "tsx --env-file=.env src/restore.ts",
     "test": "tsx --env-file=.env --test tests/*.test.ts"
   },
   "dependencies": {

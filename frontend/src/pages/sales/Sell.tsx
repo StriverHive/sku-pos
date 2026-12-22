@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  apiAll,
   ApiError,
   exchange,
   packs,
@@ -78,7 +79,7 @@ export function Sell() {
   };
   const search = useRef<HTMLInputElement>(null);
 
-  const load = () => api<Variant[]>("/variants?q=").then(setItems);
+  const load = () => apiAll<Variant>("/variants?q=").then(setItems);
   useEffect(() => {
     load();
     api<Category[]>("/categories").then(setCats);
@@ -164,13 +165,12 @@ export function Sell() {
   const offerOff = offer && offer.lines.length === cart.length ? offer.total : 0;
   const manualLocked = offerOff > 0 && !manualOk;
 
-  const subtotal = cart.reduce(
-    (s, l) => s + unitOf(l).selling_price * l.qty,
-    0,
-  );
-  const disc = Math.min(offerOff + (manualLocked ? 0 : Number(discount) || 0), subtotal);
-  const vat = Math.round((subtotal - disc) * vatPct) / 100;
-  const total = Math.round((subtotal - disc + vat) * 100) / 100;
+  // Same whole-cent steps as the server's createSale, so the screen, the receipt and the books always agree.
+  const c = (n: number) => Math.round(n * 100);
+  const subC = cart.reduce((s, l) => s + c(unitOf(l).selling_price) * l.qty, 0);
+  const discC = Math.min(c(offerOff) + (manualLocked ? 0 : c(Number(discount) || 0)), subC);
+  const vatC = Math.round((subC - discC) * vatPct / 100);
+  const subtotal = subC / 100, disc = discC / 100, vat = vatC / 100, total = (subC - discC + vatC) / 100;
   const credit = ex?.credit ?? 0;
   const canUse = pts && pts.rules.on ? Math.min(pts.points, Math.floor(Math.max(0, total - credit) / pts.rules.value)) : 0;
   const ptsUsed = usePts && pts && canUse >= pts.rules.min && canUse > 0 ? canUse : 0;

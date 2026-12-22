@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { showDate } from './Batches';
-import { api, tk, type Variant } from '../../app/api';
+import { api, apiPage, tk, type Variant } from '../../app/api';
 
 type Move = { id: number; change: number; balance_after: number; reason: string; doc_no: string; unit_cost: number; avg_cost_after: number; prepared_by: string; created_at: string;
   batch_no?: string | null; expiry_date?: string | null };
@@ -12,13 +12,18 @@ const LABEL: Record<string, string> = {
 
 type AnyMove = Move & { sku: string; product_name: string };
 
-// Inventory → Stock history: the latest 300 movements of every item.
+// Inventory → Stock history: every movement of every item, newest first, 100 at a time.
 export function StockHistory() {
   const [rows, setRows] = useState<AnyMove[] | null>(null);
+  const [total, setTotal] = useState(0);
   const [q, setQ] = useState('');
-  useEffect(() => { api<AnyMove[]>('/movements').then(setRows); }, []);
-  const t = q.trim().toLowerCase();
-  const shown = (rows ?? []).filter((m) => !t || `${m.product_name} ${m.sku} ${m.doc_no}`.toLowerCase().includes(t));
+  const path = `/movements?q=${encodeURIComponent(q.trim())}`;
+  useEffect(() => {
+    const t = setTimeout(() => apiPage<AnyMove>(path).then((p) => { setRows(p.rows); setTotal(p.total); }), 250);
+    return () => clearTimeout(t);
+  }, [path]);
+  const more = () => apiPage<AnyMove>(path, rows?.length ?? 0).then((p) => { setRows((r) => [...(r ?? []), ...p.rows]); setTotal(p.total); });
+  const shown = rows ?? [];
   return (
     <>
       <h1>Stock history</h1>
@@ -42,6 +47,12 @@ export function StockHistory() {
           </table>
         )}
       </div>
+      {rows && rows.length > 0 && (
+        <div className="row" style={{ marginTop: 12 }}>
+          <span className="muted">Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</span>
+          {rows.length < total && <button onClick={more}>Show 100 more</button>}
+        </div>
+      )}
     </>
   );
 }

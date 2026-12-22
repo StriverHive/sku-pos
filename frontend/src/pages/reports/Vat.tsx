@@ -1,11 +1,11 @@
 // B7: VAT summary. VAT collected on sales, VAT paid on supplier bills, what was paid to the government, month by month.
 import { useEffect, useState } from 'react';
-import { api, day, tk, type Account, cur } from '../../app/api';
+import { api, day, tk, type Account, cur, shift } from '../../app/api';
 
 type Row = { month: string; output: number; input: number; net: number; paid: number; due: number };
 type Summary = { from: string; to: string; rows: Row[]; owed_now: number; account_id: number; vat_percent: number };
 type Payment = { id: number; pay_no: string; period: string; amount: string; account: string; challan: string; note: string; prepared_by: string; created_at: string; voided_at: string | null };
-const ym = (offset = 0) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset); return d.toLocaleDateString('en-CA').slice(0, 7); };
+const ym = (offset = 0) => shift({ months: offset }).slice(0, 7);
 const monthName = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const signed = (n: number) => (n < 0 ? '−' : '') + tk(Math.abs(n));
 

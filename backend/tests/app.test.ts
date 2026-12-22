@@ -1430,3 +1430,56 @@ test('automatic departments: a top category makes one, renames it, and deleting 
   assert.equal((await fetch(`${base}/categories/${gone.id}`, { method: 'DELETE' })).status, 204);
   assert.equal((await depts()).some((x) => x.id === gd.id), false);
 });
+
+test('shop time zone drives the database clock; bad zones are refused', async () => {
+  const s = (await call('/settings')).body;
+  const set = (tz: string) => call('/settings', { ...s, time_zone: tz });
+  assert.equal((await set('Mars/Olympus')).status, 400);
+  try {
+    assert.equal((await set('Pacific/Kiritimati')).body.time_zone, 'Pacific/Kiritimati');
+    assert.equal((await pool.query("SELECT current_setting('TimeZone') AS z")).rows[0].z, 'Pacific/Kiritimati');
+  } finally { await set(s.time_zone); }
+  assert.equal((await pool.query("SELECT current_setting('TimeZone') AS z")).rows[0].z, s.time_zone);
+});
+
+test('long lists come in pages with the full count', async () => {
+  const r = await fetch(`${base}/variants?all=1&limit=2`);
+  const rows = await r.json(), total = Number(r.headers.get('X-Total-Count'));
+  assert.equal(rows.length, 2);
+  assert.ok(total > 2, String(total));
+  const next = await (await fetch(`${base}/variants?all=1&limit=2&offset=2`)).json();
+  assert.notEqual(next[0].id, rows[0].id);
+  assert.equal(rows[0].total_rows, undefined);
+  const m = await fetch(`${base}/movements?limit=1`);
+  assert.equal((await m.json()).length, 1);
+  assert.ok(Number(m.headers.get('X-Total-Count')) > 1);
+});
+
+test('an offer limited to 1 piece is given once even when two tills sell at the same moment', async () => {
+  const ch = await variant('XS-CHG-ANK20W');
+  const u = ch.units[0], price = Number(u.selling_price);
+  const today = (await pool.query('SELECT current_date::text AS d')).rows[0].d;
+  const o = await call('/offers', { name: 'Race test', kind: 'pct', value: 50, all_items: false, starts_on: today, ends_on: today,
+    stock_limit: 1, targets: [{ kind: 'variant', ref_id: ch.id }] });
+  assert.equal(o.status, 201, JSON.stringify(o.body));
+  try {
+    const sell = () => call('/sales', { payment_method: 'Cash', cash_received: price, lines: [{ variant_unit_id: u.id, quantity: 1 }] });
+    const [a, b] = await Promise.all([sell(), sell()]);
+    assert.equal(a.status, 201, JSON.stringify(a.body)); assert.equal(b.status, 201, JSON.stringify(b.body));
+    assert.equal(Math.round((a.body.discount + b.body.discount) * 100), Math.round(price * 50), 'only one bill got the half price');
+  } finally { await call(`/offers/${o.body.id}/stop`, {}); }
+});
+
+test('backups: made on demand, listed, and only downloadable on the shop PC', async () => {
+  const made = await call('/backups', {});
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const list = (await call('/backups')).body;
+  const f = list.files.find((x: { name: string }) => x.name === made.body.name);
+  assert.ok(f && f.size > 1000, JSON.stringify(list));
+  assert.equal((await fetch(`${base}/backups/..%2F.env`)).status, 404);
+  const dl = await fetch(`${base}/backups/${f.name}`);
+  assert.equal(dl.status, 200);
+  await dl.arrayBuffer();
+  const { rmSync } = await import('node:fs');
+  rmSync(`${list.folder}/${f.name}`);
+});

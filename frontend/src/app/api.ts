@@ -12,7 +12,7 @@ export type Variant = {
 export type Settings = { name: string; address: string; phone: string; vat_percent: number; receipt_footer: string; over_receipt_rule: 'block' | 'warn' | 'limit'; over_receipt_limit_pct: number;
   expired_sale_rule: 'block' | 'warn'; min_margin_pct: number;
   drawer_required: boolean; cash_short_flag: number; credit_limit_rule: 'block' | 'warn'; credit_days: number;
-  currency_symbol: string; currency_after: boolean; number_format: 'en-US' | 'en-IN' | 'de-DE' | 'fr-FR' };
+  currency_symbol: string; currency_after: boolean; number_format: 'en-US' | 'en-IN' | 'de-DE' | 'fr-FR'; time_zone: string };
 export type Supplier = { id: number; name: string; phone: string; address: string; last_delivery: string | null };
 export type Sale = {
   id: number; subtotal: number; discount: number; vat: number; total: number; payment_method: string;
@@ -38,7 +38,8 @@ export class ApiError extends Error {
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
   const headers = { 'x-user-name': encodeURIComponent(userName.get()) };
   const r = await fetch('/api' + path, body === undefined ? { headers }
-    : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
     throw new ApiError(data?.error ?? `Request failed (${r.status})`, r.status, data);
@@ -46,14 +47,33 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
   return r.status === 204 ? (null as T) : r.json();
 }
 
+/** One page of a long list, with the full count from the server (X-Total-Count). */
+export async function apiPage<T>(path: string, offset = 0, limit = 100): Promise<{ rows: T[]; total: number }> {
+  const sep = path.includes('?') ? '&' : '?';
+  const r = await fetch(`/api${path}${sep}limit=${limit}&offset=${offset}`, { headers: { 'x-user-name': encodeURIComponent(userName.get()) } })
+    .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
+  if (!r.ok) throw new ApiError((await r.json().catch(() => ({})))?.error ?? `Request failed (${r.status})`, r.status, {});
+  return { rows: await r.json(), total: Number(r.headers.get('X-Total-Count') ?? 0) };
+}
+/** Every row of a paged list (for screens that need them all, like a stock count), 1,000 at a time. */
+export async function apiAll<T>(path: string): Promise<T[]> {
+  const out: T[] = [];
+  for (;;) {
+    const { rows, total } = await apiPage<T>(path, out.length, 1000);
+    out.push(...rows);
+    if (!rows.length || out.length >= total) return out;
+  }
+}
+
 export const del = (path: string) => fetch('/api' + path, { method: 'DELETE' }).then(async (r) => {
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? 'Delete failed');
 });
 
 // Shop currency (Setup → Shop details), set once at startup and after saving.
-export const currency = { symbol: 'Tk', after: false, locale: 'en-US' };
+export const currency = { symbol: 'Tk', after: false, locale: 'en-US', tz: 'Asia/Dhaka' };
 export const setCurrency = (s: Partial<Settings>) => {
   if (s.currency_symbol) Object.assign(currency, { symbol: s.currency_symbol, after: !!s.currency_after, locale: s.number_format || 'en-US' });
+  if (s.time_zone) currency.tz = s.time_zone;
 };
 export const cur = () => currency.symbol;
 export const tk = (n: number) => {
@@ -124,11 +144,21 @@ export const STATUS: Record<POStatus, { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: '' }, sent: { label: 'Sent', cls: 'blue' }, partial: { label: 'Partly received', cls: 'low' },
   received: { label: 'Received', cls: 'green' }, closed: { label: 'Closed short', cls: '' }, cancelled: { label: 'Cancelled', cls: 'out' },
 };
-export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+// A plain date ("2026-12-22") is shown as written; a moment (timestamp) in the shop's time zone.
+export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric',
+  timeZone: /^\d{4}-\d{2}-\d{2}$/.test(d) ? 'UTC' : currency.tz }) : '—');
 
 // Money (Phase A)
 export type Account = { id: number; code: string; name: string; type: string; money_type: 'cash' | 'bank' | 'mobile' | 'card' | null;
   pay_method: string | null; is_category: boolean; system: boolean; is_active: boolean; balance: number };
 export type Customer = { id: number; name: string; phone: string; address: string; grp: 'Walk-in' | 'Regular' | 'Wholesale'; credit_limit: number; note: string;
   is_active: boolean; owes: number; oldest_unpaid: string | null; overdue: boolean; over_limit: boolean; nid?: string };
-export const today = () => new Date().toLocaleDateString('en-CA');
+// Dates by the shop's clock (Setup → Shop details → Time zone), not the browser's or UTC.
+export const iso = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: currency.tz });
+export const today = () => iso(new Date());
+/** Today plus/minus whole days or months, as "2026-12-22". */
+export const shift = (o: { days?: number; months?: number }) => {
+  const [y, m, d] = today().split('-').map(Number);
+  const last = new Date(Date.UTC(y, m + (o.months ?? 0), 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + (o.months ?? 0), Math.min(d, last) + (o.days ?? 0))).toISOString().slice(0, 10);
+};
