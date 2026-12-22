@@ -11,11 +11,19 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const shop = { tz: 'Asia/Dhaka' };
 export const validTz = (tz: string) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } };
 const zoneOf = new WeakMap<pg.PoolClient, string>();
-pool.on('acquire', (c) => {
-  if (zoneOf.get(c) === shop.tz) return;
+// Every client the pool hands out (pool.connect and pool.query alike) is switched to the shop's zone first, waiting for it.
+const plainConnect = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
+const zoned = async () => {
+  const c = await plainConnect();
+  if (zoneOf.get(c) === shop.tz) return c;
+  try { await c.query("SELECT set_config('TimeZone', $1, false)", [shop.tz]); } catch (e) { c.release(e as Error); throw e; }
   zoneOf.set(c, shop.tz);
-  c.query("SELECT set_config('TimeZone', $1, false)", [shop.tz]).catch(() => {}); // queued ahead of the caller's queries
-});
+  return c;
+};
+(pool as unknown as { connect: unknown }).connect = (cb?: (e: Error | undefined, c?: pg.PoolClient, done?: (e?: Error) => void) => void) => {
+  if (!cb) return zoned();
+  zoned().then((c) => cb(undefined, c, (e?: Error) => c.release(e)), (e: Error) => cb(e));
+};
 /** "2026-12-22" in the shop's time zone. */
 export const shopToday = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: shop.tz });
 
