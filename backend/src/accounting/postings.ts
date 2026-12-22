@@ -263,9 +263,9 @@ export async function installAccounting(c: Db) {
   const had = (await c.query("SELECT to_regclass('public.journal_entries') AS t")).rows[0].t;
   // Books from before departments existed are posted again once, so past sales get their department.
   const tagged = had && (await c.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'journal_lines' AND column_name = 'dept_id'`)).rowCount;
-  await c.query(fs.readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-  await c.query(fs.readFileSync(new URL('../customers/schema.sql', import.meta.url), 'utf8')); // customer engine (points) tables
-  await c.query(fs.readFileSync(new URL('../offers/schema.sql', import.meta.url), 'utf8'));   // offers engine tables
+  await c.query(fs.readFileSync(new URL('../../../database/schema/accounting.sql', import.meta.url), 'utf8'));
+  await c.query(fs.readFileSync(new URL('../../../database/schema/customers.sql', import.meta.url), 'utf8')); // customer engine (points) tables
+  await c.query(fs.readFileSync(new URL('../../../database/schema/offers.sql', import.meta.url), 'utf8'));   // offers engine tables
   if (!had || !tagged) {
     await c.query('BEGIN');
     try { await rebuildBooks(c); await c.query('COMMIT'); } catch (e) { await c.query('ROLLBACK'); throw e; }

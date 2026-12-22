@@ -6,13 +6,14 @@ React + TypeScript (Vite) frontend, Express + TypeScript backend, PostgreSQL.
 ## Project layout
 
 ```
-client/          React app
+frontend/        React app
   src/app/         entry, API client, styles
   src/components/  shared pieces (receipt, printouts)
   src/pages/       one folder per menu group: sales, purchasing, inventory, accounts, reports, setup
-server/          Express API
+backend/         Express API
   src/<engine>/    core, catalog, inventory, sales, purchasing, settings, accounting, customers, offers
   tests/           API tests
+database/        PostgreSQL tables, one file per engine (see database/README.md)
 docs/            architecture.md, handover notes
 ```
 
@@ -22,7 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for how the engines fit togethe
 
 ```
 npm install
-# server/.env: DATABASE_URL=postgres://user:pass@localhost:5432/sku_pos, SHOP_CODE=XS, PORT=4000
+# backend/.env: DATABASE_URL=postgres://user:pass@localhost:5432/sku_pos, SHOP_CODE=XS, PORT=4000
 npm run db:setup   # creates the database, the tables and a sample superstore
 npm run db:reset   # wipes everything and rebuilds the sample shop
 npm run dev        # API on :4000, app on http://localhost:5173

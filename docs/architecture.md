@@ -1,11 +1,11 @@
 # Architecture
 
-SKU POS is one Express API (`server/`) and one React app (`client/`) on a PostgreSQL database.
+SKU POS is one Express API (`backend/`) and one React app (`frontend/`) on a PostgreSQL database (`database/`).
 Money is stored in 1/100 units (paisa, cents); stock in the smallest unit (a bottle, a piece).
 
-## Server engines (`server/src/`)
+## Backend engines (`backend/src/`)
 
-Each engine is a folder with its own routes, logic and `schema.sql`. `app.ts` only registers them.
+Each engine is a folder with its own routes and logic; its tables are in `database/schema/<engine>.sql`. `app.ts` only registers the engines.
 
 | Folder | What it does |
 |---|---|
@@ -28,12 +28,12 @@ Rules that hold everywhere:
 
 ## Database setup
 
-`migrate.ts` creates the base tables of a new shop from the engine schema files in this order:
+`backend/src/migrate.ts` creates the base tables of a new shop from `database/schema/` in this order:
 catalog, settings, purchasing, sales, inventory (later tables point at earlier ones). Then
-`accounting/postings.ts → installAccounting` runs the accounting, customers and offers schemas. Those are
+`accounting/postings.ts → installAccounting` runs `accounting.sql`, `customers.sql` and `offers.sql`. Those are
 written to run again safely (`IF NOT EXISTS`), which is how an existing shop gets new features.
 
-## Client (`client/src/`)
+## Frontend (`frontend/src/`)
 
 - `app/`: `main.tsx` (sidebar menu and routing), `api.ts` (API calls, shared types, money formatting), `style.css`
 - `components/`: pieces used by many pages (receipt, printable documents, date-period picker)
@@ -41,5 +41,5 @@ written to run again safely (`IF NOT EXISTS`), which is how an existing shop get
 
 ## Tests
 
-`server/tests/app.test.ts` builds a fresh `<database>_test`, seeds a sample month of trading and checks
+`backend/tests/app.test.ts` builds a fresh `<database>_test`, seeds a sample month of trading and checks
 every engine through the API, including that the books balance.

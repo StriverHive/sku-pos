@@ -1,4 +1,4 @@
-// The API: each engine registers its own routes. Engines live in their own folders with their own schema.sql.
+// The API: each engine registers its own routes. Engines live in their own folders; their tables are in database/schema/.
 import express from 'express';
 import { pool } from './core/db.js';
 import { errorHandler } from './core/errors.js';

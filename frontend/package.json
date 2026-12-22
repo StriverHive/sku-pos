@@ -1,5 +1,5 @@
 {
-  "name": "@sku-pos/client",
+  "name": "@sku-pos/frontend",
   "private": true,
   "type": "module",
   "scripts": {
