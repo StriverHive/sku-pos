@@ -22,3 +22,5 @@ How they run (`backend/src/migrate.ts`):
 
 Commands, from the project folder: `npm run db:setup` (new database with a sample shop),
 `npm run db:reset` (wipe and rebuild the sample shop; deletes all data).
+
+Full guide: what every table holds, how they connect and the rules the database enforces: [docs/database.md](../docs/database.md).
