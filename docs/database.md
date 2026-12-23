@@ -5,7 +5,7 @@ Written for the owner and for developers joining the project. Table names are in
 
 - Engine: **PostgreSQL** (version 18 on the shop PC)
 - Databases: `sku_pos` (the shop's real data) and `sku_pos_test` (wiped and rebuilt on every test run)
-- **64 tables** in 8 groups, one SQL file per group in [`database/schema/`](../database/schema/)
+- **64 tables** in 8 groups (every column: [database-tables.md](database-tables.md)), one SQL file per group in [`database/schema/`](../database/schema/)
 - Connection string: `DATABASE_URL` in `backend/.env`
 
 ---
