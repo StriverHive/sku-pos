@@ -1495,3 +1495,20 @@ test('cash drawer settings: change kept each night and the notes counted', async
     assert.equal(Number(d.drawer_float), 1500);
   } finally { await call('/settings', s); }
 });
+
+test('numbered migrations run once and every settings change is kept for good', async () => {
+  const { runMigrations } = await import('../src/core/migrations.js');
+  const c = await pool.connect();
+  try {
+    assert.ok((await c.query('SELECT 1 FROM schema_migrations WHERE version = 1')).rowCount);
+    assert.deepEqual(await runMigrations(c), []); // already applied: nothing runs again
+  } finally { c.release(); }
+
+  const s = (await call('/settings')).body;
+  try {
+    await call('/settings', { ...s, receipt_footer: 'History check' });
+    const h = (await pool.query("SELECT old_value, new_value FROM settings_history WHERE setting = 'receipt_footer' ORDER BY id DESC LIMIT 1")).rows[0];
+    assert.deepEqual(h, { old_value: s.receipt_footer, new_value: 'History check' });
+    await assert.rejects(pool.query('DELETE FROM settings_history'), /cannot be changed or deleted/);
+  } finally { await call('/settings', s); }
+});

@@ -4,10 +4,18 @@ import express from 'express';
 import { app } from './app.js';
 import { installAccounting } from './accounting/postings.js';
 import { pool } from './core/db.js';
-import { scheduleBackups } from './settings/backup.js';
+import { makeBackup, scheduleBackups } from './settings/backup.js';
+import { runMigrations } from './core/migrations.js';
 
 // An older database gets the accounting tables (and its history posted) on first start.
-{ const c = await pool.connect(); try { await installAccounting(c); } finally { c.release(); } }
+// Then any numbered migration not yet applied runs, after a backup (a failed migration saves nothing either way).
+{
+  const c = await pool.connect();
+  try {
+    await installAccounting(c);
+    await runMigrations(c, () => makeBackup('before-migration').catch((e) => console.warn(`Backup before migration skipped: ${(e as Error).message}`)));
+  } finally { c.release(); }
+}
 
 // After the client is built, the API also serves the app itself, so one port is enough.
 const web = fileURLToPath(new URL('../../frontend/dist', import.meta.url));

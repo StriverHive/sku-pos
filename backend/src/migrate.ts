@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { installAccounting } from './accounting/postings.js';
+import { runMigrations } from './core/migrations.js';
 
 const sql = (file: string) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
 
@@ -35,6 +36,7 @@ export async function migrate(url: string, opts: { fresh?: boolean; seed?: boole
       console.log(`Tables already exist in ${name}; nothing changed`);
     }
     await installAccounting(c); // adds the books to a new or an existing shop
+    await runMigrations(c);     // numbered changes in database/migrations, each once
   } finally {
     await c.end();
   }
