@@ -4,7 +4,7 @@
 //   const why = await askText('Reason for cancelling', { placeholder: 'Entered by mistake' });
 import { useEffect, useRef, useState } from 'react';
 
-type Req = { message: string; title?: string; ok?: string; danger?: boolean; input?: { value: string; placeholder?: string }; info?: boolean;
+type Req = { message: string; title?: string; ok?: string; danger?: boolean; input?: { value: string; placeholder?: string; secret?: boolean }; info?: boolean;
   done: (v: string | boolean | null) => void };
 let open: (r: Req) => void = () => {};
 
@@ -16,9 +16,23 @@ const split = (m: string) => { const [head, ...rest] = m.split(/\n\s*\n/); retur
 export const ask = (message: string, o: { ok?: string; danger?: boolean; title?: string } = {}) =>
   new Promise<boolean>((done) => open({ ...split(message), ...o, danger: o.danger ?? risky(message), done: (v) => done(v === true) }));
 
-export const askText = (message: string, defaultValue = '', o: { ok?: string; placeholder?: string } = {}) =>
-  new Promise<string | null>((done) => open({ ...split(message), ok: o.ok, danger: risky(message), input: { value: defaultValue, placeholder: o.placeholder },
+export const askText = (message: string, defaultValue = '', o: { ok?: string; placeholder?: string; secret?: boolean } = {}) =>
+  new Promise<string | null>((done) => open({ ...split(message), ok: o.ok, danger: risky(message), input: { value: defaultValue, placeholder: o.placeholder, secret: o.secret },
     done: (v) => done(typeof v === 'string' ? v : null) }));
+
+// Runs a request; if the server says it needs a manager's approval (over a limit set in Setup), asks who approves and the
+// manager PIN, then sends it again with them. Returns null when the user goes back.
+export async function withApproval<T>(send: (approval?: { pin: string; approved_by: string }) => Promise<T>): Promise<T | null> {
+  try { return await send(); } catch (e) {
+    const err = e as Error & { data?: { approval?: boolean } };
+    if (!err.data?.approval) throw e;
+    const approved_by = await askText(`${err.message}\n\nWho approves it?`, '', { ok: 'Next', placeholder: "Manager's name" });
+    if (!approved_by) return null;
+    const pin = await askText('Manager PIN', '', { ok: 'Approve', secret: true });
+    if (!pin) return null;
+    return send({ pin, approved_by });
+  }
+}
 
 export const tell = (message: string) => new Promise<void>((done) => open({ ...split(message), info: true, done: () => done() }));
 
@@ -44,7 +58,7 @@ export function DialogHost() {
         onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); close(r.input ? text : true); }}>
         <h2 id="ask-title">{r.title ?? (r.info ? 'Please note' : r.message)}</h2>
         {(r.title || r.info) && <p id="ask-text" className="ask-text">{r.message}</p>}
-        {r.input && <input ref={field} value={text} placeholder={r.input.placeholder} aria-label={r.title ?? r.message} onChange={(e) => setText(e.target.value)} />}
+        {r.input && <input ref={field} type={r.input.secret ? 'password' : 'text'} autoComplete="off" value={text} placeholder={r.input.placeholder} aria-label={r.title ?? r.message} onChange={(e) => setText(e.target.value)} />}
         <div className="row tight ask-actions">
           {!r.info && <button type="button" onClick={() => close(null)}>Go back</button>}
           <button ref={okBtn} type="submit" className={r.danger ? 'danger-btn' : 'primary'}>{r.ok ?? (r.info ? 'OK' : r.danger ? 'Yes, do it' : 'Yes')}</button>

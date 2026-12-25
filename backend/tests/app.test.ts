@@ -1542,3 +1542,68 @@ test('foundation: main branch, store and counter exist; locked choices need the 
   await call('/foundation/setup', { pin: '4321', counters: 2 }); // first run (the sample shop is set up before its sales exist)
   assert.equal((await call('/foundation/setup', { pin: '1234' })).status, 409); // answered once only
 });
+
+test('stock per store: transfer with batches, broken on arrival, approval limit, cancel brings goods back', async () => {
+  const s = (await call('/structure')).body;
+  const main = s.warehouses.find((w: { code: string }) => w.code === 'MAIN');
+  const god = (await call('/warehouses', { branch_id: main.branch_id, code: 'GD2', name: 'Back godown' })).body.warehouses.find((w: { code: string }) => w.code === 'GD2');
+  const water = await variant('XS-WTR-MUM-500ML');
+  // Stock it up in the main store first if the sample sold it out.
+  const inMain = () => variant(water.sku).then((v) => v.stores?.find((x: { warehouse_id: number }) => x.warehouse_id === main.id)?.quantity ?? 0);
+  if ((await inMain()) < 10) {
+    const r = await call('/quick-purchases', { lines: [{ variant_unit_id: water.units[0].id, quantity: 20, batches: [{ batch_no: 'T-ST1', expiry: '2030-01', quantity: 20 }] }], confirm_price: true });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+  }
+  const before = await inMain();
+  const books = async () => (await call('/accounting/check')).body.ok;
+  assert.equal(await books(), true);
+
+  // Request 6, send 6 (needs approval above Tk 1), 4 arrive good and 2 broken.
+  const set = (await call('/settings')).body;
+  if (!(await call('/foundation')).body.has_pin) await call('/foundation/pin', { new_pin: '4321' });
+  assert.equal((await call('/foundation/limits', { approve_adjust_over: null, approve_transfer_over: 1, pin: '0000' })).status, 403); // the PIN guards the limits
+  assert.equal((await call('/foundation/limits', { approve_adjust_over: null, approve_transfer_over: 1, pin: '4321', approved_by: 'Owner' })).status, 204);
+  try {
+    const t = (await call('/stock-transfers', { from_id: main.id, to_id: god.id, priority: 'urgent', lines: [{ variant_id: water.id, quantity: 6 }] })).body;
+    assert.ok(t.id, JSON.stringify(t));
+    const asked = await call(`/stock-transfers/${t.id}/send`, {});
+    assert.notEqual(asked.status, 400, JSON.stringify(asked.body));
+    assert.equal(asked.status, 409); assert.equal(asked.body.approval, true);
+    const f = (await call('/foundation')).body;
+    if (!f.has_pin) await call('/foundation/pin', { new_pin: '4321' });
+    assert.equal((await call(`/stock-transfers/${t.id}/send`, { approval: { pin: '4321', approved_by: 'Owner' } })).status, 204);
+    assert.equal(await inMain(), before - 6);
+    assert.equal((await variant(water.sku)).stock_quantity >= 6, true); // on the way still counts
+    assert.equal(await books(), true);
+    assert.equal((await call(`/stock-transfers/${t.id}/receive`, { lines: [{ variant_id: water.id, received: 3, damaged: 2 }] })).status, 400); // 5 ≠ 6
+    assert.equal((await call(`/stock-transfers/${t.id}/receive`, { lines: [{ variant_id: water.id, received: 4, damaged: 2 }] })).status, 204);
+    const v = await variant(water.sku);
+    assert.equal(v.stores.find((x: { warehouse_id: number }) => x.warehouse_id === god.id).quantity, 4);
+    assert.ok(v.batches.some((b: { warehouse_id: number }) => b.warehouse_id === god.id)); // the batch travelled with its date
+    assert.equal(await books(), true);
+    const done = (await call('/stock-transfers?status=all')).body.find((x: { id: number }) => x.id === t.id);
+    assert.equal(done.status, 'received'); assert.equal(done.lines[0].damaged_qty, 2);
+
+    // Sent, then cancelled: the goods go back to the godown.
+    const back = (await call('/stock-transfers', { from_id: god.id, to_id: main.id, lines: [{ variant_id: water.id, quantity: 4 }] })).body;
+    await call(`/stock-transfers/${back.id}/send`, { approval: { pin: '4321', approved_by: 'Owner' } });
+    assert.equal((await call(`/stock-transfers/${back.id}/cancel`, {})).status, 204);
+    assert.equal((await variant(water.sku)).stores.find((x: { warehouse_id: number }) => x.warehouse_id === god.id).quantity, 4);
+
+    // A stock count in the godown only sees the godown; it needs approval too when over the limit.
+    await pool.query('UPDATE shop_settings SET approve_adjust_over = 0');
+    const adj = await call('/adjustments', { reason: 'Count correction', warehouse_id: god.id,
+      lines: [{ variant_id: water.id, batch_id: (await variant(water.sku)).batches.find((b: { warehouse_id: number }) => b.warehouse_id === god.id).id, counted: 3 }] });
+    assert.equal(adj.status, 409); assert.equal(adj.body.approval, true);
+    // Every item: the stores add up to the company total, and tracked items' batches add up to each store.
+    const off = (await pool.query(`SELECT v.sku FROM variants v LEFT JOIN (SELECT variant_id, sum(quantity) q FROM stock_levels GROUP BY variant_id) l ON l.variant_id = v.id
+      WHERE COALESCE(l.q, 0) <> v.stock_quantity
+      UNION SELECT v.sku FROM stock_levels l JOIN variants v ON v.id = l.variant_id JOIN products p ON p.id = v.product_id
+      WHERE p.track_batch AND l.quantity <> (SELECT COALESCE(sum(quantity), 0) FROM batches b WHERE b.variant_id = l.variant_id AND b.warehouse_id = l.warehouse_id)`)).rows;
+    assert.deepEqual(off, []);
+    assert.equal(await books(), true);
+  } finally {
+    await pool.query('UPDATE shop_settings SET approve_transfer_over = NULL, approve_adjust_over = NULL');
+    void set;
+  }
+});

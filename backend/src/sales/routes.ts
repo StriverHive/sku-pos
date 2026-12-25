@@ -3,7 +3,7 @@ import { variantSelect } from '../catalog/routes.js';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx, shopToday } from '../core/db.js';
-import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
+import { type Db, defaultWarehouse, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
 import { EXPIRY_SELECT } from '../inventory/batches.js';
 import { checkKisti, kistiBody, saveKisti } from '../customers/kisti.js';
 import { priceCart } from '../offers/engine.js';
@@ -64,8 +64,8 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   for (const l of priced) need.set(l.u.variant_id, (need.get(l.u.variant_id) ?? 0) + l.base);
   const short = (await c.query(`SELECT v.id, v.sku, p.name, COALESCE(sum(b.quantity) FILTER (WHERE b.expiry_date IS NULL OR b.expiry_date >= current_date), 0)::int AS good,
       COALESCE(sum(b.quantity) FILTER (WHERE b.expiry_date < current_date), 0)::int AS expired
-    FROM variants v JOIN products p ON p.id = v.product_id LEFT JOIN batches b ON b.variant_id = v.id AND b.quantity > 0
-    WHERE v.id = ANY($1) AND p.track_batch GROUP BY v.id, p.name`, [[...need.keys()]])).rows
+    FROM variants v JOIN products p ON p.id = v.product_id LEFT JOIN batches b ON b.variant_id = v.id AND b.quantity > 0 AND b.warehouse_id = $2
+    WHERE v.id = ANY($1) AND p.track_batch GROUP BY v.id, p.name`, [[...need.keys()], await defaultWarehouse(c)])).rows
     .filter((r) => r.good < need.get(r.id)! && r.expired > 0).map((r) => ({ ...r, need: need.get(r.id) }));
   if (short.length && rule === 'block')
     fail(409, `Expired: ${short.map((s) => `${s.name} (${s.good} good, ${s.expired} expired)`).join(', ')}. Take the expired items off the shelf`, { expired: short });

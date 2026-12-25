@@ -4,7 +4,7 @@ import type { Express } from 'express';
 import { postDoc, voidDoc } from '../accounting/postings.js';
 import { z } from 'zod';
 import { pool, tx, shopToday } from '../core/db.js';
-import { type Db, expiryDate, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
+import { type Db, expiryDate, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc, storeOf } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
 
 const options = (v: string) => `COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
@@ -72,18 +72,19 @@ async function priceCheck(c: Db, lines: GrnLine[], o: { confirm: boolean; prices
 }
 
 // Writes one goods receipt and puts the accepted goods into stock at their cost (blended into the average).
-async function postGrn(c: Db, o: { poId: number; supplierId: number | null; challan: string | null; lines: GrnLine[]; by: string }) {
+async function postGrn(c: Db, o: { poId: number; supplierId: number | null; challan: string | null; lines: GrnLine[]; by: string; warehouseId?: number | null }) {
   await checkBatches(c, o.lines);
+  const wh = await storeOf(c, o.warehouseId);
   const no = await nextNo(c, 'GRN');
-  const r = (await c.query('INSERT INTO receipts (grn_no, po_id, prepared_by, supplier_id, bill_no) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-    [no, o.poId, o.by, o.supplierId, o.challan])).rows[0];
+  const r = (await c.query('INSERT INTO receipts (grn_no, po_id, prepared_by, supplier_id, bill_no, warehouse_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+    [no, o.poId, o.by, o.supplierId, o.challan, wh])).rows[0];
   for (const l of o.lines) {
     await c.query(`INSERT INTO receipt_lines (receipt_id, po_line_id, variant_unit_id, variant_id, quantity, base_quantity, rejected_qty, reject_reason, unit_cost)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [r.id, l.po_line_id, l.variant_unit_id, l.variant_id, l.accepted, l.accepted * l.pack, l.rejected, l.reason, l.unit_cost]);
     if (l.accepted > 0)
       await moveStock(c, { variantId: l.variant_id, change: l.accepted * l.pack, reason: 'receipt', doc: { type: 'receipt', id: r.id, no },
-        unitCost: l.unit_cost / l.pack, by: o.by, batches: l.batches?.map((b) => ({ ...b, quantity: b.quantity * l.pack })) });
+        unitCost: l.unit_cost / l.pack, by: o.by, warehouseId: wh, batches: l.batches?.map((b) => ({ ...b, quantity: b.quantity * l.pack })) });
     await c.query('UPDATE purchase_order_lines SET received_qty = received_qty + $2, rejected_qty = rejected_qty + $3 WHERE id = $1',
       [l.po_line_id, l.accepted, l.rejected]);
   }
@@ -244,6 +245,7 @@ export function registerPurchasing(app: Express) {
     const b = z.object({
       challan_no: z.string().trim().max(50).optional(),
       confirm_over: z.boolean().default(false),
+      warehouse_id: id.nullish(),
       lines: z.array(z.object({
         po_line_id: id,
         accepted: z.coerce.number().int().min(0),
@@ -288,7 +290,7 @@ export function registerPurchasing(app: Express) {
       });
       await checkBatches(c, grnLines);
       await priceCheck(c, grnLines, { confirm: b.confirm_price, prices: b.prices, by, doc: po.po_no });
-      return postGrn(c, { poId: pid, supplierId: po.supplier_id, challan: b.challan_no || null, by, lines: grnLines })
+      return postGrn(c, { poId: pid, supplierId: po.supplier_id, challan: b.challan_no || null, by, lines: grnLines, warehouseId: b.warehouse_id })
         .then(async (r) => { await refreshStatus(c, pid); return r; });
     });
     res.status(201).json({ receipt: grn, po: await poById(pid) });
@@ -299,6 +301,7 @@ export function registerPurchasing(app: Express) {
   app.post(['/api/quick-purchases', '/api/receipts'], async (req, res) => {
     const b = z.object({
       supplier_id: id.optional(),
+      warehouse_id: id.nullish(),
       bill_no: z.string().trim().max(50).optional(),
       lines: z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive(), unit_cost: money.optional(), batches: z.array(batchLine).optional() })).min(1),
       confirm_price: z.boolean().default(false),
@@ -321,7 +324,7 @@ export function registerPurchasing(app: Express) {
       }
       await checkBatches(c, lines);
       await priceCheck(c, lines, { confirm: b.confirm_price, prices: b.prices, by, doc: 'quick purchase' });
-      return postGrn(c, { poId: po.id, supplierId: b.supplier_id ?? null, challan: b.bill_no || null, lines, by });
+      return postGrn(c, { poId: po.id, supplierId: b.supplier_id ?? null, challan: b.bill_no || null, lines, by, warehouseId: b.warehouse_id });
     });
     res.status(201).json(out);
   });

@@ -2,7 +2,8 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
-import { moveStock, nextNo, preparedBy } from './stock.js';
+import { moveStock, nextNo, preparedBy, storeOf } from './stock.js';
+import { approvalBody, needApproval } from '../settings/foundation.js';
 import { postDoc } from '../accounting/postings.js';
 import { fail, id, pageOf, sendPage } from '../core/util.js';
 
@@ -31,6 +32,8 @@ export function registerInventory(app: Express) {
     const b = z.object({
       reason: z.enum(ADJ_REASONS),
       note: z.string().trim().max(200).default(''),
+      warehouse_id: id.nullish(),
+      approval: approvalBody,
       lines: z.array(z.object({
         variant_id: id, batch_id: id.nullish(), counted: z.coerce.number().int().min(0),
         batch_no: z.string().trim().max(40).optional(), expiry: z.string().trim().nullish(),
@@ -41,16 +44,18 @@ export function registerInventory(app: Express) {
     if (new Set(b.lines.map(key)).size !== b.lines.length) fail(400, 'An item is listed twice');
     const by = preparedBy(req);
     const out = await tx(async (c) => {
+      const fromBatch = !b.warehouse_id && b.lines.find((l) => l.batch_id)?.batch_id; // Expiry page: the batch says where it is
+      const wh = fromBatch ? (await c.query('SELECT warehouse_id FROM batches WHERE id = $1', [fromBatch])).rows[0]?.warehouse_id ?? await storeOf(c) : await storeOf(c, b.warehouse_id);
       const vs = new Map<number, { stock_quantity: number; track_batch: boolean; sku: string }>((await c.query(
         'SELECT v.id, v.sku, v.stock_quantity, p.track_batch FROM variants v JOIN products p ON p.id = v.product_id WHERE v.id = ANY($1) FOR UPDATE OF v',
         [b.lines.map((l) => l.variant_id)])).rows.map((r) => [r.id, r]));
       const changes = [];
       for (const l of b.lines) {
         const v = vs.get(l.variant_id) ?? fail(400, `Unknown variant ${l.variant_id}`);
-        let before = v.stock_quantity;
+        let before = (await c.query('SELECT quantity FROM stock_levels WHERE variant_id = $1 AND warehouse_id = $2', [l.variant_id, wh])).rows[0]?.quantity ?? 0;
         if (v.track_batch && l.batch_id) {
-          before = (await c.query('SELECT quantity FROM batches WHERE id = $1 AND variant_id = $2 FOR UPDATE', [l.batch_id, l.variant_id])).rows[0]?.quantity
-            ?? fail(400, `That batch is not part of ${v.sku}`);
+          before = (await c.query('SELECT quantity FROM batches WHERE id = $1 AND variant_id = $2 AND warehouse_id = $3 FOR UPDATE', [l.batch_id, l.variant_id, wh])).rows[0]?.quantity
+            ?? fail(400, `That batch of ${v.sku} is not in this store`);
         } else if (v.track_batch) {
           before = 0; // a batch found on the shelf that the system does not know
           if (!l.counted) continue;
@@ -59,9 +64,12 @@ export function registerInventory(app: Express) {
       }
       if (!changes.length) fail(400, 'The counts match the system; nothing to adjust');
       const no = await nextNo(c, 'ADJ');
-      const a = (await c.query('INSERT INTO adjustments (adj_no, reason, note, prepared_by) VALUES ($1, $2, $3, $4) RETURNING *', [no, b.reason, b.note, by])).rows[0];
+      const a = (await c.query('INSERT INTO adjustments (adj_no, reason, note, prepared_by, warehouse_id) VALUES ($1, $2, $3, $4, $5) RETURNING *', [no, b.reason, b.note, by, wh])).rows[0];
+      const costs = new Map<number, number>((await c.query('SELECT id, cost_price FROM variants WHERE id = ANY($1)', [changes.map((l) => l.variant_id)])).rows.map((r) => [Number(r.id), Number(r.cost_price)]));
+      const value = Math.round(changes.reduce((t, l) => t + Math.abs(l.counted - l.before) * (costs.get(l.variant_id) ?? 0), 0) * 100) / 100;
+      await needApproval(c, { kind: 'adjust', value, doc: { type: 'adjustment', id: a.id, no }, approval: b.approval, by, what: 'This stock change' });
       for (const l of changes) {
-        const m = await moveStock(c, { variantId: l.variant_id, change: l.counted - l.before, reason: 'adjustment', doc: { type: 'adjustment', id: a.id, no }, by,
+        const m = await moveStock(c, { variantId: l.variant_id, change: l.counted - l.before, reason: 'adjustment', doc: { type: 'adjustment', id: a.id, no }, by, warehouseId: wh,
           batchId: l.batch_id ?? null, batches: l.track && !l.batch_id ? [{ batch_no: l.batch_no, expiry: l.expiry ?? null, quantity: l.counted }] : undefined });
         await c.query('INSERT INTO adjustment_lines (adjustment_id, variant_id, before_qty, change, batch_id) VALUES ($1, $2, $3, $4, $5)',
           [a.id, l.variant_id, l.before, l.counted - l.before, m.parts[0]?.batch_id ?? null]);

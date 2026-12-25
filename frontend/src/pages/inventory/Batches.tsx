@@ -1,5 +1,5 @@
 // Phase 4: batch + expiry inputs, the price check at receiving, and Inventory → Expiry.
-import { ask } from '../../components/Dialog';
+import { ask, withApproval } from '../../components/Dialog';
 import { Fragment, useEffect, useState } from 'react';
 import { api, tk } from '../../app/api';
 
@@ -82,7 +82,7 @@ export function PriceCheck({ items, min, onCancel, onSave }: { items: PriceItem[
   );
 }
 
-type ExpRow = { id: number; batch_no: string; expiry_date: string | null; quantity: number; unit_cost: number; variant_id: number; sku: string; cost_price: number;
+type ExpRow = { id: number; batch_no: string; store?: string; expiry_date: string | null; quantity: number; unit_cost: number; variant_id: number; sku: string; cost_price: number;
   product_name: string; options: string; unit: string; unit_id: number; supplier_id: number | null; supplier: string | null; value: number; days_left: number | null; status: 'expired' | 'soon' | 'unknown' };
 
 const GROUPS = [
@@ -103,7 +103,7 @@ export function Expiry() {
     try { await f(); setMsg({ ok }); setRet(null); setDating(null); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };
   const writeOff = async (r: ExpRow) => await ask(`Write off ${r.quantity} ${r.unit} of ${r.product_name} (batch ${r.batch_no})? ${tk(r.value)} leaves stock.`)
-    && run(() => api('/adjustments', { reason: 'Expired', note: `Batch ${r.batch_no}`, lines: [{ variant_id: r.variant_id, batch_id: r.id, counted: 0 }] }), `Written off batch ${r.batch_no}`);
+    && run(() => withApproval((approval) => api('/adjustments', { reason: 'Expired', note: `Batch ${r.batch_no}`, approval, lines: [{ variant_id: r.variant_id, batch_id: r.id, counted: 0 }] })), `Written off batch ${r.batch_no}`);
 
   return (
     <>
@@ -126,7 +126,7 @@ export function Expiry() {
                 <tbody>{list.map((r) => (
                   <tr key={r.id}>
                     <td>{r.product_name} <span className="muted">{r.options}</span><div className="muted mono">{r.sku}</div></td>
-                    <td className="mono">{r.batch_no}</td>
+                    <td><span className="mono">{r.batch_no}</span>{r.store && <div className="muted">{r.store}</div>}</td>
                     <td>{showDate(r.expiry_date)}{r.days_left !== null && <div className={r.days_left < 0 ? 'bad-text' : 'warn-text'}>
                       {r.days_left < 0 ? `${-r.days_left} days ago` : r.days_left === 0 ? 'Today' : `In ${r.days_left} days`}</div>}</td>
                     <td className="r">{r.quantity} {r.unit}</td>

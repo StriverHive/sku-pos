@@ -7,7 +7,8 @@ import { moveStock, nextNo, preparedBy } from './stock.js';
 import { fail, id } from '../core/util.js';
 
 export const EXPIRY_SELECT = `
-  SELECT b.id, b.batch_no, b.expiry_date, b.quantity, b.unit_cost, b.created_at, v.id AS variant_id, v.sku, v.cost_price,
+  SELECT b.id, b.batch_no, b.expiry_date, b.quantity, b.unit_cost, b.created_at, v.id AS variant_id, v.sku, v.cost_price, b.warehouse_id,
+         (SELECT name FROM warehouses w WHERE w.id = b.warehouse_id) AS store,
          p.name AS product_name, p.supplier_id, p.expiry_warn_days, s.name AS supplier,
          COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv JOIN attribute_values av ON av.id = vv.attribute_value_id
            JOIN attributes a ON a.id = vv.attribute_id WHERE vv.variant_id = v.id), '') AS options,
@@ -38,13 +39,13 @@ export function registerBatches(app: Express) {
       const total = b.parts.reduce((t, p) => t + p.quantity, 0);
       if (total > batch.quantity) fail(400, `Only ${batch.quantity} in this batch`);
       const no = await nextNo(c, 'ADJ');
-      const a = (await c.query(`INSERT INTO adjustments (adj_no, reason, note, prepared_by) VALUES ($1, 'Expiry dates entered', $2, $3) RETURNING *`,
-        [no, `Batch ${batch.batch_no}`, by])).rows[0];
+      const a = (await c.query(`INSERT INTO adjustments (adj_no, reason, note, prepared_by, warehouse_id) VALUES ($1, 'Expiry dates entered', $2, $3, $4) RETURNING *`,
+        [no, `Batch ${batch.batch_no}`, by, batch.warehouse_id])).rows[0];
       const doc = { type: 'adjustment', id: a.id, no };
       await moveStock(c, { variantId: batch.variant_id, change: -total, reason: 'adjustment', doc, batchId: bid, by });
       await c.query('INSERT INTO adjustment_lines (adjustment_id, variant_id, before_qty, change, batch_id) VALUES ($1, $2, $3, $4, $5)',
         [a.id, batch.variant_id, batch.quantity, -total, bid]);
-      const m = await moveStock(c, { variantId: batch.variant_id, change: total, reason: 'adjustment', doc, by,
+      const m = await moveStock(c, { variantId: batch.variant_id, change: total, reason: 'adjustment', doc, by, warehouseId: batch.warehouse_id,
         batches: b.parts.map((p, i) => ({ batch_no: p.batch_no || `${no}-${i + 1}`, expiry: p.expiry, quantity: p.quantity })) });
       for (const p of m.parts)
         await c.query('INSERT INTO adjustment_lines (adjustment_id, variant_id, before_qty, change, batch_id) VALUES ($1, $2, 0, $3, $4)',

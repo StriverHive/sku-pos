@@ -32,8 +32,10 @@ export const variantSelect = `
          p.id AS product_id, p.name AS product_name, p.supplier_id, p.category_id, c.name AS category_name,
          p.track_batch, p.expiry_warn_days,
          CASE WHEN p.track_batch THEN (SELECT json_agg(json_build_object('id', b.id, 'batch_no', b.batch_no, 'expiry_date', b.expiry_date,
-             'quantity', b.quantity, 'expired', b.expiry_date < current_date) ORDER BY b.expiry_date NULLS FIRST, b.id)
+             'quantity', b.quantity, 'expired', b.expiry_date < current_date, 'warehouse_id', b.warehouse_id) ORDER BY b.expiry_date NULLS FIRST, b.id)
            FROM batches b WHERE b.variant_id = v.id AND b.quantity > 0) END AS batches,
+         (SELECT json_agg(json_build_object('warehouse_id', s.warehouse_id, 'name', w.name, 'quantity', s.quantity) ORDER BY w.id)
+           FROM stock_levels s JOIN warehouses w ON w.id = s.warehouse_id WHERE s.variant_id = v.id AND s.quantity > 0) AS stores,
          CASE WHEN p.track_batch THEN (SELECT COALESCE(sum(b.quantity), 0)::int FROM batches b WHERE b.variant_id = v.id AND b.expiry_date < current_date) ELSE 0 END AS expired_qty,
          COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position)
                    FROM variant_values vv JOIN attribute_values av ON av.id = vv.attribute_value_id
@@ -262,8 +264,9 @@ export function registerCatalog(app: Express) {
       if (b.track_batch === true && !was.track_batch) {
         // Switched on: what is already on the shelf becomes one "expiry unknown" batch per variant, to be dated on the Expiry page.
         await c.query('UPDATE batches SET quantity = 0 WHERE variant_id IN (SELECT id FROM variants WHERE product_id = $1)', [pid]);
-        await c.query(`INSERT INTO batches (variant_id, batch_no, expiry_date, quantity, unit_cost)
-          SELECT id, 'BEFORE-' || to_char(now(), 'YYYYMMDD-HH24MISS'), NULL, stock_quantity, cost_price FROM variants WHERE product_id = $1 AND stock_quantity > 0`, [pid]);
+        await c.query(`INSERT INTO batches (variant_id, warehouse_id, batch_no, expiry_date, quantity, unit_cost)
+          SELECT v.id, l.warehouse_id, 'BEFORE-' || to_char(now(), 'YYYYMMDD-HH24MISS'), NULL, l.quantity, v.cost_price
+          FROM variants v JOIN stock_levels l ON l.variant_id = v.id WHERE v.product_id = $1 AND l.quantity > 0`, [pid]);
       }
       // Switched off: batches stop counting (their history stays in the stock history).
       if (b.track_batch === false && was.track_batch)

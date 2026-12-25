@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { Backups } from '../pages/setup/Backups';
 import { Branches } from '../pages/setup/Branches';
+import { Transfers } from '../pages/inventory/Transfers';
 import { Foundation } from '../pages/setup/Foundation';
 import { SetupWizard } from '../components/SetupWizard';
 import { DialogHost } from '../components/Dialog';
@@ -75,6 +76,7 @@ const NAV: Group[] = [
   { key: 'inventory', label: 'Stock', items: [
     { key: 'products', label: 'Products', page: Products },
     { key: 'stock-count', label: 'Stock count', page: StockCount },
+    { key: 'transfers', label: 'Transfers', page: Transfers },
     { key: 'expiry', label: 'Expiry', page: Expiry },
     { key: 'stock-history', label: 'Stock history', page: StockHistory },
   ] },

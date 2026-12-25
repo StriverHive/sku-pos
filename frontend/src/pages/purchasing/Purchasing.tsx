@@ -2,6 +2,7 @@ import { ask, askText } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { api, apiAll, day, packs, tk, type Grn, type PO, type POStatus, type POSummary, type Supplier, type Variant, today, shift } from '../../app/api';
 import { GRNDoc, PODoc, StatusBadge } from '../../components/Docs';
+import { useStore } from '../../components/StorePicker';
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
 
 type View = { kind: 'list' } | { kind: 'edit'; po?: PO; prefill?: { supplier_id: number | null; lines: Draft[] } } | { kind: 'view'; id: number } | { kind: 'receive'; id: number };
@@ -428,6 +429,7 @@ const REJECT = ['Crushed / broken', 'Expired / near expiry', 'Wrong item', 'Leak
 type Row = { arrived: string; damaged: string; reason: string; price: string; batches: BatchRow[] };
 
 function Receive({ id, go }: { id: number; go: (v: View) => void }) {
+  const [store, , storePick] = useStore('Into');
   const [po, setPo] = useState<PO | null>(null);
   const [rows, setRows] = useState<Record<number, Row>>({});
   const [challan, setChallan] = useState('');
@@ -459,7 +461,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
       batches: l.track_batch && accepted(l.id) > 0 ? batchPayload(rows[l.id].batches, accepted(l.id)) : undefined }));
     const r = await fetch(`/api/purchase-orders/${id}/receive`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-user-name': encodeURIComponent(localStorage.getItem('pos-user') ?? '') },
-      body: JSON.stringify({ challan_no: challan, confirm_over, confirm_price: !!prices, prices: prices ?? [], lines }) });
+      body: JSON.stringify({ challan_no: challan, warehouse_id: store || undefined, confirm_over, confirm_price: !!prices, prices: prices ?? [], lines }) });
     const body = await r.json();
     setAsk(null); setCheck(null);
     if (r.status === 409 && body.price_check) return setCheck({ items: body.price_check, min: body.min_margin, over: confirm_over });
@@ -475,6 +477,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
         <div className="row">
           <b>{po.supplier}</b>
           <input placeholder="Supplier's delivery note no." value={challan} onChange={(e) => setChallan(e.target.value)} />
+          {storePick}
           <span className="muted grow">Count what came off the truck. Damaged items are not taken into stock; send them back with the truck.</span>
         </div>
         <table>

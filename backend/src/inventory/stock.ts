@@ -5,7 +5,8 @@ import type pg from 'pg';
 
 export type Db = Pick<pg.PoolClient, 'query'>;
 export type Doc = { type: string; id: number; no: string };
-export type Reason = 'receipt' | 'receipt_void' | 'sale' | 'sale_void' | 'return' | 'adjustment' | 'supplier_return' | 'supplier_return_void';
+export type Reason = 'receipt' | 'receipt_void' | 'sale' | 'sale_void' | 'return' | 'adjustment' | 'supplier_return' | 'supplier_return_void'
+  | 'transfer_out' | 'transfer_in';
 
 export class StockError extends Error {}
 
@@ -53,10 +54,36 @@ export function expiryDate(s: string) {
  * Batch-tracked products also move batch quantities, one history row per batch:
  *   in:  batchId (back into a known batch), or batches (new / existing by number), else the "expiry unknown" batch.
  *   out: batchId, else first-expiry-first-out by the expired mode.
+ *
+ * Stock is kept per warehouse (stock_levels, batches.warehouse_id). warehouseId left out: the batch's own warehouse
+ * when a batchId is given, else the main counter's warehouse. A batchId from another warehouse means "the same batch
+ * number here" (a return taken at another branch, a transfer arriving).
  */
+export async function defaultWarehouse(c: Db): Promise<number> {
+  const r = (await c.query(`SELECT COALESCE((SELECT warehouse_id FROM tills WHERE is_active ORDER BY id LIMIT 1),
+    (SELECT min(id) FROM warehouses WHERE NOT is_system)) AS id`)).rows[0];
+  return r.id;
+}
+
+// The warehouse a document uses: the one chosen (must be open), else the main counter's.
+export async function storeOf(c: Db, chosen?: number | null): Promise<number> {
+  if (!chosen) return defaultWarehouse(c);
+  if (!(await c.query('SELECT 1 FROM warehouses WHERE id = $1 AND is_active AND NOT is_system', [chosen])).rowCount) throw new StockError('Choose an open store');
+  return chosen;
+}
+
+// The batch with the same number in warehouse wh, made (empty, same expiry and cost) if it is not there yet.
+async function batchHere(c: Db, batchId: number, wh: number): Promise<number> {
+  const b = (await c.query('SELECT variant_id, warehouse_id, batch_no, expiry_date, unit_cost FROM batches WHERE id = $1', [batchId])).rows[0];
+  if (!b) throw new StockError(`Unknown batch ${batchId}`);
+  if (b.warehouse_id === wh) return batchId;
+  return (await c.query(`INSERT INTO batches (variant_id, warehouse_id, batch_no, expiry_date, unit_cost) VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (variant_id, warehouse_id, batch_no) DO UPDATE SET batch_no = EXCLUDED.batch_no RETURNING id`,
+    [b.variant_id, wh, b.batch_no, b.expiry_date, b.unit_cost])).rows[0].id;
+}
 export async function moveStock(c: Db, o: {
   variantId: number; change: number; reason: Reason; doc: Doc; unitCost?: number | null; by: string;
-  batchId?: number | null; batches?: BatchIn[]; expired?: ExpiredMode;
+  batchId?: number | null; batches?: BatchIn[]; expired?: ExpiredMode; warehouseId?: number;
 }) {
   if (!Number.isInteger(o.change) || o.change === 0) throw new StockError('Stock change must be a whole non-zero number');
   const cost = o.unitCost ?? null;
@@ -64,8 +91,20 @@ export async function moveStock(c: Db, o: {
     WHERE v.id = $1 FOR UPDATE OF v`, [o.variantId])).rows[0];
   if (!v0) throw new StockError(`Unknown variant ${o.variantId}`);
   if (v0.stock_quantity + o.change < 0) throw new StockError(`Not enough stock for ${v0.sku}: ${v0.stock_quantity} left`);
+  const wh = o.warehouseId
+    ?? (o.batchId ? (await c.query('SELECT warehouse_id FROM batches WHERE id = $1', [o.batchId])).rows[0]?.warehouse_id : null)
+    ?? await defaultWarehouse(c);
+  const have = (await c.query('SELECT quantity FROM stock_levels WHERE variant_id = $1 AND warehouse_id = $2 FOR UPDATE', [o.variantId, wh])).rows[0]?.quantity ?? 0;
+  if (have + o.change < 0) {
+    const name = (await c.query('SELECT name FROM warehouses WHERE id = $1', [wh])).rows[0]?.name ?? 'this store';
+    throw new StockError(`Not enough stock for ${v0.sku} in ${name}: ${have} left`);
+  }
 
-  const parts: Part[] = v0.track_batch ? await moveBatches(c, o, v0.sku, cost ?? v0.cost_price) : [{ batch_id: null, change: o.change }];
+  const parts: Part[] = v0.track_batch ? await moveBatches(c, o, wh, v0.sku, cost ?? v0.cost_price) : [{ batch_id: null, change: o.change }];
+  // A row's CHECK is tested before ON CONFLICT, so stock going out updates the row that exists (checked above).
+  if (o.change < 0) await c.query('UPDATE stock_levels SET quantity = quantity + $3 WHERE variant_id = $1 AND warehouse_id = $2', [o.variantId, wh, o.change]);
+  else await c.query(`INSERT INTO stock_levels (variant_id, warehouse_id, quantity) VALUES ($1, $2, $3)
+    ON CONFLICT (variant_id, warehouse_id) DO UPDATE SET quantity = stock_levels.quantity + EXCLUDED.quantity`, [o.variantId, wh, o.change]);
 
   const r = (await c.query(
     `UPDATE variants SET
@@ -80,21 +119,21 @@ export async function moveStock(c: Db, o: {
   for (const p of parts) {
     bal += p.change;
     await c.query(
-      `INSERT INTO stock_movements (variant_id, change, balance_after, reason, doc_type, doc_id, doc_no, unit_cost, avg_cost_after, prepared_by, batch_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [o.variantId, p.change, bal, o.reason, o.doc.type, o.doc.id, o.doc.no, cost ?? r.cost_price, r.cost_price, o.by, p.batch_id]);
+      `INSERT INTO stock_movements (variant_id, change, balance_after, reason, doc_type, doc_id, doc_no, unit_cost, avg_cost_after, prepared_by, batch_id, warehouse_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [o.variantId, p.change, bal, o.reason, o.doc.type, o.doc.id, o.doc.no, cost ?? r.cost_price, r.cost_price, o.by, p.batch_id, wh]);
   }
   return { ...(r as { stock_quantity: number; cost_price: number }), parts };
 }
 
-async function moveBatches(c: Db, o: Parameters<typeof moveStock>[1], sku: string, cost: number): Promise<Part[]> {
+async function moveBatches(c: Db, o: Parameters<typeof moveStock>[1], wh: number, sku: string, cost: number): Promise<Part[]> {
   const add = async (batchId: number, n: number) => {
-    const ok = (await c.query('UPDATE batches SET quantity = quantity + $2 WHERE id = $1 AND variant_id = $3 AND quantity + $2 >= 0',
-      [batchId, n, o.variantId])).rowCount;
+    const ok = (await c.query('UPDATE batches SET quantity = quantity + $2 WHERE id = $1 AND variant_id = $3 AND warehouse_id = $4 AND quantity + $2 >= 0',
+      [batchId, n, o.variantId, wh])).rowCount;
     if (!ok) throw new StockError(`Not enough left in that batch of ${sku}`);
     return { batch_id: batchId, change: n };
   };
-  if (o.batchId) return [await add(o.batchId, o.change)];
+  if (o.batchId) return [await add(await batchHere(c, o.batchId, wh), o.change)];
 
   if (o.change > 0) {
     const list = o.batches?.length ? o.batches : [{ batch_no: 'NO-DATE', expiry: null, quantity: o.change }];
@@ -104,9 +143,12 @@ async function moveBatches(c: Db, o: Parameters<typeof moveStock>[1], sku: strin
       if (!Number.isInteger(b.quantity) || b.quantity <= 0) throw new StockError(`Each batch of ${sku} needs a quantity above 0`);
       const expiry = b.expiry ? expiryDate(b.expiry) : null;
       const no = (b.batch_no?.trim() || `${o.doc.no}${list.length > 1 ? `-${i + 1}` : ''}`).toUpperCase().slice(0, 40);
-      const row = (await c.query(`INSERT INTO batches (variant_id, batch_no, expiry_date, unit_cost) VALUES ($1, $2, $3, $4)
-        ON CONFLICT (variant_id, batch_no) DO UPDATE SET batch_no = EXCLUDED.batch_no RETURNING id, expiry_date`, [o.variantId, no, expiry, cost])).rows[0];
-      const had = row.expiry_date ? new Date(row.expiry_date).toLocaleDateString('en-CA') : null;
+      // One batch number means one expiry date, in every warehouse.
+      const known = (await c.query('SELECT expiry_date FROM batches WHERE variant_id = $1 AND batch_no = $2 LIMIT 1', [o.variantId, no])).rows[0];
+      const row = (await c.query(`INSERT INTO batches (variant_id, warehouse_id, batch_no, expiry_date, unit_cost) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (variant_id, warehouse_id, batch_no) DO UPDATE SET batch_no = EXCLUDED.batch_no RETURNING id, expiry_date`, [o.variantId, wh, no, expiry, cost])).rows[0];
+      const was = known ?? row;
+      const had = was.expiry_date ? new Date(was.expiry_date).toLocaleDateString('en-CA') : null;
       if (had !== expiry) throw new StockError(`Batch ${no} of ${sku} already exists with expiry ${had ?? 'unknown'}, not ${expiry ?? 'unknown'}`);
       out.push(await add(row.id, b.quantity));
     }
@@ -116,7 +158,7 @@ async function moveBatches(c: Db, o: Parameters<typeof moveStock>[1], sku: strin
   // Out: first expiry first out; "expiry unknown" counts as oldest; equal dates → the batch that came first.
   const mode = o.expired ?? 'first';
   const rows = (await c.query(`SELECT id, quantity, expiry_date < $2::date AS expired FROM batches
-    WHERE variant_id = $1 AND quantity > 0 ORDER BY expiry_date NULLS FIRST, id FOR UPDATE`, [o.variantId, today()])).rows;
+    WHERE variant_id = $1 AND warehouse_id = $3 AND quantity > 0 ORDER BY expiry_date NULLS FIRST, id FOR UPDATE`, [o.variantId, today(), wh])).rows;
   const order = mode === 'first' ? rows : [...rows.filter((r) => !r.expired), ...(mode === 'last' ? rows.filter((r) => r.expired) : [])];
   let need = -o.change;
   const out: Part[] = [];
@@ -143,11 +185,11 @@ export async function loadUnits(c: Db, ids: number[]) {
 
 // Undo a document's stock: every history row it wrote is mirrored, batch by batch, at the same unit cost.
 export async function reverseDoc(c: Db, o: { docType: string; docId: number; from: Reason; reason: Reason; no: string; by: string }) {
-  const rows = (await c.query('SELECT variant_id, change, unit_cost, batch_id FROM stock_movements WHERE doc_type = $1 AND doc_id = $2 AND reason = $3 ORDER BY id',
+  const rows = (await c.query('SELECT variant_id, change, unit_cost, batch_id, warehouse_id FROM stock_movements WHERE doc_type = $1 AND doc_id = $2 AND reason = $3 ORDER BY id',
     [o.docType, o.docId, o.from])).rows;
   for (const m of rows)
     await moveStock(c, { variantId: m.variant_id, change: -m.change, reason: o.reason, doc: { type: o.docType, id: o.docId, no: o.no },
-      unitCost: m.unit_cost, batchId: m.batch_id, by: o.by });
+      unitCost: m.unit_cost, batchId: m.batch_id, warehouseId: m.warehouse_id, by: o.by });
 }
 
 export const logPrice = (c: Db, unitId: number, from: number, to: number, reason: string, by: string) =>

@@ -1,13 +1,13 @@
 // Setup → Foundation: the big choices about how the business runs (costing, stock ownership, bill numbers, branches),
 // the manager PIN, and the history of every change. Locked choices need the PIN, who approved, and why.
 import { useEffect, useState } from 'react';
-import { api, ApiError } from '../../app/api';
+import { api, ApiError, cur } from '../../app/api';
 import { Row, Section, Segmented } from './Rules';
 
 type Key = 'costing_method' | 'cost_scope' | 'stock_owner' | 'bill_numbers' | 'buying' | 'returns_at' | 'credit_scope' | 'points_scope' | 'price_scope';
 type Hist = { setting: string; old_value: string | null; new_value: string | null; reason: string; changed_by: string; approved_by: string; created_at: string };
 export type FoundationInfo = Record<Key, string> & {
-  setup_done: boolean; has_pin: boolean; history: Hist[];
+  setup_done: boolean; has_pin: boolean; history: Hist[]; approve_adjust_over: number | null; approve_transfer_over: number | null;
   choices: Record<Key, { options: string[]; locked: boolean; ready: string[] }>;
 };
 
@@ -71,6 +71,9 @@ export function Foundation() {
       ))}
       {changed.length > 0 && <SaveBar locked={locked} changes={Object.fromEntries(changed.map((k) => [k, edit[k]]))} onCancel={() => setEdit({})}
         onSaved={() => saved('Saved. The change is in the history below.')} />}
+      <Section title="Approvals" about="Big stock changes and transfers can need a manager's name and PIN. Changing these limits always needs the PIN.">
+        <Limits f={f} onSaved={() => saved('Approval limits saved')} />
+      </Section>
       <Section title="Manager PIN" about="Needed for locked changes and, later, for approvals like large discounts and write-offs.">
         <PinForm has={f.has_pin} onSaved={() => saved(f.has_pin ? 'PIN changed' : 'PIN set')} />
       </Section>
@@ -81,7 +84,7 @@ export function Foundation() {
             <tbody>{f.history.map((h, i) => (
               <tr key={i}>
                 <td>{new Date(h.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</td>
-                <td>{h.setting === 'manager_pin' ? 'Manager PIN' : TEXT[h.setting as Key]?.label ?? h.setting}</td>
+                <td>{h.setting === 'manager_pin' ? 'Manager PIN' : LIMITS.find((l) => l[0] === h.setting)?.[1] ?? TEXT[h.setting as Key]?.label ?? h.setting}</td>
                 <td>{h.setting === 'manager_pin' ? (h.old_value ? 'Changed' : 'Set') : <>{name(h.setting, h.old_value)} → <b>{name(h.setting, h.new_value)}</b></>}</td>
                 <td>{h.changed_by || '—'}</td><td>{h.approved_by || '—'}</td><td>{h.reason || '—'}</td>
               </tr>
@@ -139,6 +142,43 @@ function PinForm({ has, onSaved }: { has: boolean; onSaved: () => void }) {
       <div className="pair">{has && field('old_pin', 'Current PIN')}{field('new_pin', 'New PIN')}{field('again', 'New PIN again')}</div>
       {err && <div className="err" role="alert">{err}</div>}
       <button className="primary" disabled={!p.new_pin} onClick={save}>{has ? 'Change PIN' : 'Set PIN'}</button>
+    </>
+  );
+}
+
+const LIMITS = [['approve_adjust_over', 'Stock count, write-off or damage worth more than'], ['approve_transfer_over', 'Transfer between stores worth more than']] as const;
+type Mode = 'never' | 'always' | 'above';
+const modeOf = (n: number | null): Mode => (n === null ? 'never' : Number(n) === 0 ? 'always' : 'above');
+
+function Limits({ f, onSaved }: { f: FoundationInfo; onSaved: () => void }) {
+  const start = () => Object.fromEntries(LIMITS.map(([k]) => [k, { mode: modeOf(f[k]), amount: f[k] && Number(f[k]) > 0 ? String(Number(f[k])) : '5000' }]));
+  const [v, setV] = useState<Record<string, { mode: Mode; amount: string }>>(start);
+  const [a, setA] = useState({ pin: '', approved_by: '' });
+  const [err, setErr] = useState('');
+  const value = (k: string) => (v[k].mode === 'never' ? null : v[k].mode === 'always' ? 0 : Number(v[k].amount) || 0);
+  const changed = LIMITS.some(([k]) => value(k) !== (f[k] === null ? null : Number(f[k])));
+  const save = async () => {
+    setErr('');
+    try { await api('/foundation/limits', { ...Object.fromEntries(LIMITS.map(([k]) => [k, value(k)])), ...a }); setA({ pin: '', approved_by: '' }); onSaved(); }
+    catch (e) { setErr((e as ApiError).message); }
+  };
+  return (
+    <>
+      {LIMITS.map(([k, label]) => (
+        <Row key={k} label={label.replace(' worth more than', '')} hint={v[k].mode === 'above' ? `Asks when it is worth more than ${cur()} ${v[k].amount || 0}.` : v[k].mode === 'always' ? 'Always asks.' : 'Never asks.'}>
+          <Segmented label={label} value={v[k].mode} options={[['never', 'Never'], ['above', 'Above'], ['always', 'Always']]} onChange={(m) => setV({ ...v, [k]: { ...v[k], mode: m } })} />
+          {v[k].mode === 'above' && <input inputMode="decimal" aria-label={`${label} amount`} value={v[k].amount} style={{ width: 100, marginLeft: 8 }}
+            onChange={(e) => setV({ ...v, [k]: { ...v[k], amount: e.target.value } })} />}
+        </Row>
+      ))}
+      {changed && <>
+        <div className="pair">
+          <label className="stack">Approved by<input value={a.approved_by} onChange={(e) => setA({ ...a, approved_by: e.target.value })} placeholder="Owner's name" /></label>
+          <label className="stack">Manager PIN<input type="password" inputMode="numeric" autoComplete="off" value={a.pin} onChange={(e) => setA({ ...a, pin: e.target.value })} /></label>
+        </div>
+        {err && <div className="err" role="alert">{err}</div>}
+        <button className="primary" onClick={save}>Save limits</button>
+      </>}
     </>
   );
 }

@@ -7,7 +7,8 @@ export type Variant = {
   id: number; sku: string; cost_price: number; stock_quantity: number; reorder_level: number; is_active: boolean; product_active: boolean;
   product_id: number; supplier_id: number | null; category_id: number; product_name: string; category_name: string; options: string; units: VUnit[];
   track_batch?: boolean; expiry_warn_days?: number; expired_qty?: number;
-  batches?: { id: number; batch_no: string; expiry_date: string | null; quantity: number; expired: boolean }[] | null;
+  batches?: { id: number; batch_no: string; expiry_date: string | null; quantity: number; expired: boolean; warehouse_id: number }[] | null;
+  stores?: { warehouse_id: number; name: string; quantity: number }[] | null; // stock per store, only where there is some
 };
 export type Settings = { name: string; address: string; phone: string; vat_percent: number; receipt_footer: string; over_receipt_rule: 'block' | 'warn' | 'limit'; over_receipt_limit_pct: number;
   expired_sale_rule: 'block' | 'warn'; min_margin_pct: number;

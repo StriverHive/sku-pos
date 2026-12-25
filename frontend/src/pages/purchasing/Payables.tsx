@@ -5,6 +5,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api, apiAll, day, packs, tk, type Account, type Variant, shift } from '../../app/api';
 import { Head, Sheet } from '../../components/Docs';
 import { Aging } from '../sales/Aging';
+import { useStore } from '../../components/StorePicker';
 
 type Payable = { id: number; name: string; phone: string; address: string; balance: number; owed: number; advance: number; overdue: number; unbilled: number; last_delivery: string | null };
 type Bill = { id: number; bill_no: string; supplier_id: number; supplier: string; supplier_ref: string; bill_date: string; due_date: string;
@@ -446,6 +447,7 @@ type RLine = { v: Variant; unitId: number; qty: number; price: string; batchId?:
 const rAvail = (l: RLine) => l.v.batches?.find((b) => b.id === l.batchId)?.quantity ?? l.v.stock_quantity;
 
 export function SupplierReturns({ sub }: { sub: string }) {
+  const [store, , storePick] = useStore('From');
   const [, sid] = sub.split('/');
   const [list, setList] = useState<DebitNote[]>([]);
   const [suppliers, setSuppliers] = useState<Payable[]>([]);
@@ -479,7 +481,7 @@ export function SupplierReturns({ sub }: { sub: string }) {
   const save = async () => {
     setMsg({});
     try {
-      const r = await api<DebitNote>('/supplier-returns', { supplier_id: supplier, reason, note,
+      const r = await api<DebitNote>('/supplier-returns', { supplier_id: supplier, reason, note, warehouse_id: store || undefined,
         lines: lines.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty, unit_price: Number(l.price) || 0, batch_id: l.batchId })) });
       setMsg({ ok: `Saved as ${r.dn_no}: ${tk(total)} taken off what you owe` }); setLines([]); setNote(''); load();
     } catch (e) { setMsg({ err: (e as Error).message }); }
@@ -492,6 +494,7 @@ export function SupplierReturns({ sub }: { sub: string }) {
         Goods refused at delivery are handled on the goods receipt instead.</p>
       <div className="cols">
         <div className="card">
+          {storePick}
           <div className="form-grid">
             <label className="stack">Supplier
               <select value={supplier} onChange={(e) => { setSupplier(Number(e.target.value)); setLines([]); }}>
@@ -531,7 +534,7 @@ export function SupplierReturns({ sub }: { sub: string }) {
               {l.v.track_batch && !!l.v.batches?.length && (
                 <select aria-label="Batch" value={l.batchId ?? 0} onChange={(e) => set(i, { batchId: Number(e.target.value) || undefined })} style={{ marginTop: 4 }}>
                   <option value={0}>Any batch (expired first)</option>
-                  {l.v.batches.map((b) => <option key={b.id} value={b.id}>Batch {b.batch_no} · {showDate(b.expiry_date)} · {b.quantity}{b.expired ? ' · expired' : ''}</option>)}
+                  {l.v.batches.filter((b) => !store || b.warehouse_id === store).map((b) => <option key={b.id} value={b.id}>Batch {b.batch_no} · {showDate(b.expiry_date)} · {b.quantity}{b.expired ? ' · expired' : ''}</option>)}
                 </select>)}
             </div>
           ))}

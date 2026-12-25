@@ -51,6 +51,7 @@ export function Products({ sub = '' }: { sub?: string }) {
                 <td className="r">{base.selling_price ? Math.round(((base.selling_price - v.cost_price) / base.selling_price) * 100) : 0}%</td>
                 <td className="r"><span className={'badge ' + (v.stock_quantity === 0 ? 'out' : v.stock_quantity <= v.reorder_level ? 'low' : '')}>{v.stock_quantity}</span>
                   <div className="muted">{packs(v.stock_quantity, v.units)}</div>
+                  {(v.stores?.length ?? 0) > 1 && <div className="muted">{v.stores!.map((x) => `${x.name} ${x.quantity}`).join(' · ')}</div>}
                   {!!v.expired_qty && <span className="badge expired">{v.expired_qty} expired</span>}</td>
               </tr>
             );

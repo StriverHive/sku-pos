@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, apiAll, tk, type Variant } from '../../app/api';
+import { withApproval } from '../../components/Dialog';
 import { HistoryModal } from './History';
 import { showDate, toIso } from './Batches';
 
-// Batch-tracked items are counted batch by batch, so the right expiry date goes up or down.
+// Batch-tracked items are counted batch by batch, so the right expiry date goes up or down. Counts are per store.
 type CountRow = { key: string; v: Variant; batch?: NonNullable<Variant['batches']>[number]; sys: number; extra?: number };
-const rowsOf = (v: Variant): CountRow[] => v.track_batch && v.batches?.length
-  ? v.batches.map((b) => ({ key: `${v.id}:${b.id}`, v, batch: b, sys: b.quantity }))
-  : [{ key: `${v.id}:`, v, sys: v.stock_quantity }];
+const rowsOf = (v: Variant, store: number): CountRow[] => {
+  const bs = v.batches?.filter((b) => b.warehouse_id === store) ?? [];
+  return v.track_batch && bs.length ? bs.map((b) => ({ key: `${v.id}:${b.id}`, v, batch: b, sys: b.quantity }))
+    : [{ key: `${v.id}:`, v, sys: v.stores?.find((x) => x.warehouse_id === store)?.quantity ?? 0 }];
+};
+type Store = { id: number; name: string; is_active: boolean };
 
 const REASONS = ['Count correction', 'Damaged', 'Expired', 'Lost / stolen', 'Found', 'Own use / sample'];
 type Adj = { id: number; adj_no: string; reason: string; note: string; prepared_by: string; created_at: string;
@@ -23,9 +27,14 @@ export function StockCount({ sub = '' }: { sub?: string }) {
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [list, setList] = useState<Adj[]>([]);
   const [hist, setHist] = useState<Variant | null>(null);
+  const [stores, setStores] = useState<Store[]>([]);
+  const [store, setStore] = useState(0);
+  useEffect(() => { api<{ warehouses: Store[]; tills: { warehouse_id: number }[] }>('/structure').then((x) => {
+    const open = x.warehouses.filter((w) => w.is_active); setStores(open); setStore(x.tills[0]?.warehouse_id ?? open[0]?.id ?? 0);
+  }); }, []);
   // Batches found on the shelf that the system does not know: variant id → rows of { expiry, batch no, count }.
   const [found, setFound] = useState<Record<number, { expiry: string; batch_no: string }[]>>({});
-  const withNew = (v: Variant): CountRow[] => [...rowsOf(v), ...(found[v.id] ?? []).map((_, n) => ({ key: `${v.id}:new${n}`, v, sys: 0, extra: n }))];
+  const withNew = (v: Variant): CountRow[] => [...rowsOf(v, store), ...(found[v.id] ?? []).map((_, n) => ({ key: `${v.id}:new${n}`, v, sys: 0, extra: n }))];
   const load = () => { apiAll<Variant>('/variants?q=').then(setAll); api<Adj[]>('/adjustments').then(setList); };
   useEffect(load, []);
 
@@ -37,8 +46,10 @@ export function StockCount({ sub = '' }: { sub?: string }) {
   const save = async () => {
     setMsg({});
     try {
-      const a = await api<{ adj_no: string }>('/adjustments', { reason, note, lines: diffs.map((r) => ({ variant_id: r.v.id, batch_id: r.batch?.id, counted: Number(counts[r.key]),
-        ...(r.extra !== undefined ? { batch_no: found[r.v.id][r.extra].batch_no.trim() || undefined, expiry: toIso(found[r.v.id][r.extra].expiry) || null } : {}) })) });
+      const a = await withApproval((approval) => api<{ adj_no: string }>('/adjustments', { reason, note, warehouse_id: store, approval,
+        lines: diffs.map((r) => ({ variant_id: r.v.id, batch_id: r.batch?.id, counted: Number(counts[r.key]),
+        ...(r.extra !== undefined ? { batch_no: found[r.v.id][r.extra].batch_no.trim() || undefined, expiry: toIso(found[r.v.id][r.extra].expiry) || null } : {}) })) }));
+      if (!a) return;
       setMsg({ ok: `Saved as ${a.adj_no}` }); setCounts({}); setFound({}); setNote(''); load();
     } catch (e) { setMsg({ err: (e as Error).message }); }
   };
@@ -49,6 +60,9 @@ export function StockCount({ sub = '' }: { sub?: string }) {
       <div className="cols">
         <div className="card">
           <p className="muted" style={{ marginTop: 0 }}>Count what is really on the shelf and type it in. Only items whose count differs are changed. Every change is kept in the stock history.</p>
+          {stores.length > 1 && <label className="row tight">Counting in
+            <select value={store} onChange={(e) => { setStore(Number(e.target.value)); setCounts({}); setFound({}); }}>
+              {stores.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
           <input className="grow" style={{ width: '100%', marginBottom: 8 }} placeholder="Find product or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
           <table>
             <thead><tr><th>Product</th><th className="r">System says</th><th>Counted</th><th className="r">Difference</th><th /></tr></thead>

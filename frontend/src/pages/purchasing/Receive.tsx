@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, packs, tk, type Grn, type Supplier, type Variant } from '../../app/api';
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
 import { GRNDoc } from '../../components/Docs';
+import { useStore } from '../../components/StorePicker';
 
 type Line = { v: Variant; unitId: number; qty: number; cost: string; batches: BatchRow[] };
 
@@ -26,6 +27,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   };
   useEffect(() => { api<Supplier[]>('/suppliers').then(setSuppliers); }, []);
   const [bill, setBill] = useState('');
+  const [store, , storePick] = useStore('Into');
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [check, setCheck] = useState<{ items: PriceItem[]; min: number } | null>(null);
 
@@ -44,7 +46,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   const save = async (prices?: { variant_unit_id: number; selling_price: number }[]) => {
     setMsg({}); setCheck(null);
     try {
-      const r = await api<{ grn_no: string }>('/quick-purchases', { supplier_id: supplier || undefined, bill_no: bill,
+      const r = await api<{ grn_no: string }>('/quick-purchases', { supplier_id: supplier || undefined, bill_no: bill, warehouse_id: store || undefined,
         confirm_price: !!prices, prices: prices ?? [],
         lines: lines.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty, unit_cost: l.cost === '' ? undefined : Number(l.cost),
           batches: l.v.track_batch ? batchPayload(l.batches, l.qty) : undefined })) });
@@ -85,6 +87,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
         <div className="row"><select className="grow" value={supplier} onChange={(e) => setSupplier(Number(e.target.value))}>
           <option value={0}>Supplier…</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
           <input placeholder="Bill no." value={bill} onChange={(e) => setBill(e.target.value)} style={{ width: 100 }} /></div>
+        {storePick}
         {lines.map((l, i) => {
           const u = unit(l);
           return (

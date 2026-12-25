@@ -36,6 +36,21 @@ export async function checkPin(c: Db, pin: string | undefined) {
 }
 const pin = z.string().regex(/^\d{4,8}$/, 'The PIN is 4 to 8 digits');
 
+// Approval above a limit set in Setup (empty: never, 0: always). Without one, the request comes back with
+// approval: true so the screen can ask for the manager's name and PIN and send it again.
+export const approvalBody = z.object({ pin: z.string(), approved_by: z.string().trim().max(100), reason: z.string().trim().max(300).default('') }).optional();
+export async function needApproval(c: Db, o: { kind: 'adjust' | 'transfer'; value: number; doc: { type: string; id: number; no: string };
+  approval?: z.infer<typeof approvalBody>; by: string; what: string }) {
+  const limit = (await c.query(`SELECT approve_${o.kind}_over AS l FROM shop_settings`)).rows[0].l as number | null;
+  if (limit === null || (Number(limit) > 0 && o.value <= Number(limit))) return;
+  if (!o.approval?.pin) fail(409, `${o.what} worth ${o.value.toFixed(2)} needs a manager's approval${Number(limit) ? ` (limit ${Number(limit).toFixed(2)})` : ''}`,
+    { approval: true, value: o.value, limit: Number(limit) });
+  await checkPin(c, o.approval!.pin);
+  if (!o.approval!.approved_by) fail(400, 'Who approved this?');
+  await c.query(`INSERT INTO approvals (action, doc_type, doc_id, doc_no, value, requested_by, approved_by, reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [o.kind, o.doc.type, o.doc.id, o.doc.no, o.value, o.by, o.approval!.approved_by, o.approval!.reason]);
+}
+
 // Who and why, read by the settings history trigger for this transaction.
 async function stamp(c: Db, o: { by: string; reason?: string; approvedBy?: string; from?: string }) {
   await c.query(`SELECT set_config('sku.by', $1, true), set_config('sku.reason', $2, true),
@@ -45,7 +60,7 @@ async function stamp(c: Db, o: { by: string; reason?: string; approvedBy?: strin
 async function structure() {
   const [b, w, t] = await Promise.all([
     pool.query('SELECT * FROM branches ORDER BY id'),
-    pool.query('SELECT * FROM warehouses ORDER BY branch_id NULLS LAST, id'),
+    pool.query('SELECT * FROM warehouses WHERE NOT is_system ORDER BY branch_id NULLS LAST, id'),
     pool.query(`SELECT t.*, a.name AS cash_account FROM tills t LEFT JOIN ledger_accounts a ON a.id = t.cash_account_id ORDER BY t.branch_id, t.id`)]);
   return { branches: b.rows, warehouses: w.rows, tills: t.rows };
 }
@@ -109,9 +124,9 @@ export function registerFoundation(app: Express) {
   });
 
   app.get('/api/foundation', async (_req, res) => {
-    const s = (await pool.query(`SELECT ${KEYS.join(', ')}, setup_done, manager_pin IS NOT NULL AS has_pin FROM shop_settings`)).rows[0];
+    const s = (await pool.query(`SELECT ${KEYS.join(', ')}, setup_done, manager_pin IS NOT NULL AS has_pin, approve_adjust_over, approve_transfer_over FROM shop_settings`)).rows[0];
     const history = (await pool.query(`SELECT setting, old_value, new_value, reason, changed_by, approved_by, effective_from::text, created_at
-      FROM settings_history WHERE setting = ANY($1) ORDER BY id DESC LIMIT 50`, [[...KEYS, 'manager_pin']])).rows;
+      FROM settings_history WHERE setting = ANY($1) ORDER BY id DESC LIMIT 50`, [[...KEYS, 'manager_pin', 'approve_adjust_over', 'approve_transfer_over']])).rows;
     res.json({ ...s, choices: CHOICES, history });
   });
 
@@ -135,6 +150,20 @@ export function registerFoundation(app: Express) {
       }
       await stamp(c, { by: preparedBy(req), reason: b.reason, approvedBy: b.approved_by, from: (await c.query('SELECT current_date::text AS d')).rows[0].d });
       await c.query(`UPDATE shop_settings SET ${diff.map((k, i) => `${k} = $${i + 1}`).join(', ')}`, diff.map((k) => b.changes[k]));
+    });
+    res.status(204).end();
+  });
+
+  // Approval limits (empty: never ask, 0: always, an amount: above it). Changing them always needs the manager PIN,
+  // so nobody can switch approvals off on their own.
+  app.post('/api/foundation/limits', async (req, res) => {
+    const limit = z.union([z.null(), z.coerce.number().min(0).multipleOf(0.01)]);
+    const b = z.object({ approve_adjust_over: limit, approve_transfer_over: limit, pin: z.string().optional(),
+      approved_by: z.string().trim().max(100).default(''), reason: z.string().trim().max(300).default('') }).parse(req.body);
+    await tx(async (c) => {
+      await checkPin(c, b.pin);
+      await stamp(c, { by: preparedBy(req), reason: b.reason || 'Approval limits changed', approvedBy: b.approved_by });
+      await c.query('UPDATE shop_settings SET approve_adjust_over = $1, approve_transfer_over = $2', [b.approve_adjust_over, b.approve_transfer_over]);
     });
     res.status(204).end();
   });

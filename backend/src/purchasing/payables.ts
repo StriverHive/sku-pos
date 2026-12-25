@@ -7,7 +7,7 @@ import { postDoc, voidDoc } from '../accounting/postings.js';
 import { moneyAccount } from '../accounting/engine.js';
 import { z } from 'zod';
 import { pool, tx, shopToday } from '../core/db.js';
-import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
+import { type Db, loadUnits, moveStock, nextNo, preparedBy, reverseDoc, storeOf } from '../inventory/stock.js';
 import { cents, fail, fmtMoney, id, money } from '../core/util.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
@@ -200,7 +200,7 @@ export function registerPayables(app: Express) {
   // Return to supplier: takes the goods out of stock and writes a debit note that lowers what we owe.
   app.post('/api/supplier-returns', async (req, res) => {
     const b = z.object({
-      supplier_id: id, reason: z.string().trim().min(1, 'Choose a reason').max(100), note: z.string().trim().max(200).default(''),
+      supplier_id: id, reason: z.string().trim().min(1, 'Choose a reason').max(100), note: z.string().trim().max(200).default(''), warehouse_id: id.nullish(),
       lines: z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive(), unit_price: money, batch_id: id.nullish() })).min(1, 'Add at least one item'),
     }).parse(req.body);
     const by = preparedBy(req);
@@ -210,15 +210,17 @@ export function registerPayables(app: Express) {
       const amount = b.lines.reduce((t, l) => t + cents(l.unit_price) * l.quantity, 0);
       // Worth more than we owe is fine: the rest is credit with the supplier (use it on the next bill, or take a refund).
       const no = await nextNo(c, 'DN');
-      const row = (await c.query(`INSERT INTO supplier_returns (dn_no, supplier_id, reason, note, amount, prepared_by)
-        VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`, [no, b.supplier_id, b.reason, b.note, amount / 100, by])).rows[0];
+      const fromBatch = !b.warehouse_id && b.lines.find((l) => l.batch_id)?.batch_id; // Expiry page: the batch says where it is
+      const wh = fromBatch ? (await c.query('SELECT warehouse_id FROM batches WHERE id = $1', [fromBatch])).rows[0]?.warehouse_id ?? await storeOf(c) : await storeOf(c, b.warehouse_id);
+      const row = (await c.query(`INSERT INTO supplier_returns (dn_no, supplier_id, reason, note, amount, prepared_by, warehouse_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`, [no, b.supplier_id, b.reason, b.note, amount / 100, by, wh])).rows[0];
       for (const l of b.lines) {
         const u = units.get(l.variant_unit_id) ?? fail(400, `Unknown unit ${l.variant_unit_id}`);
         await c.query(`INSERT INTO supplier_return_lines (return_id, variant_unit_id, variant_id, quantity, base_quantity, unit_price)
           VALUES ($1, $2, $3, $4, $5, $6)`, [row.id, l.variant_unit_id, u.variant_id, l.quantity, l.quantity * u.quantity, l.unit_price]);
         // Leaves at the average cost, so the cost of what stays is unchanged. From the chosen batch, else the one expiring first.
         await moveStock(c, { variantId: u.variant_id, change: -l.quantity * u.quantity, reason: 'supplier_return', doc: { type: 'supplier_return', id: row.id, no }, by,
-          batchId: l.batch_id ?? null, expired: 'first' });
+          batchId: l.batch_id ?? null, expired: 'first', warehouseId: wh });
       }
       await postDoc(c, 'supplier_return', row.id, { by });
       return row;
