@@ -13,11 +13,12 @@ const TPL = [['soon', 'Not due yet'], ['overdue', 'Overdue'], ['late', 'Unpaid 6
 type Opt<T> = readonly (readonly [T, string])[];
 
 // Two or three choices side by side: faster to read and change than a dropdown.
-function Segmented<T extends string | number | boolean>({ value, options, onChange, label }: { value: T; options: Opt<T>; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string | number | boolean>({ value, options, onChange, label, off }: { value: T; options: Opt<T>; onChange: (v: T) => void; label: string; off?: readonly T[] }) {
   return (
     <div className="seg" role="radiogroup" aria-label={label}>
       {options.map(([v, l]) => (
-        <button type="button" key={String(v)} role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} onClick={() => onChange(v)}>{l}</button>
+        <button type="button" key={String(v)} role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} disabled={off?.includes(v)}
+          title={off?.includes(v) ? 'Comes in a later update' : undefined} onClick={() => onChange(v)}>{l}</button>
       ))}
     </div>
   );
@@ -33,14 +34,14 @@ function Num({ value, unit, onChange, label, before }: { value: number | string;
   );
 }
 
-const Row = ({ label, hint, rec, children }: { label: string; hint: string; rec?: string; children: React.ReactNode }) => (
+export const Row = ({ label, hint, rec, children }: { label: string; hint: string; rec?: string; children: React.ReactNode }) => (
   <div className="rule">
     <div><div className="rule-label">{label}</div><div className="rule-hint">{hint}</div>{rec && <div className="rule-rec">Recommended: {rec}</div>}</div>
     <div className="rule-control">{children}</div>
   </div>
 );
 
-const Section = ({ title, about, children }: { title: string; about: string; children: React.ReactNode }) => (
+export const Section = ({ title, about, children }: { title: string; about: string; children: React.ReactNode }) => (
   <section className="rule-section">
     <div className="rule-about"><h2>{title}</h2><p>{about}</p></div>
     <div className="card rule-card">{children}</div>

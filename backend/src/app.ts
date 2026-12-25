@@ -15,6 +15,7 @@ import { registerSuppliers } from './purchasing/suppliers.js';
 import { registerSales } from './sales/routes.js';
 import { registerSettings } from './settings/routes.js';
 import { registerBackups } from './settings/backup.js';
+import { registerFoundation } from './settings/foundation.js';
 
 export const app = express();
 app.use(express.json());
@@ -30,6 +31,7 @@ registerSales(app);
 registerInventory(app);
 registerSettings(app);
 registerBackups(app);
+registerFoundation(app);
 registerSuppliers(app);
 
 app.use(errorHandler);

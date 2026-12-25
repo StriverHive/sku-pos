@@ -20,7 +20,7 @@ Agreed 2026-12-25. Built in phases; each phase is tested and committed on its ow
 
 ## Phases
 0. Numbered migrations (`database/migrations/`) and `settings_history`. ✅
-1. Branches, warehouses, tills; move existing data to Main branch / Main store / Counter 1; foundation settings;
+1. Branches, warehouses, tills; move existing data to Main branch / Main store / Counter 1; foundation settings; ✅
    setup wizard; manager PIN.
 2. Stock per warehouse, transfers with priority and tracking, approvals table and rules.
 3. Till per device, cash account and drawer per till, bill numbers per till.

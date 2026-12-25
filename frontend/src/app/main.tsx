@@ -6,6 +6,9 @@ import { StrictMode, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { Backups } from '../pages/setup/Backups';
+import { Branches } from '../pages/setup/Branches';
+import { Foundation } from '../pages/setup/Foundation';
+import { SetupWizard } from '../components/SetupWizard';
 import { DialogHost } from '../components/Dialog';
 import { Search, SearchButton } from '../components/Search';
 import { api, userName, type POSummary, type Settings, setCurrency, currency } from './api';
@@ -97,6 +100,8 @@ const NAV: Group[] = [
     { key: 'shop', label: 'Shop details', page: () => <Setup tab="shop" /> },
     { key: 'structure', label: 'Product structure', page: () => <Setup tab="structure" /> },
     { key: 'rules', label: 'Rules', page: Rules },
+    { key: 'branches', label: 'Branches & counters', page: Branches },
+    { key: 'foundation', label: 'Foundation', page: Foundation },
     { key: 'backups', label: 'Backups', page: Backups },
     { key: 'chart-of-accounts', label: 'Account list', page: ChartOfAccounts },
     { key: 'opening', label: 'Starting balances', page: Opening },
@@ -203,6 +208,7 @@ function App() {
       </main>
       {searching !== null && <Search initial={searching} pages={ALL.map((i) => ({ key: i.key, label: i.label, group: NAV.find((g) => g.key === i.group)!.label }))} onClose={() => setSearching(null)} />}
       <DialogHost />
+      <SetupWizard />
     </>
   );
 }

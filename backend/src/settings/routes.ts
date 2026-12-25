@@ -4,9 +4,12 @@ import { z } from 'zod';
 import { pool, shop, validTz } from '../core/db.js';
 import { money, setCurrency } from '../core/util.js';
 
+// The manager PIN (a hash) never leaves the server.
+const hidePin = ({ manager_pin: _, ...s }: Record<string, unknown>) => s;
+
 export function registerSettings(app: Express) {
   app.get('/api/settings', async (_req, res) => {
-    res.json((await pool.query('SELECT * FROM shop_settings')).rows[0]);
+    res.json(hidePin((await pool.query('SELECT * FROM shop_settings')).rows[0]));
   });
 
   app.post('/api/settings', async (req, res) => {
@@ -32,6 +35,6 @@ export function registerSettings(app: Express) {
         b.drawer_required, b.cash_short_flag, b.credit_limit_rule, b.credit_days, b.currency_symbol, b.currency_after, b.number_format, b.time_zone, b.drawer_float, b.cash_notes])).rows[0];
     setCurrency(saved);
     shop.tz = saved.time_zone;
-    res.json(saved);
+    res.json(hidePin(saved));
   });
 }

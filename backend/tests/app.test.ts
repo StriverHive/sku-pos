@@ -1512,3 +1512,33 @@ test('numbered migrations run once and every settings change is kept for good', 
     await assert.rejects(pool.query('DELETE FROM settings_history'), /cannot be changed or deleted/);
   } finally { await call('/settings', s); }
 });
+
+test('foundation: main branch, store and counter exist; locked choices need the PIN, approver and reason', async () => {
+  const s = (await call('/structure')).body;
+  assert.equal(s.branches[0].code, 'M');
+  assert.equal(s.warehouses[0].code, 'MAIN');
+  assert.equal(s.tills[0].name, 'Counter 1');
+  assert.equal(s.tills[0].cash_account, 'Cash drawer');
+  assert.equal((await call('/settings')).body.manager_pin, undefined); // never sent
+
+  const f = (await call('/foundation')).body;
+  if (!f.has_pin) assert.equal((await call('/foundation/pin', { new_pin: '4321' })).status, 204);
+  assert.equal((await call('/foundation', { changes: { costing_method: 'fifo' }, pin: '4321', approved_by: 'Owner', reason: 'Try FIFO' })).status, 400); // not built yet
+  assert.equal((await call('/foundation', { changes: { bill_numbers: 'company' }, pin: '0000', approved_by: 'Owner', reason: 'One series' })).status, 403);
+  assert.equal((await call('/foundation', { changes: { bill_numbers: 'company' }, pin: '4321', reason: 'One series' })).status, 400);
+  assert.equal((await call('/foundation', { changes: { bill_numbers: 'company' }, pin: '4321', approved_by: 'Owner', reason: 'One series' })).status, 204);
+  const h = (await call('/foundation')).body.history[0];
+  assert.deepEqual([h.setting, h.old_value, h.new_value, h.approved_by, h.reason], ['bill_numbers', 'till', 'company', 'Owner', 'One series']);
+  assert.equal((await call('/foundation', { changes: { returns_at: 'branch' } })).status, 204); // not locked: no PIN
+  await call('/foundation', { changes: { bill_numbers: 'till', returns_at: 'any' }, pin: '4321', approved_by: 'Owner', reason: 'Back to default' });
+
+  // A new branch comes with its own store and counter; a counter can't sell from another branch's store.
+  const after = (await call('/branches', { code: 'U', name: 'Uttara' })).body;
+  const u = after.branches.find((b: { code: string }) => b.code === 'U');
+  assert.ok(after.warehouses.some((w: { branch_id: number }) => w.branch_id === u.id));
+  assert.ok(after.tills.some((t: { branch_id: number }) => t.branch_id === u.id));
+  assert.equal((await call('/tills', { branch_id: u.id, warehouse_id: s.warehouses[0].id, code: '2', name: 'Counter 2' })).status, 400);
+  assert.equal((await call('/branches', { code: 'U', name: 'Uttara again' })).status, 409);
+  await call('/foundation/setup', { pin: '4321', counters: 2 }); // first run (the sample shop is set up before its sales exist)
+  assert.equal((await call('/foundation/setup', { pin: '1234' })).status, 409); // answered once only
+});
