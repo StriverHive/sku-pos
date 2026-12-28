@@ -82,7 +82,7 @@ td input.num { width: 74px; }
 .void { text-decoration: line-through; color: #98a0ae; }
 
 /* Sell screen */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: calc(100vh - 190px); overflow: auto; padding: 2px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: calc(100vh - 165px); overflow: auto; padding: 2px; }
 .tile { all: unset; box-sizing: border-box; cursor: pointer; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 3px; min-height: 108px; }
 .tile:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .tile.disabled { opacity: .45; cursor: not-allowed; }
@@ -495,4 +495,14 @@ kbd { font: 11px/1 ui-monospace, monospace; padding: 2px 5px; border: 1px solid 
 .drawer-pill.is-closed { color: var(--bad); border-color: #fecdca; }
 @media (max-width: 760px) { .drawer-status { flex-wrap: wrap; } .drawer-status .should { align-items: flex-start; } }
 .modal .seg { margin: 4px 0 12px; }
-.split-pay { display: grid; gap: 8px; margin: 4px 0 8px; }
+.split-pay { display: grid; gap: 8px; margin: 4px 0 8px; min-width: 0; }
+.split-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 36px 16px; gap: 6px; align-items: center; }
+.split-row select, .split-row input { min-width: 0; width: 100%; }
+.split-row .ref { grid-column: 1 / -1; }
+.split-pay .spread { flex-wrap: wrap; gap: 4px 12px; }
+/* Sell screen fills the window exactly: the tiles scroll inside, the page never does. */
+main:has(> .cols > div > .tiles) { height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; }
+main > .cols:has(> div > .tiles) { flex: 1; min-height: 0; }
+.cols > div:has(> .tiles) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.cols > div > .tiles { flex: 1; min-height: 0; max-height: none; grid-auto-rows: max-content; align-content: start; }
+main > .cols:has(> div > .tiles) .cart { max-height: 100%; top: 0; }

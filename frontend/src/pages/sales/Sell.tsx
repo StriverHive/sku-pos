@@ -720,17 +720,17 @@ export function Sell() {
                 const m = kindOf(r.id);
                 const set = (p: Partial<typeof r>) => setSplit((x) => x.map((y, j) => (j === i ? { ...y, ...p } : y)));
                 return (
-                  <div key={i} className="row tight">
+                  <div key={i} className="split-row">
                     <select value={r.id} aria-label="Method" onChange={(e) => set({ id: Number(e.target.value) })}>
                       {pms.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-                    <input className="num" style={{ textAlign: "right", width: 100 }} inputMode="decimal" aria-label="Amount" value={r.amount}
+                    <input className="num" style={{ textAlign: "right" }} inputMode="decimal" aria-label="Amount" value={r.amount}
                       placeholder="0" onChange={(e) => set({ amount: e.target.value })} />
-                    {splitLeft > 0 && <button className="link" title={`Put the ${tk(splitLeft)} still due on this row`}
-                      onClick={() => set({ amount: String(Math.round(((Number(r.amount) || 0) + splitLeft) * 100) / 100) })}>Rest</button>}
+                    {splitLeft > 0 ? <button className="link" title={`Put the ${tk(splitLeft)} still due on this row`}
+                      onClick={() => set({ amount: String(Math.round(((Number(r.amount) || 0) + splitLeft) * 100) / 100) })}>Rest</button> : <span />}
+                    {split.length > 1 ? <button className="link" aria-label="Remove payment" onClick={() => setSplit((x) => x.filter((_, j) => j !== i))}>×</button> : <span />}
                     {m && m.kind !== "cash" && m.ref_rule !== "off" && (
-                      <input style={{ width: 110 }} aria-label="Reference" maxLength={40} placeholder={m.ref_rule === "required" ? "Reference" : "Ref (optional)"}
+                      <input className="ref" aria-label="Reference" maxLength={40} placeholder={`${m.name} reference${m.ref_rule === "required" ? "" : " (optional)"}`}
                         value={r.ref} onChange={(e) => set({ ref: e.target.value })} />)}
-                    {split.length > 1 && <button className="link" aria-label="Remove payment" onClick={() => setSplit((x) => x.filter((_, j) => j !== i))}>×</button>}
                   </div>
                 );
               })}
