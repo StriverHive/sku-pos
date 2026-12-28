@@ -12,6 +12,8 @@ export function Returns() {
   const [picks, setPicks] = useState<Record<number, Pick>>({});
   const [reason, setReason] = useState(REASONS[0]);
   const [method, setMethod] = useState('Cash');
+  const [pms, setPms] = useState<string[]>(['Cash', 'Mobile', 'Card']);
+  useEffect(() => { api<{ name: string }[]>('/payment-methods').then((x) => setPms(x.map((m) => m.name))).catch(() => {}); }, []);
   const [err, setErr] = useState('');
   const [list, setList] = useState<Return[]>([]);
   const [slip, setSlip] = useState<{ r: Return; sale: Sale } | null>(null);
@@ -108,7 +110,7 @@ export function Returns() {
               <button className="primary big" onClick={startExchange}>Exchange: pick new items →</button>
               <p className="muted" style={{ textAlign: 'center', margin: '8px 0' }}>or give the money back</p>
               <div className="row">
-                {['Cash', 'Mobile', 'Card'].map((m) => <button key={m} className={'grow ' + (m === method ? 'primary' : '')} onClick={() => setMethod(m)}>{payLabel(m)}</button>)}
+                {pms.map((m) => <button key={m} className={'grow ' + (m === method ? 'primary' : '')} onClick={() => setMethod(m)}>{payLabel(m)}</button>)}
               </div>
               <button className="big" onClick={async () => await ask(`Refund ${tk(credit)} by ${payLabel(method)}?`) && refund()}>Refund {tk(credit)}</button>
             </>

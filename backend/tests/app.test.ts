@@ -1900,3 +1900,43 @@ test('manager approval at the till: a refund over the amount needs the PIN, a sm
     await call('/till-guard/rules', { level: 'off', custom: {}, discount_pct: 5, discount_tk: 200, whole_bill: true, refund_tk: null });
   }
 });
+
+test('split payment and payment methods: each part lands in its own account; change only from cash', async () => {
+  const all = (await call('/payment-methods?all=1')).body as { id: number; name: string; kind: string; account_id: number | null; ref_rule: string; is_active: boolean }[];
+  const cash = all.find((m) => m.kind === 'cash')!, mobile = all.find((m) => m.kind === 'mobile' && m.is_active)!;
+  const card = all.find((m) => m.kind === 'card')!;
+  const water = await variant('XS-WTR-MUM-500ML');
+  const price = water.units[0].selling_price; // one bottle
+  const bill = (payments: unknown) => call('/sales', { lines: [{ variant_unit_id: water.units[0].id, quantity: 1 }], payments });
+  const due = price;
+  const sale0 = await bill([{ method_id: card.id, amount: 100000 }]);
+  assert.equal(sale0.status, 400); assert.match(sale0.body.error, /only cash gives change/);
+  const first = await bill([{ method_id: cash.id, amount: 1000 }]); // cash only, with change
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  const total = Number(first.body.total);
+  assert.equal(Number(first.body.change_due), Math.round((1000 - total) * 100) / 100);
+  // Split: part mobile, the rest in cash with change.
+  const part = Math.floor(total / 2);
+  const s = await bill([{ method_id: mobile.id, amount: part, reference: 'TRX1' }, { method_id: cash.id, amount: 500 }]);
+  assert.equal(s.status, 201, JSON.stringify(s.body));
+  assert.equal(s.body.payment_method, 'Split');
+  assert.equal(Number(s.body.change_due), Math.round((500 + part - total) * 100) / 100);
+  assert.deepEqual(s.body.payments.map((p: { method: string; amount: number }) => [p.method, Number(p.amount)]),
+    [[mobile.name, part], ['Cash', Math.round((total - part) * 100) / 100]]);
+  const lines = (await pool.query(`SELECT a.money_type, l.debit - l.credit AS amount FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+    JOIN ledger_accounts a ON a.id = l.account_id WHERE e.doc_type = 'sale' AND e.doc_id = $1 AND a.money_type IS NOT NULL ORDER BY l.id`, [s.body.id])).rows;
+  assert.deepEqual(lines.map((l) => [l.money_type, Number(l.amount)]), [['mobile', part], ['cash', Math.round((total - part) * 100) / 100]]);
+  assert.ok(due > 0);
+  // A required reference, and a new method with its own account.
+  const bank = (await call('/accounts?kind=money')).body.find((a: { money_type: string }) => a.money_type === 'bank');
+  const made = await call('/payment-methods', { name: 'Test bank transfer', kind: 'bank', account_id: bank.id, ref_rule: 'required' });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.equal((await bill([{ method_id: made.body.id, amount: total }])).status, 400);
+  assert.equal((await bill([{ method_id: made.body.id, amount: total, reference: 'NEFT-7' }])).status, 201);
+  assert.equal((await call('/payment-methods', { id: cash.id, name: 'Cash', kind: 'cash', is_active: false })).status, 409);
+  // Refund to a method by name; the books take it out of that account.
+  const r = await call('/returns', { sale_id: s.body.id, lines: [{ sale_line_id: s.body.lines[0].id, quantity: 1 }], refund_method: mobile.name, reason: 'Test' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.return.refund_method, mobile.name);
+  await call('/payment-methods', { ...made.body, is_active: false });
+});

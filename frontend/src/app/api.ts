@@ -20,6 +20,7 @@ export type Supplier = { id: number; name: string; phone: string; address: strin
 export type Sale = {
   id: number; subtotal: number; discount: number; vat: number; total: number; payment_method: string;
   invoice_no: string; prepared_by: string;
+  payments?: { method: string; kind: string; amount: number; reference: string }[] | null;
   credit: number; returned_amount: number; exchange_of: string | null;
   cash_received: number | null; change_due: number | null;
   created_at: string; voided_at: string | null;
@@ -107,6 +108,8 @@ export function pathOf(c: Category, all: Category[]): string {
 }
 
 export const payLabel = (m: string) => (m === 'Mobile' ? 'Mobile wallet' : m);
+// Setup → Payment methods. Cash lands in the counter's drawer, the rest in their own accounts.
+export type PayMethod = { id: number; name: string; kind: 'cash' | 'mobile' | 'card' | 'bank'; account_id: number | null; ref_rule: 'off' | 'optional' | 'required'; is_active: boolean; position: number };
 
 // Top-level category of any category, for the Sell screen's filter.
 export function rootOf(id: number, all: Category[]): number {

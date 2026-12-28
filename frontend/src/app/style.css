@@ -374,8 +374,8 @@ button.balance-amount:hover { text-decoration: underline; }
 .preview-scroll { max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
 
 /* Till: payment methods and the kisti panel */
-.pay-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; margin: 12px 0 8px; }
-.pay-methods button { white-space: nowrap; padding-inline: 8px; }
+.pay-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 12px 0 8px; }
+.pay-methods button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 8px; }
 .kisti-panel { gap: 12px; margin: 4px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .kp-head { display: flex; justify-content: space-between; align-items: baseline; }
 .kp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -495,3 +495,4 @@ kbd { font: 11px/1 ui-monospace, monospace; padding: 2px 5px; border: 1px solid 
 .drawer-pill.is-closed { color: var(--bad); border-color: #fecdca; }
 @media (max-width: 760px) { .drawer-status { flex-wrap: wrap; } .drawer-status .should { align-items: flex-start; } }
 .modal .seg { margin: 4px 0 12px; }
+.split-pay { display: grid; gap: 8px; margin: 4px 0 8px; }

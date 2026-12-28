@@ -11,13 +11,15 @@ import { priceCart } from '../offers/engine.js';
 import { checkVoidPoints, pointBalance, pointRules, pointsEarned, pointsOnReturn, usePoints } from '../customers/points.js';
 import { customerBalance } from '../accounting/engine.js';
 import { postDoc, voidDoc } from '../accounting/postings.js';
+import { methodOf, methods, paymentsBody, splitPay } from './payments.js';
 import { approval, bigDiscount, guardRules, tillGuard, type Action } from './guard.js';
 import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
 const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive() })).min(1);
 const saleBody = z.object({
   lines,
   discount: money.default(0),
-  payment_method: z.enum(['Cash', 'Card', 'Mobile']),
+  payment_method: z.string().trim().max(40).default('Cash'), // one method by name; or payments for a split bill
+  payments: paymentsBody,                        // split payment: up to 4 parts, cash parts may be more (change)
   cash_received: money.optional(),
   confirm_expired: z.boolean().default(false), // the cashier said yes to selling expired goods (Warn rule only)
   customer_id: id.nullish(),
@@ -106,17 +108,15 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   const due = total - credit - onCredit - pointsPaid;
   const kisti = b.kisti ? await checkKisti(c, b.kisti, { customer, variantIds: priced.map((l) => l.u.variant_id), total: total - credit, rest: onCredit,
     today: (await c.query('SELECT current_date::text AS d')).rows[0].d }) : null;
-  let change: number | null = null;
-  if (b.payment_method === 'Cash') {
-    const got = cents(b.cash_received ?? (due === 0 ? 0 : -1));
-    if (got < due) fail(400, 'Cash received is less than the amount due');
-    change = got - due;
-  }
+  const pay = splitPay(await methods(c), due, b);
+  const change = pay.change;
   const no = await nextNo(c, await series(c, 'INV', till));
   const s = (await c.query(
     `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit, till_id, branch_id)
      VALUES ($9, $10, $1/100.0, $2/100.0, $7/100.0, $3/100.0, $8/100.0, $4, $5/100.0, $6/100.0, $11, $12/100.0, $13, $14) RETURNING *`,
-    [subtotal, discount, total, b.payment_method, b.payment_method === 'Cash' ? cents(b.cash_received ?? 0) : null, change, vat, credit, no, by, customer?.id ?? null, onCredit, till.id, till.branch_id])).rows[0];
+    [subtotal, discount, total, pay.name, pay.cashIn, change, vat, credit, no, by, customer?.id ?? null, onCredit, till.id, till.branch_id])).rows[0];
+  for (const p of pay.parts) await c.query('INSERT INTO sale_payments (sale_id, method_id, amount, reference) VALUES ($1, $2, $3 / 100.0, $4)',
+    [s.id, p.m.id, p.amount, p.reference]);
   for (const g of guards) await tillGuard(c, { ...g, by, doc: { type: 'sale', id: s.id, no }, approval: b.approval });
   // Same variant on two lines (bottle + carton) is summed by sequential updates in one transaction.
   for (const [i, l] of priced.entries()) {
@@ -148,6 +148,8 @@ const salesSelect = `
   SELECT s.*, (SELECT json_build_object('name', b.name, 'receipt_name', b.receipt_name, 'address', b.address, 'phone', b.phone,
       'receipt_footer', b.receipt_footer, 'vat_reg', b.vat_reg, 'tz', b.tz) FROM branches b WHERE b.id = s.branch_id) AS branch,
     (SELECT name FROM tills t WHERE t.id = s.till_id) AS till,
+    (SELECT json_agg(json_build_object('method', m.name, 'kind', m.kind, 'amount', p.amount, 'reference', p.reference) ORDER BY p.id)
+       FROM sale_payments p JOIN payment_methods m ON m.id = p.method_id WHERE p.sale_id = s.id) AS payments,
     json_agg(json_build_object('sku', v.sku, 'name', p.name, 'options',
            COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
              JOIN attribute_values av ON av.id = vv.attribute_value_id JOIN attributes a ON a.id = vv.attribute_id
@@ -199,7 +201,7 @@ export function registerSales(app: Express) {
       sale_id: id,
       lines: z.array(z.object({ sale_line_id: id, quantity: z.coerce.number().int().positive(), restock: z.boolean().default(true) })).min(1),
       reason: z.string().trim().max(200).default(''),
-      refund_method: z.enum(['Cash', 'Card', 'Mobile']).default('Cash'),
+      refund_method: z.union([z.string().trim().max(40), id]).default('Cash'), // a method's name or id
       exchange: saleBody.optional(),
       approval,                                   // manager PIN for a big refund (Setup → Rules)
     }).parse(req.body);
@@ -240,11 +242,12 @@ export function registerSales(app: Express) {
         owed = Math.min(refund, Math.max(0, await customerBalance(c, sale.customer_id)));
         refund -= owed;
       }
+      const back = methodOf(await methods(c), b.refund_method);
       const no = await nextNo(c, await series(c, 'RET', till));
       const r = (await c.query(
-        `INSERT INTO returns (return_no, prepared_by, sale_id, exchange_sale_id, amount, refund_amount, refund_method, reason, customer_credit, till_id, branch_id)
-         VALUES ($7, $8, $1, $2, $3/100.0, $4/100.0, $5, $6, $9/100.0, $10, $11) RETURNING *`,
-        [b.sale_id, ex?.sale.id ?? null, amount, refund, b.refund_method, b.reason, no, by, owed, till.id, till.branch_id])).rows[0];
+        `INSERT INTO returns (return_no, prepared_by, sale_id, exchange_sale_id, amount, refund_amount, refund_method, reason, customer_credit, till_id, branch_id, refund_method_id)
+         VALUES ($7, $8, $1, $2, $3/100.0, $4/100.0, $5, $6, $9/100.0, $10, $11, $12) RETURNING *`,
+        [b.sale_id, ex?.sale.id ?? null, amount, refund, back.name, b.reason, no, by, owed, till.id, till.branch_id, back.id])).rows[0];
       if (pts.taken || pts.back) Object.assign(r, (await c.query('UPDATE returns SET points_taken = $2, points_back = $3, points_back_paid = $4 / 100.0, point_value = $5 WHERE id = $1 RETURNING *',
         [r.id, pts.taken, pts.back, backPaid, pts.value])).rows[0]);
       for (const l of rows) {
@@ -268,7 +271,7 @@ export function registerSales(app: Express) {
       if (refund > 0 || owed > 0) {
         const { refund_tk: upTo } = await guardRules(c);
         await tillGuard(c, { action: 'refund', value: (refund + owed) / 100, by, doc: { type: 'return', id: r.id, no },
-          detail: `${rows.length} item${rows.length > 1 ? 's' : ''} of ${sale.invoice_no}${refund ? `, ${fmtMoney(refund / 100)} ${b.refund_method}` : ''}${owed ? `, ${fmtMoney(owed / 100)} off what is owed` : ''}${b.reason ? ` · ${b.reason}` : ''}`,
+          detail: `${rows.length} item${rows.length > 1 ? 's' : ''} of ${sale.invoice_no}${refund ? `, ${fmtMoney(refund / 100)} ${back.name}` : ''}${owed ? `, ${fmtMoney(owed / 100)} off what is owed` : ''}${b.reason ? ` · ${b.reason}` : ''}`,
           approval: b.approval ?? b.exchange?.approval, atMost: !refund || (upTo !== null && refund <= cents(upTo)) ? 'record' : undefined });
       }
       await postDoc(c, 'return', r.id, { by });

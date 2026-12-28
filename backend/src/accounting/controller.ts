@@ -115,6 +115,8 @@ export function registerAccounting(app: Express) {
     const b = z.object({ name: z.string().trim().min(1).max(60).optional(), is_active: z.boolean().optional() }).parse(req.body);
     const a = (await pool.query('SELECT * FROM ledger_accounts WHERE id = $1', [aid])).rows[0] ?? fail(404, 'Account not found');
     if (b.is_active === false && a.pay_method) fail(409, `${a.name} takes ${a.pay_method} payments at the till and cannot be switched off`);
+    if (b.is_active === false && (await pool.query('SELECT 1 FROM payment_methods WHERE account_id = $1 AND is_active', [a.id])).rowCount)
+      fail(409, `${a.name} takes payments at the till. Switch its payment method off first (Setup → Payment methods)`);
     if (b.is_active === false && (await pool.query('SELECT 1 FROM tills WHERE cash_account_id = $1', [a.id])).rowCount) fail(409, 'A counter uses this cash drawer, so it stays in use');
     res.json((await pool.query('UPDATE ledger_accounts SET name = COALESCE($2, name), is_active = COALESCE($3, is_active) WHERE id = $1 RETURNING *',
       [aid, b.name ?? null, b.is_active ?? null])).rows[0]);
@@ -537,7 +539,8 @@ export function registerAccounting(app: Express) {
       SELECT t.id, t.name, b.code || t.code AS code, b.id AS branch_id, b.name AS branch,
         count(s.id) FILTER (WHERE s.voided_at IS NULL)::int AS bills,
         COALESCE(sum(s.total) FILTER (WHERE s.voided_at IS NULL), 0) AS sales,
-        COALESCE(sum(s.total) FILTER (WHERE s.voided_at IS NULL AND s.payment_method = 'Cash'), 0) AS cash_sales,
+        COALESCE(sum((SELECT sum(p.amount) FROM sale_payments p JOIN payment_methods m ON m.id = p.method_id WHERE p.sale_id = s.id AND m.kind = 'cash'))
+          FILTER (WHERE s.voided_at IS NULL), 0) AS cash_sales,
         (SELECT COALESCE(sum(r.amount), 0) FROM returns r WHERE r.till_id = t.id AND branch_day(r.created_at, r.branch_id) BETWEEN $1 AND $2) AS returns,
         (SELECT count(*) FROM returns r WHERE r.till_id = t.id AND branch_day(r.created_at, r.branch_id) BETWEEN $1 AND $2)::int AS return_count
       FROM tills t JOIN branches b ON b.id = t.branch_id

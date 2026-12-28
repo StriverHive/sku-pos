@@ -20,6 +20,7 @@ import { registerTransfers } from './inventory/transfers.js';
 import { tillMiddleware } from './core/till.js';
 import { registerHolds } from './sales/holds.js';
 import { registerGuard } from './sales/guard.js';
+import { registerPayments } from './sales/payments.js';
 import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
@@ -37,6 +38,7 @@ registerCatalog(app);
 registerSales(app);
 registerHolds(app);
 registerGuard(app);
+registerPayments(app);
 registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);

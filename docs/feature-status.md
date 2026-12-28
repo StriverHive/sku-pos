@@ -20,7 +20,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 
 | Area | Done |
 |---|---|
-| 1. Selling (till) | 75% |
+| 1. Selling (till) | 80% |
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 80% |
 | 4. Offers and pricing | 55% |
@@ -42,7 +42,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
 ---
 
-## 1. Selling (till) — 75%
+## 1. Selling (till) — 80%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -57,7 +57,8 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Sell on credit or installments | ✅ | |
 | Blocks expired stock | ✅ | Block or warn, set in Rules |
 | Bill numbers per counter | ✅ | |
-| Split payment (part cash, part card) | ❌ | Next |
+| Split payment (up to 4 parts, change only from cash) | ✅ | |
+| Payment methods you manage (bKash, Nagad, each card machine, bank transfer) with reference no. | ✅ | Setup → Payment methods |
 | Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
 | Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next |
 | Age check flag (cigarettes) | ❌ | Next, small |
@@ -261,7 +262,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
 ## Suggested next 10, in order
 1. ~~Supervisor PIN at the till~~ ✅
-2. Split payment
+2. ~~Split payment~~ ✅
 3. Size and colour grid
 4. IMEI and serial numbers
 5. Weighing scale and scale barcodes

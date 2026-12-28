@@ -20,7 +20,10 @@ export function Sales({ sub = '' }: { sub?: string }) {
   };
 
   const live = sales.filter((s) => !s.voided_at);
-  const by = (m: string) => live.filter((s) => s.payment_method === m).reduce((t, s) => t + s.total, 0);
+  // Money in per method, split bills counted part by part.
+  const byMethod = new Map<string, number>();
+  for (const s of live) for (const p of s.payments ?? []) byMethod.set(p.method, (byMethod.get(p.method) ?? 0) + Number(p.amount));
+  const top = [...byMethod].sort((a, b) => b[1] - a[1]).slice(0, 3);
 
   return (
     <>
@@ -29,7 +32,7 @@ export function Sales({ sub = '' }: { sub?: string }) {
       <div className="grid4">
         <div className="card stat"><div className="label">Total</div><div className="value">{tk(live.reduce((t, s) => t + s.total, 0))}</div>
           <div className="muted">{live.length} bills{sales.length > live.length && `, ${sales.length - live.length} cancelled`}</div></div>
-        {['Cash', 'Mobile', 'Card'].map((m) => <div key={m} className="card stat"><div className="label">{payLabel(m)}</div><div className="value">{tk(by(m))}</div></div>)}
+        {top.map(([m, v]) => <div key={m} className="card stat"><div className="label">{m}</div><div className="value">{tk(v)}</div></div>)}
       </div>
       {err && <div className="err">{err}</div>}
       <div className="card">
@@ -40,7 +43,7 @@ export function Sales({ sub = '' }: { sub?: string }) {
               <td className="mono">{s.invoice_no}{s.prepared_by && <div className="muted">{s.prepared_by}</div>}</td>
               <td>{new Date(s.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</td>
               <td>{s.lines.map((l, i) => <div key={i}>{l.quantity} {l.unit} · {l.name} <span className="muted">{l.options}</span></div>)}</td>
-              <td>{payLabel(s.payment_method)}</td>
+              <td title={s.payments && s.payments.length > 1 ? s.payments.map((p) => `${p.method} ${tk(Number(p.amount))}`).join(' + ') : undefined}>{payLabel(s.payment_method)}</td>
               <td className="r">{tk(s.total)}{s.discount > 0 && <div className="muted">disc. {tk(s.discount)}</div>}
                 {s.credit > 0 && <div className="muted">{tk(s.credit)} by returned items</div>}</td>
               <td onClick={(e) => e.stopPropagation()}>

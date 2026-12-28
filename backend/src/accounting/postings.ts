@@ -45,6 +45,19 @@ const stockByDept = (c: Db, docType: string, docId: number, reason: string) => w
 // One line per department for an account.
 const perDept = (code: string, parts: { d: number | null; amount: number }[]): Line[] => parts.map((p) => ({ code, amount: p.amount, dept: p.d }));
 
+// Where a bill's money went: one line per part (split payment), cash into its counter's drawer. Bills from before
+// payment methods existed (or a rebuild before migration 012) use their single method.
+const methodAccount2 = async (c: Db, methodId: number, tillId: number | null) => {
+  const m = (await c.query('SELECT kind, account_id FROM payment_methods WHERE id = $1', [methodId])).rows[0];
+  return m.kind === 'cash' ? tillCash(c, tillId) : m.account_id as number;
+};
+async function paidInto(c: Db, s: { id: number; payment_method: string; till_id: number | null }, paid: number): Promise<Line[]> {
+  const parts = (await c.query(`SELECT to_regclass('sale_payments') IS NOT NULL AS t`)).rows[0].t
+    ? (await c.query('SELECT method_id, amount FROM sale_payments WHERE sale_id = $1 ORDER BY id', [s.id])).rows : [];
+  if (!parts.length) return paid ? [{ accountId: await payAccount(c, s.payment_method, s.till_id), amount: paid }] : [];
+  return Promise.all(parts.map(async (p) => ({ accountId: await methodAccount2(c, p.method_id, s.till_id), amount: cents(p.amount) })));
+}
+
 const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: string; memo: string; lines: Line[]; branch?: number | null } | null>> = {
   async sale(c, id) {
     const s = await row(c, `SELECT *, branch_day(created_at, branch_id)::text AS d FROM sales WHERE id = $1`, id);
@@ -57,7 +70,7 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     const cost = (await stockByDept(c, 'sale', id, 'sale')).map((x) => ({ d: x.d, w: -x.w }));
     return { no: s.invoice_no, date: s.d, memo: 'Sale', branch: s.branch_id, lines: [
       ...perDept('4000', byShare(-cents(s.subtotal), rev)), ...perDept('4200', byShare(cents(s.discount), off.some((x) => x.w > 0) ? off : rev)), { code: '2300', amount: -cents(s.vat) },
-      { accountId: await payAccount(c, s.payment_method, s.till_id), amount: paid },
+      ...await paidInto(c, s, paid),
       { code: '1500', amount: cents(s.on_credit) + cents(s.kisti_charge), party: s.customer_id ? cus(s.customer_id) : undefined },
       { code: '4600', amount: -cents(s.kisti_charge) },
       { code: '2900', amount: cents(s.credit) },
@@ -75,7 +88,7 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     const rev = await weights(c, `SELECT dept_of_variant(variant_id) AS d, sum(amount) AS w FROM return_lines WHERE return_id = $1 GROUP BY 1 ORDER BY 1`, [id]);
     return { no: r.return_no, date: r.d, memo: r.reason || 'Customer return', branch: r.branch_id, lines: [
       ...perDept('4100', byShare(amount - vat, rev)), { code: '2300', amount: vat },
-      { accountId: await payAccount(c, r.refund_method, r.till_id), amount: -refund },
+      { accountId: r.refund_method_id ? await methodAccount2(c, r.refund_method_id, r.till_id) : await payAccount(c, r.refund_method, r.till_id), amount: -refund },
       { code: '1500', amount: -owed, party: r.customer_id ? cus(r.customer_id) : undefined },
       { code: '2900', amount: -(amount - refund - owed - backPaid) },
       { code: '2500', amount: taken - backOwed }, { code: '5500', amount: backOwed - backPaid - taken },

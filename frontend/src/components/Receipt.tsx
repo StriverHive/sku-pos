@@ -56,8 +56,10 @@ export function ReceiptModal({ sale, refunded = 0, onClose }: { sale: Sale; refu
           <hr />
           {sale.on_credit > 0 && pad('On account', sale.on_credit.toFixed(2))}
           {Number(sale.points_paid) > 0 && pad(`Paid with ${sale.points_used} points`, Number(sale.points_paid).toFixed(2))}
-          {sale.total - sale.credit - sale.on_credit - Number(sale.points_paid ?? 0) > 0 && pad(`Paid by ${payLabel(sale.payment_method)}`, (sale.cash_received ?? sale.total - sale.credit - Number(sale.points_paid ?? 0)).toFixed(2))}
-          {refunded > 0 && pad(`Given back (${payLabel(sale.payment_method)})`, refunded.toFixed(2))}
+          {(sale.payments?.length ?? 0) > 1 ? sale.payments!.map((p, i) => <div key={i}>{pad(`Paid by ${p.method}${p.reference ? ` (${p.reference})` : ''}`,
+              (p.kind === 'cash' && sale.change_due ? Number(p.amount) + Number(sale.change_due) : Number(p.amount)).toFixed(2))}</div>)
+            : sale.total - sale.credit - sale.on_credit - Number(sale.points_paid ?? 0) > 0 && pad(`Paid by ${payLabel(sale.payment_method)}${sale.payments?.[0]?.reference ? ` (${sale.payments[0].reference})` : ''}`, (sale.cash_received ?? sale.total - sale.credit - Number(sale.points_paid ?? 0)).toFixed(2))}
+          {refunded > 0 && pad(`Given back (${payLabel(sale.payment_method === 'Split' ? 'Cash' : sale.payment_method)})`, refunded.toFixed(2))}
           {sale.change_due != null && sale.total - sale.credit > 0 && pad('Change', sale.change_due.toFixed(2))}
           <hr />
           {(Number(sale.points_earned) > 0 || sale.points_balance != null) && sale.customer && <div className="c">

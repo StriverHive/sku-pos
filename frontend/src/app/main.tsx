@@ -6,6 +6,7 @@ import { StrictMode, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { Backups } from '../pages/setup/Backups';
+import { PaymentMethods } from '../pages/setup/PaymentMethods';
 import { Branches } from '../pages/setup/Branches';
 import { Transfers } from '../pages/inventory/Transfers';
 import { Foundation } from '../pages/setup/Foundation';
@@ -111,6 +112,7 @@ const NAV: Group[] = [
     { key: 'rules', label: 'Rules', page: Rules },
     { key: 'branches', label: 'Branches & counters', page: Branches },
     { key: 'foundation', label: 'Foundation', page: Foundation },
+    { key: 'payment-methods', label: 'Payment methods', page: PaymentMethods },
     { key: 'backups', label: 'Backups', page: Backups },
     { key: 'chart-of-accounts', label: 'Account list', page: ChartOfAccounts },
     { key: 'opening', label: 'Starting balances', page: Opening },

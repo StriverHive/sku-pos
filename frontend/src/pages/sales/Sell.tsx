@@ -19,6 +19,7 @@ import {
   type Variant,
   type VUnit,
   cur,
+  type PayMethod,
 } from "../../app/api";
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
@@ -54,6 +55,11 @@ export function Sell() {
   const [discount, setDiscount] = useState("");
   const [method, setMethod] = useState("Cash");
   const [cash, setCash] = useState("");
+  // Payment methods (Setup → Payment methods), a reference for card/mobile, and split payment rows.
+  const [pms, setPms] = useState<PayMethod[]>([]);
+  const [ref, setRef] = useState("");
+  const [split, setSplit] = useState<{ id: number; amount: string; ref: string }[]>([]);
+  useEffect(() => { api<PayMethod[]>("/payment-methods").then(setPms).catch(() => {}); }, []);
   const [customer, setCustomer] = useState<Customer | null>(null);
   // Loyalty points of the picked customer, and whether the cashier is using them on this bill.
   const [pts, setPts] = useState<{ points: number; rules: { on: boolean; value: number; min: number } } | null>(null);
@@ -214,7 +220,23 @@ export function Sell() {
       : kisti
         ? Math.max(0, Math.round((due - (Number(kisti.down) || 0)) * 100) / 100)
         : 0;
-  const change = due === 0 || method === "Credit" || method === "Kisti" ? 0 : Number(cash) - due;
+  const pm = pms.find((m) => m.name === method);
+  const isCash = method === "Cash" || pm?.kind === "cash";
+  const kindOf = (id: number) => pms.find((m) => m.id === id);
+  const splitPaid = split.reduce((t, r) => t + (Number(r.amount) || 0), 0);
+  const splitOther = split.reduce((t, r) => t + (kindOf(r.id)?.kind === "cash" ? 0 : Number(r.amount) || 0), 0);
+  const splitLeft = Math.round((due - splitPaid) * 100) / 100;
+  const splitWhy = method !== "Split" || due === 0 ? ""
+    : split.some((r) => !(Number(r.amount) > 0)) ? "Enter an amount on every row"
+    : splitOther > due ? "Card, mobile and bank can't pay more than is due; only cash gives change"
+    : splitLeft > 0 ? `Still due ${tk(splitLeft)}`
+    : split.some((r) => kindOf(r.id)?.ref_rule === "required" && !r.ref.trim()) ? "Enter the reference for each card or mobile payment" : "";
+  const refWhy = pm && pm.kind !== "cash" && pm.ref_rule === "required" && due > 0 && !ref.trim() ? `Enter the ${pm.name} reference` : "";
+  const change = due === 0 || method === "Credit" || method === "Kisti" ? 0 : method === "Split" ? Math.round((splitPaid - due) * 100) / 100 : isCash ? Number(cash) - due : 0;
+  const startSplit = () => {
+    const c0 = pms.find((m) => m.kind === "cash"), o = pms.find((m) => m.kind !== "cash");
+    setSplit([c0, o].filter(Boolean).map((m) => ({ id: m!.id, amount: "", ref: "" })));
+  };
   const quick = [
     ...new Set([
       due,
@@ -236,14 +258,16 @@ export function Sell() {
         })),
         discount: manualLocked ? 0 : Number(discount) || 0,
         promo_code: promo || undefined,
-        payment_method: method === "Credit" ? "Cash" : kisti ? kisti.downMethod : method,
+        payment_method: method === "Credit" || method === "Split" ? "Cash" : kisti ? kisti.downMethod : method,
+        payments: method === "Split" && due > 0 ? split.map((r) => ({ method_id: r.id, amount: Number(r.amount) || 0, reference: r.ref.trim() }))
+          : pm && pm.kind !== "cash" && !kisti && due > 0 && ref.trim() ? [{ method_id: pm.id, amount: due, reference: ref.trim() }] : undefined,
         ...flags,
         approval: flags.approval ?? pinKeep.current ?? undefined,
         customer_id: customer?.id,
         cash_received:
           method === "Credit"
             ? Number(cash) || 0
-            : method === "Cash" && due > 0
+            : isCash && due > 0
               ? Number(cash)
               : undefined,
         on_credit: onCredit,
@@ -261,7 +285,7 @@ export function Sell() {
             sale_id: ex.sale.id,
             lines: ex.lines,
             reason: ex.reason,
-            refund_method: method,
+            refund_method: method === "Split" ? "Cash" : method,
             exchange: bill,
           },
         );
@@ -311,6 +335,7 @@ export function Sell() {
     setDiscount("");
     setPromo(""); setPromoIn(""); setOffer(null);
     setCash("");
+    setRef(""); setSplit([]);
     setMethod("Cash");
     setCustomer(null);
     setNote("");
@@ -668,9 +693,8 @@ export function Sell() {
           )}
           <div className="pay-methods" role="radiogroup" aria-label="Payment">
             {[
-              "Cash",
-              "Mobile",
-              "Card",
+              ...(pms.length ? pms.map((m) => m.name) : ["Cash", "Mobile", "Card"]),
+              ...(pms.length > 1 && due > 0 ? ["Split"] : []),
               ...(customer && !ex ? ["Credit"] : []),
               ...(customer && !ex && kRules?.on ? ["Kisti"] : []),
             ].map((m) => (
@@ -678,13 +702,47 @@ export function Sell() {
                 key={m}
                 role="radio" aria-checked={m === method}
                 className={m === method ? "primary" : ""}
-                onClick={() => { setMethod(m); if (m === "Kisti" && kRules) setKf(newKisti(kRules, due)); }}
+                onClick={() => { setMethod(m); setRef(""); if (m === "Split") startSplit(); if (m === "Kisti" && kRules) setKf(newKisti(kRules, due)); }}
               >
-                {m === "Credit" ? "Credit" : m === "Kisti" ? "Installments" : m === "Mobile" ? "Mobile" : payLabel(m)}
+                <span title={m}>{m === "Credit" ? "Credit" : m === "Kisti" ? "Installments" : m === "Mobile" ? "Mobile" : payLabel(m)}</span>
               </button>
             ))}
           </div>
-          {method === "Cash" && cart.length > 0 && due > 0 && (
+          {pm && pm.kind !== "cash" && pm.ref_rule !== "off" && cart.length > 0 && due > 0 && (
+            <div className="spread">
+              {pm.name} reference{pm.ref_rule === "required" ? "" : " (optional)"}
+              <input style={{ width: 160 }} value={ref} maxLength={40} placeholder="TrxID or slip no." onChange={(e) => setRef(e.target.value)} />
+            </div>
+          )}
+          {method === "Split" && cart.length > 0 && due > 0 && (
+            <div className="split-pay">
+              {split.map((r, i) => {
+                const m = kindOf(r.id);
+                const set = (p: Partial<typeof r>) => setSplit((x) => x.map((y, j) => (j === i ? { ...y, ...p } : y)));
+                return (
+                  <div key={i} className="row tight">
+                    <select value={r.id} aria-label="Method" onChange={(e) => set({ id: Number(e.target.value) })}>
+                      {pms.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+                    <input className="num" style={{ textAlign: "right", width: 100 }} inputMode="decimal" aria-label="Amount" value={r.amount}
+                      placeholder="0" onChange={(e) => set({ amount: e.target.value })} />
+                    {splitLeft > 0 && <button className="link" title={`Put the ${tk(splitLeft)} still due on this row`}
+                      onClick={() => set({ amount: String(Math.round(((Number(r.amount) || 0) + splitLeft) * 100) / 100) })}>Rest</button>}
+                    {m && m.kind !== "cash" && m.ref_rule !== "off" && (
+                      <input style={{ width: 110 }} aria-label="Reference" maxLength={40} placeholder={m.ref_rule === "required" ? "Reference" : "Ref (optional)"}
+                        value={r.ref} onChange={(e) => set({ ref: e.target.value })} />)}
+                    {split.length > 1 && <button className="link" aria-label="Remove payment" onClick={() => setSplit((x) => x.filter((_, j) => j !== i))}>×</button>}
+                  </div>
+                );
+              })}
+              {split.length < 4 && <button className="link" onClick={() => setSplit((x) => [...x, { id: pms.find((m) => !x.some((y) => y.id === m.id))?.id ?? pms[0].id, amount: splitLeft > 0 ? String(splitLeft) : "", ref: "" }])}>+ Add payment</button>}
+              <div className={"spread " + (splitWhy ? "" : "ok")} style={{ fontWeight: 600 }}>
+                Paid {tk(splitPaid)} of {tk(due)}
+                <span>{splitLeft > 0 ? `Still due ${tk(splitLeft)}` : `Change to give ${tk(change)}`}</span>
+              </div>
+              {splitWhy && splitLeft <= 0 && <div className="muted">{splitWhy}</div>}
+            </div>
+          )}
+          {isCash && cart.length > 0 && due > 0 && (
             <>
               <div className="row">
                 {quick.map((x) => (
@@ -746,7 +804,8 @@ export function Sell() {
             style={{ marginTop: 8 }}
             disabled={
               !cart.length ||
-              (method === "Cash" && !(change >= 0)) ||
+              (isCash && !(change >= 0)) ||
+              !!splitWhy || !!refWhy ||
               (method === "Credit" && Number(cash) > due) ||
               (method === "Kisti" && (!kisti || !!kistiWhy))
             }
