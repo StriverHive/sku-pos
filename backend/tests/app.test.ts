@@ -506,7 +506,7 @@ test('money: drawer open/close, credit customers, expenses, transfers, owner, op
   assert.equal(closed.status, 200);
   assert.equal(Number(closed.body.difference), -50);
   assert.equal(await bal('Cash drawer'), 500);
-  assert.equal(Math.round((await bal('Safe')) - safeBefore), Math.round(d0.expected - 50 - 500));
+  assert.ok(Math.abs((await bal('Safe')) - safeBefore - (d0.expected - 50 - 500)) < 0.01);
 
   // Closed drawer: no cash sales, but card still works.
   assert.equal((await call('/sales', { payment_method: 'Cash', cash_received: price, lines: [one] })).status, 409);

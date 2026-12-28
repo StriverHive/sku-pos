@@ -421,6 +421,7 @@ export async function seed() {
     await post('/reconciliations', { account_id: bankId, statement_date: upTo,
       statement_balance: Math.round((st.cleared + st.lines.reduce((t, l) => t + l.amount, 0)) * 100) / 100,
       keys: st.lines.map(({ doc_type, doc_id, reversal }) => ({ doc_type, doc_id, reversal })) });
+    await pool.query(`UPDATE shop_settings SET setup_done = true`); // the sample shop is already trading, so no first-run questions
     console.log(`Sample shop ready: ${PRODUCTS.length} products, ${all.length} variants`);
   } finally {
     server.close();
