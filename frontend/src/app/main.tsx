@@ -28,6 +28,7 @@ import { SupplierBills, SupplierReturns, Suppliers } from '../pages/purchasing/P
 import { Accounts, Expenses, Opening, Owner, ProfitLoss, CounterReport } from '../pages/accounts/Money';
 import { Drawer, DrawerPill, TillPicker } from '../pages/accounts/Drawer';
 import { HeldReport } from '../pages/sales/Holds';
+import { BranchMoney } from '../pages/accounts/BranchMoney';
 import { Customers } from '../pages/sales/Customers';
 import { BalanceSheet } from '../pages/reports/BalanceSheet';
 import { CashFlow } from '../pages/reports/CashFlow';
@@ -89,6 +90,7 @@ const NAV: Group[] = [
     { key: 'accounts', label: 'Bank & wallets', page: Accounts },
     { key: 'owner', label: 'Owner in / out', page: Owner },
     { key: 'loans', label: 'Loans', page: Loans },
+    { key: 'between-branches', label: 'Between branches', page: BranchMoney },
   ] },
   { key: 'reports', label: 'Reports', items: [
     { key: 'profit-loss', label: 'Profit & Loss', page: ProfitLoss },

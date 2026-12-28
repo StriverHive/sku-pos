@@ -1,5 +1,5 @@
 // B6: close months (nothing can be posted into them any more) and close the year (profit moves to the owner's share).
-import { ask } from '../../components/Dialog';
+import { ask, managerPin } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, day, tk } from '../../app/api';
 
@@ -28,9 +28,11 @@ export function CloseBooks() {
   useEffect(load, [to]);
   if (!s) return null;
 
-  const run = async (path: string, body: unknown, ok: string) => {
+  const run = async (path: string, body: Record<string, unknown>, ok: string) => {
     setMsg({});
-    try { await api(path, body); setMsg({ ok }); setReason(''); setReopen(''); setTo(''); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
+    const pin = path === '/close' ? '' : await managerPin(); // reopening a month and closing a year need the PIN
+    if (pin === null) return;
+    try { await api(path, pin ? { ...body, pin } : body); setMsg({ ok }); setReason(''); setReopen(''); setTo(''); load(); } catch (e) { setMsg({ err: (e as Error).message }); }
   };
   const blockers = [...(books && !books.ok ? ['The books check does not pass. Open Reports → Profit & Loss to see which check fails'] : []), ...(s.checks?.blockers ?? [])];
   const why = !s.to ? 'Every finished month is already closed' : blockers.length ? 'Fix the red items first' : '';

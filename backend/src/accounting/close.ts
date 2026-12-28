@@ -6,6 +6,7 @@ import { pool, tx } from '../core/db.js';
 import { preparedBy, type Db } from '../inventory/stock.js';
 import { fail } from '../core/util.js';
 import { postDoc } from './postings.js';
+import { pinIfSet } from '../settings/foundation.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
 // Bangladesh's income-tax year runs July to June, so a year ends on 30 June.
@@ -77,9 +78,10 @@ export function registerClose(app: Express) {
 
   // Reopening a month also reopens every month after it. A month inside a closed year stays closed.
   app.post('/api/close/reopen', async (req, res) => {
-    const b = z.object({ month: date, reason: z.string().trim().min(5, 'Say why the month is reopened (at least 5 letters)').max(200) }).parse(req.body);
+    const b = z.object({ month: date, reason: z.string().trim().min(5, 'Say why the month is reopened (at least 5 letters)').max(200), pin: z.string().optional() }).parse(req.body);
     const by = preparedBy(req);
     res.json(await tx(async (c) => {
+      await pinIfSet(c, b.pin);
       const locked = await lockedTo(c, true);
       const first = (await one(c, `SELECT date_trunc('month', $1::date)::date::text AS d, (date_trunc('month', $1::date) - interval '1 day')::date::text AS before`, [b.month]));
       if (!locked || first.d > locked) fail(409, `${monthName(first.d)} is not closed`);
@@ -93,9 +95,10 @@ export function registerClose(app: Express) {
   });
 
   app.post('/api/close/year', async (req, res) => {
-    const { year_end } = z.object({ year_end: date }).parse(req.body);
+    const { year_end, pin } = z.object({ year_end: date, pin: z.string().optional() }).parse(req.body);
     const by = preparedBy(req);
     res.json(await tx(async (c) => {
+      await pinIfSet(c, pin);
       if (!isYearEnd(year_end)) fail(400, 'A year ends on 30 June');
       const locked = await lockedTo(c, true);
       if (!locked || locked < year_end) fail(409, `Close every month up to June ${year_end.slice(0, 4)} first`);

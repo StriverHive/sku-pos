@@ -3,6 +3,7 @@
 //   if (!(await ask('Cancel INV-2026-00012? Its items go back into stock.'))) return;
 //   const why = await askText('Reason for cancelling', { placeholder: 'Entered by mistake' });
 import { useEffect, useRef, useState } from 'react';
+import { api } from '../app/api';
 
 type Req = { message: string; title?: string; ok?: string; danger?: boolean; input?: { value: string; placeholder?: string; secret?: boolean }; info?: boolean;
   done: (v: string | boolean | null) => void };
@@ -32,6 +33,12 @@ export async function withApproval<T>(send: (approval?: { pin: string; approved_
     if (!pin) return null;
     return send({ pin, approved_by });
   }
+}
+
+// The manager PIN for a big step, asked only when the shop has one. null = cancelled.
+export async function managerPin(): Promise<string | null> {
+  const f = await api<{ has_pin: boolean }>('/foundation').catch(() => ({ has_pin: false }));
+  return f.has_pin ? askText('Manager PIN', '', { ok: 'Confirm', secret: true }) : '';
 }
 
 export const tell = (message: string) => new Promise<void>((done) => open({ ...split(message), info: true, done: () => done() }));

@@ -14,15 +14,17 @@ import { registerPayables } from './purchasing/payables.js';
 import { registerSuppliers } from './purchasing/suppliers.js';
 import { registerSales } from './sales/routes.js';
 import { registerSettings } from './settings/routes.js';
-import { registerBackups } from './settings/backup.js';
+import { registerBackups, restoring } from './settings/backup.js';
 import { registerFoundation } from './settings/foundation.js';
 import { registerTransfers } from './inventory/transfers.js';
 import { tillMiddleware } from './core/till.js';
 import { registerHolds } from './sales/holds.js';
+import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
 app.use(express.json());
 app.use(tillMiddleware);
+app.use((_req, res, next) => { if (restoring) res.status(503).json({ error: 'A backup is being restored. Wait a minute, then reload' }); else next(); });
 
 registerPurchasing(app);
 registerPayables(app);
@@ -33,6 +35,7 @@ registerOffers(app);
 registerCatalog(app);
 registerSales(app);
 registerHolds(app);
+registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);
 registerBackups(app);

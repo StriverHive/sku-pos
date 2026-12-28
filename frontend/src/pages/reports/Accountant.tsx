@@ -163,8 +163,8 @@ function BooksSummary({ data, period, hide, open }: { data: Summary; period: Per
         <div className="muted">{previousDate(period.from)}</div></th>
         <th colSpan={2} scope="colgroup" className="r">Entries in this period</th>
         <th colSpan={2} scope="colgroup" className="r">Closing balances</th></tr>
-      <tr><th scope="col" className="r">Debit</th><th scope="col" className="r">Credit</th>
-        <th scope="col" className="r">Debit</th><th scope="col" className="r">Credit</th></tr></thead>
+      <tr><th scope="col" className="r" title="Debit (Dr): money coming in, something the shop owns going up, or a cost">Debit</th><th scope="col" className="r" title="Credit (Cr): money going out, something the shop owes going up, or income">Credit</th>
+        <th scope="col" className="r" title="Debit (Dr): money coming in, something the shop owns going up, or a cost">Debit</th><th scope="col" className="r" title="Credit (Cr): money going out, something the shop owes going up, or income">Credit</th></tr></thead>
       <tbody>{rows.map((a) => <tr key={a.id}>
         <td><button className="link balance-amount" onClick={() => open(a.id)}>{a.code} · {a.name}</button></td>
         <td className="r">{signedBalance(a.opening)}</td><td className="r">{tableAmount(a.debit)}</td><td className="r">{tableAmount(a.credit)}</td>
@@ -204,7 +204,7 @@ function AccountHistory({ data, account, period, partyName, page, move }: {
       </colgroup>
       <thead><tr><th scope="col">Date</th><th scope="col">Entry no</th><th scope="col">Document</th><th scope="col">Note</th>
         {showParty && <th scope="col">Customer or supplier</th>}
-        <th scope="col" className="r">Debit</th><th scope="col" className="r">Credit</th><th scope="col" className="r">Balance</th></tr></thead>
+        <th scope="col" className="r" title="Debit (Dr): money coming in, something the shop owns going up, or a cost">Debit</th><th scope="col" className="r" title="Credit (Cr): money going out, something the shop owes going up, or income">Credit</th><th scope="col" className="r">Balance</th></tr></thead>
       <tbody>
         {data.entries.map((l) => <tr key={l.id}><td>{day(l.date)}</td><td className="mono">{l.entry_no}</td>
           <td className="mono">{l.doc_no}</td><td>{l.note || '—'}

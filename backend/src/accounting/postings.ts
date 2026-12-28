@@ -183,6 +183,15 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     return { no: o.own_no, date: o.d, memo: o.note || (o.kind === 'in' ? 'Owner put money in' : 'Owner took money out'),
       lines: o.kind === 'in' ? [{ accountId: o.account_id, amount: a }, { code: '3000', amount: -a }] : [{ code: '3100', amount: a }, { accountId: o.account_id, amount: -a }] };
   },
+  async branch_entry(c, id) {
+    const e = await row(c, `SELECT *, created_at::date::text AS d FROM branch_entries WHERE id = $1`, id);
+    if (e.kind === 'revalue') return { no: e.entry_no, date: e.d, memo: e.note, lines: (e.lines as { branch_id: number | null; code: string; amount: number }[])
+      .map((l) => ({ code: l.code, amount: l.amount, branch: l.branch_id })) };
+    const a = cents(e.amount);
+    return { no: e.entry_no, date: e.d, memo: `Paid between branches${e.note ? ': ' + e.note : ''}`, lines: [
+      { accountId: e.to_account_id, amount: a, branch: e.to_branch }, { accountId: e.from_account_id, amount: -a, branch: e.from_branch },
+      { code: '1700', amount: a, branch: e.from_branch }, { code: '1700', amount: -a, branch: e.to_branch }] };
+  },
   // Way 2: the receiving branch owes the sending branch for the goods (1700); stock value moves between their books.
   async stock_transfer(c, id) {
     const t = await row(c, `SELECT x.trf_no, x.value, COALESCE(x.received_at, now())::date::text AS d, f.branch_id AS f, o.branch_id AS t FROM stock_transfers x
@@ -265,7 +274,9 @@ export async function rebuildBooks(c: Db) {
   // Way 2 transfers (migration 003 adds the table; a new shop rebuilds before migrations run).
   const way2 = (await c.query(`SELECT to_regclass('stock_transfers') IS NOT NULL AS t`)).rows[0].t
     ? `UNION ALL SELECT 'stock_transfer', id, received_at, false FROM stock_transfers WHERE value IS NOT NULL` : '';
-  for (const h of (await c.query(HISTORY.replace('ORDER BY at', `${way2}\n  ORDER BY at`))).rows) {
+  const branchMoney = (await c.query(`SELECT to_regclass('branch_entries') IS NOT NULL AS t`)).rows[0].t
+    ? `UNION ALL SELECT 'branch_entry', id, created_at, false FROM branch_entries` : '';
+  for (const h of (await c.query(HISTORY.replace('ORDER BY at', `${way2} ${branchMoney}\n  ORDER BY at`))).rows) {
     if (!h.v) await postDoc(c, h.t, h.id, { guard: false });
     else for (const t of h.t === 'expense' ? ['expense', 'expense_pay'] : [h.t]) await voidDoc(c, t, h.id, { guard: false, date: day(h.at) });
   }

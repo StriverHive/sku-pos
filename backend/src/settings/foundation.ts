@@ -4,6 +4,8 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx, validTz } from '../core/db.js';
+import { makeBackup } from './backup.js';
+import { revalueBranchStock } from '../accounting/branches.js';
 import { code, fail, id } from '../core/util.js';
 import { preparedBy, type Db } from '../inventory/stock.js';
 
@@ -25,6 +27,11 @@ const KEYS = Object.keys(CHOICES) as Key[];
 // ---------- manager PIN ----------
 const hash = (pin: string, salt = randomBytes(16).toString('hex')) => `${salt}:${scryptSync(pin, salt, 32).toString('hex')}`;
 let fails = 0, lockedUntil = 0; // ponytail: one counter for the whole shop; per device once login exists
+// Big accounting steps (reopening a month, closing a year, starting balances) need the manager PIN once one is set.
+export async function pinIfSet(c: Db, pin: string | undefined) {
+  if ((await c.query('SELECT manager_pin IS NOT NULL AS has FROM shop_settings')).rows[0]?.has) await checkPin(c, pin);
+}
+
 export async function checkPin(c: Db, pin: string | undefined) {
   if (Date.now() < lockedUntil) fail(429, 'Too many wrong PINs. Try again in 5 minutes');
   const saved = (await c.query('SELECT manager_pin FROM shop_settings')).rows[0]?.manager_pin as string | null;
@@ -145,6 +152,7 @@ export function registerFoundation(app: Express) {
       changes: z.object(Object.fromEntries(KEYS.map((k) => [k, z.enum(CHOICES[k].options as unknown as [string, ...string[]]).optional()]))),
       pin: z.string().optional(), approved_by: z.string().trim().max(100).default(''), reason: z.string().trim().max(300).default(''),
     }).parse(req.body);
+    if (b.changes.stock_owner === 'branch') await makeBackup('before-foundation').catch((e) => console.warn(`Backup skipped: ${(e as Error).message}`));
     await tx(async (c) => {
       const now = (await c.query(`SELECT ${KEYS.join(', ')} FROM shop_settings FOR UPDATE`)).rows[0];
       const diff = KEYS.filter((k) => b.changes[k] !== undefined && b.changes[k] !== now[k]);
@@ -159,6 +167,8 @@ export function registerFoundation(app: Express) {
       }
       await stamp(c, { by: preparedBy(req), reason: b.reason, approvedBy: b.approved_by, from: (await c.query('SELECT current_date::text AS d')).rows[0].d });
       await c.query(`UPDATE shop_settings SET ${diff.map((k, i) => `${k} = $${i + 1}`).join(', ')}`, diff.map((k) => b.changes[k]));
+      // Branches now own their stock: their books take the stock they hold today (owed to the rest of the company).
+      if (diff.includes('stock_owner') && b.changes.stock_owner === 'branch') await revalueBranchStock(c, preparedBy(req));
     });
     res.status(204).end();
   });

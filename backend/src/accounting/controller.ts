@@ -9,6 +9,7 @@ import { cents, fail, id, money } from '../core/util.js';
 import { accountId, balance, customerBalance, moneyAccount } from './engine.js';
 import { currentTill, mustTill } from '../core/till.js';
 import { holdsAtDayEnd } from '../sales/holds.js';
+import { pinIfSet } from '../settings/foundation.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';
 import { registerClose } from './close.js';
@@ -171,8 +172,8 @@ export function registerAccounting(app: Express) {
   app.get('/api/expenses', async (req, res) => {
     await makeRecurring();
     const q = z.object({ from: date.optional(), to: date.optional() }).parse(req.query);
-    res.json((await pool.query(`SELECT e.*, a.name AS category, p.name AS paid_from, dp.name AS department FROM expenses e JOIN ledger_accounts a ON a.id = e.category_id
-      LEFT JOIN departments dp ON dp.id = e.dept_id
+    res.json((await pool.query(`SELECT e.*, a.name AS category, p.name AS paid_from, dp.name AS department, br.name AS branch FROM expenses e JOIN ledger_accounts a ON a.id = e.category_id
+      LEFT JOIN departments dp ON dp.id = e.dept_id LEFT JOIN branches br ON br.id = e.branch_id
       LEFT JOIN ledger_accounts p ON p.id = e.paid_account_id
       WHERE ($1::date IS NULL OR e.expense_date >= $1) AND ($2::date IS NULL OR e.expense_date <= $2) ORDER BY e.expense_date DESC, e.id DESC LIMIT 500`,
       [q.from ?? null, q.to ?? null])).rows);
@@ -404,10 +405,11 @@ export function registerAccounting(app: Express) {
   app.post('/api/opening', async (req, res) => {
     const b = z.object({
       accounts: z.array(z.object({ account_id: id, amount: money })).default([]),
-      customers: z.array(z.object({ customer_id: id, amount: positive })).default([]),
+      customers: z.array(z.object({ customer_id: id, amount: positive })).default([]), pin: z.string().optional(),
     }).parse(req.body);
     const by = preparedBy(req);
     await tx(async (c) => {
+      await pinIfSet(c, b.pin);
       await c.query('LOCK TABLE opening_balances IN EXCLUSIVE MODE');
       if ((await c.query('SELECT 1 FROM opening_balances')).rowCount) fail(409, 'Opening balances were already confirmed. Correct them with a transfer or owner entry');
       const lines: { account_id?: number; customer_id?: number; amount: number; diff: number }[] = [];
@@ -545,14 +547,15 @@ export function registerAccounting(app: Express) {
 
   // Journal lines behind a P&L line or a document, for the "where does this number come from" view.
   app.get('/api/accounting/journal', async (req, res) => {
-    const q = z.object({ account_id: id.optional(), from: date.optional(), to: date.optional(), doc_type: z.string().max(20).optional(), doc_id: id.optional() }).parse(req.query);
+    const q = z.object({ account_id: id.optional(), from: date.optional(), to: date.optional(), doc_type: z.string().max(20).optional(), doc_id: id.optional(),
+      branch: z.coerce.number().int().min(0).optional() }).parse(req.query); // as on the P&L: a branch, 0 = head office
     res.json((await pool.query(`SELECT e.*, json_agg(json_build_object('account', a.name, 'code', a.code, 'debit', l.debit, 'credit', l.credit,
         'party', CASE l.party_type WHEN 'customer' THEN (SELECT name FROM customers WHERE id = l.party_id) WHEN 'supplier' THEN (SELECT name FROM suppliers WHERE id = l.party_id) END) ORDER BY l.debit DESC, l.id) AS lines
       FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id JOIN ledger_accounts a ON a.id = l.account_id
-      WHERE ($1::bigint IS NULL OR e.id IN (SELECT entry_id FROM journal_lines WHERE account_id = $1))
+      WHERE ($1::bigint IS NULL OR e.id IN (SELECT entry_id FROM journal_lines WHERE account_id = $1 AND ($6::int IS NULL OR branch_id IS NOT DISTINCT FROM NULLIF($6::int, 0))))
         AND ($2::date IS NULL OR e.entry_date >= $2) AND ($3::date IS NULL OR e.entry_date <= $3)
         AND ($4::text IS NULL OR e.doc_type = $4) AND ($5::bigint IS NULL OR e.doc_id = $5)
-      GROUP BY e.id ORDER BY e.entry_date DESC, e.id DESC LIMIT 300`, [q.account_id ?? null, q.from ?? null, q.to ?? null, q.doc_type ?? null, q.doc_id ?? null])).rows);
+      GROUP BY e.id ORDER BY e.entry_date DESC, e.id DESC LIMIT 300`, [q.account_id ?? null, q.from ?? null, q.to ?? null, q.doc_type ?? null, q.doc_id ?? null, q.branch ?? null])).rows);
   });
 
   // Self-check: the books must agree with the documents they were posted from.

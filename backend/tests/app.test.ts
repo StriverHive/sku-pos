@@ -1750,3 +1750,52 @@ test('hold bill: hold at one counter, recall at another, once only; limit, delet
   assert.ok(hist.some((x: { id: number; status: string }) => x.id === h.body.id && x.status === 'recalled'));
   assert.equal(typeof (await at(uTill.id, '/till')).body.vat_percent, 'number');
 });
+
+test('pending fixes: expense branch, P&L detail per branch, branch revalue and settle, PIN on big steps, backup folder check', async () => {
+  const s = (await call('/structure')).body;
+  const main = s.branches.find((b: { code: string }) => b.code === 'M');
+  const u = s.branches.find((b: { code: string }) => b.code === 'U');
+  const books = async () => (await call('/accounting/check')).body.ok;
+  const acc = (await call('/accounts?kind=money')).body as { id: number; code: string; name: string }[];
+  const bank = acc.find((a) => a.code === '1100')!;
+  const cat = (await call('/accounts?kind=category')).body.find((x: { is_active: boolean; code: string }) => x.is_active && x.code !== '1600');
+
+  // An expense for Uttara, entered here, counts in Uttara's books.
+  const e = await call('/expenses', { expense_date: new Date().toISOString().slice(0, 10), category_id: cat.id, amount: 300, advance: 0, paid_from_id: bank.id, branch_id: u.id });
+  assert.equal(e.status, 201, JSON.stringify(e.body)); assert.equal(e.body.branch_id, u.id);
+  const d = e.body.expense_date.slice(0, 10);
+  const uRows = (await call(`/accounting/journal?account_id=${cat.id}&from=${d}&to=${d}&branch=${u.id}`)).body;
+  assert.ok(uRows.some((r: { doc_no: string }) => r.doc_no === e.body.exp_no));
+  assert.ok(!(await call(`/accounting/journal?account_id=${cat.id}&from=${d}&to=${d}&branch=${main.id}`)).body.some((r: { doc_no: string }) => r.doc_no === e.body.exp_no));
+
+  // Switching to branch-owned stock moves each branch's stock value into its books, owed to the rest.
+  await pool.query(`UPDATE shop_settings SET stock_owner = 'company'`);
+  const sw = await call('/foundation', { changes: { stock_owner: 'branch' }, pin: '4321', approved_by: 'Owner', reason: 'Branches own stock' });
+  assert.equal(sw.status, 204, JSON.stringify(sw.body));
+  try {
+    const want = (await pool.query(`SELECT w.branch_id, round(sum(l.quantity * v.cost_price), 2)::float AS v FROM stock_levels l JOIN warehouses w ON w.id = l.warehouse_id
+      JOIN variants v ON v.id = l.variant_id WHERE w.branch_id = $1 GROUP BY 1`, [u.id])).rows[0]?.v ?? 0;
+    const have = (await pool.query(`SELECT COALESCE(sum(l.debit - l.credit), 0)::float AS v FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id
+      WHERE a.code = '1400' AND l.branch_id = $1`, [u.id])).rows[0].v;
+    assert.ok(Math.abs(want - have) < 0.01, `${want} vs ${have}`);
+    assert.equal(await books(), true);
+
+    // Uttara pays off what it owes.
+    const bal = (await call('/branch-balances')).body.branches;
+    const owes = -bal.find((b: { id: number }) => b.id === u.id).balance;
+    assert.ok(owes > 0);
+    const pay = Math.min(owes, bal.filter((b: { balance: number }) => b.balance > 0).reduce((t: number, b: { balance: number }) => Math.max(t, b.balance), 0));
+    const to = bal.find((b: { balance: number }) => b.balance >= pay - 0.001);
+    assert.equal((await call('/branch-settle', { from_branch: u.id, to_branch: to.id, from_account_id: bank.id, to_account_id: acc.find((a) => a.code === '1010')!.id, amount: owes + 1000 })).status, 400);
+    const st = await call('/branch-settle', { from_branch: u.id, to_branch: to.id, from_account_id: bank.id, to_account_id: acc.find((a) => a.code === '1010')!.id, amount: Math.round(pay * 100) / 100 });
+    assert.equal(st.status, 201, JSON.stringify(st.body));
+    assert.ok(Math.abs((await call('/branch-balances')).body.branches.find((b: { id: number }) => b.id === u.id).balance + owes - Math.round(pay * 100) / 100) < 0.01);
+    assert.equal(await books(), true);
+  } finally { await pool.query(`UPDATE shop_settings SET stock_owner = 'company'`); }
+
+  // Reopening a month needs the manager PIN once one is set.
+  assert.equal((await call('/close/reopen', { month: '2020-01-01', reason: 'Testing the PIN' })).status, 403);
+  // The second backup folder must exist.
+  assert.equal((await call('/backups/copy-folder', { dir: 'Z:\\no\\such\\folder' })).status, 400);
+  assert.equal((await call('/backups/copy-folder', { dir: '' })).status, 204);
+});

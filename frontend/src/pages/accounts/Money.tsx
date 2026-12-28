@@ -1,5 +1,5 @@
 // Money: today's cash, expenses, accounts, owner's money, profit & loss, opening balances.
-import { ask, askText, tell } from '../../components/Dialog';
+import { ask, askText, managerPin, tell } from '../../components/Dialog';
 import { monthPeriod, PeriodPicker, type Period } from '../../components/Period';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Cheques, Reconcile } from './Reconcile';
@@ -164,7 +164,7 @@ function AccountStatement({ id }: { id: number }) {
 }
 
 // ---------- Expenses ----------
-type Expense = { id: number; exp_no: string; expense_date: string; category: string; amount: number; advance: number; paid_from: string | null; paid_account_id: number | null;
+type Expense = { branch?: string | null; id: number; exp_no: string; expense_date: string; category: string; amount: number; advance: number; paid_from: string | null; paid_account_id: number | null;
   paid_at: string | null; payee: string; note: string; receipt_ref: string; voided_at: string | null; void_reason: string; prepared_by: string; department?: string | null };
 type Recurring = { id: number; category: string; amount: number; payee: string; day_of_month: number; is_active: boolean };
 
@@ -180,6 +180,13 @@ export function Expenses() {
   const [f, setF] = useState({ expense_date: today(), category_id: 0, amount: '', advance: '', paid_from_id: 0, payee: '', note: '', receipt_ref: '', dept_id: 0 });
   const [depts, setDepts] = useState<{ id: number; name: string; is_active: boolean }[]>([]);
   const [repeat, setRepeat] = useState(false);
+  // Which branch's profit the expense counts in. '0' = head office (the company itself).
+  const [branches, setBranches] = useState<{ id: number; name: string; is_active: boolean }[]>([]);
+  const [br, setBr] = useState('');
+  useEffect(() => {
+    api<{ branches: { id: number; name: string; is_active: boolean }[] }>('/structure').then((s) => setBranches(s.branches.filter((b) => b.is_active))).catch(() => {});
+    api<{ branch_id: number }>('/till').then((t) => setBr((b) => b || String(t.branch_id))).catch(() => {});
+  }, []);
   const last = new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate();
   const load = () => {
     api<Expense[]>(`/expenses?from=${month}-01&to=${month}-${last}`).then(setList);
@@ -194,7 +201,8 @@ export function Expenses() {
   const save = async () => {
     setMsg({});
     try {
-      const e = await api<Expense>('/expenses', { ...f, amount: n(f.amount), advance: n(f.advance), paid_from_id: f.paid_from_id || null, dept_id: Number(f.dept_id) || null });
+      const e = await api<Expense>('/expenses', { ...f, amount: n(f.amount), advance: n(f.advance), paid_from_id: f.paid_from_id || null, dept_id: Number(f.dept_id) || null,
+        ...(branches.length > 1 && br ? { branch_id: br === '0' ? null : Number(br) } : {}) });
       if (repeat) await api('/recurring-expenses', { category_id: f.category_id, amount: n(f.amount), payee: f.payee, day_of_month: Math.min(28, Number(f.expense_date.slice(8))) });
       setMsg({ ok: `Saved ${e.exp_no}` }); setF({ ...f, amount: '', advance: '', payee: '', note: '', receipt_ref: '' }); setRepeat(false); load(); reload();
     } catch (e) { setMsg({ err: (e as Error).message }); }
@@ -221,7 +229,7 @@ export function Expenses() {
                 <tr key={e.id} className={e.voided_at ? 'void' : ''}>
                   <td>{day(e.expense_date)}<div className="muted mono">{e.exp_no}</div></td>
                   <td>{e.category}</td>
-                  <td>{e.payee}<div className="muted">{e.note}{e.receipt_ref && ` · memo ${e.receipt_ref}`}{e.department && ` · ${e.department}`}{e.voided_at && ` · cancelled: ${e.void_reason}`}</div></td>
+                  <td>{e.payee}<div className="muted">{e.note}{e.receipt_ref && ` · memo ${e.receipt_ref}`}{e.department && ` · ${e.department}`}{branches.length > 1 && ` · ${e.branch ?? 'Head office'}`}{e.voided_at && ` · cancelled: ${e.void_reason}`}</div></td>
                   <td>{e.paid_from ?? <span className="badge low">Not paid</span>}</td>
                   <td className="r">{tk(Number(e.amount))}{Number(e.advance) > 0 && <div className="muted">less advance {tk(Number(e.advance))}</div>}</td>
                   <td>{!e.voided_at && <button className="link" onClick={async () => {
@@ -265,6 +273,8 @@ export function Expenses() {
             <label className="stack">Memo / receipt no.<input value={f.receipt_ref} onChange={(e) => setF({ ...f, receipt_ref: e.target.value })} /></label>
             <label className="stack">Department<select value={f.dept_id} onChange={(e) => setF({ ...f, dept_id: Number(e.target.value) })}>
               <option value={0}>Shared (whole shop)</option>{depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+            {branches.length > 1 && <label className="stack">For branch<select value={br} onChange={(e) => setBr(e.target.value)}>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}<option value="0">Head office (whole company)</option></select></label>}
           </div>
           {cat && cat.code !== '1600' && <label><input type="checkbox" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} /> Every month (rent, salary)</label>}
           <Msg m={msg} />
@@ -452,17 +462,17 @@ export function ProfitLoss() {
           {!check.ok && <p className="err">Please tell whoever supports this system. The documents are safe; the books need checking.</p>}
         </div>)}
       </div>
-      {detail && <JournalModal title={detail.title} code={detail.code!} from={from} to={to} onClose={() => setDetail(null)} />}
+      {detail && <JournalModal title={detail.title} code={detail.code!} from={from} to={to} branch={branch} onClose={() => setDetail(null)} />}
     </>
   );
 }
 
-function JournalModal({ title, code, from, to, onClose }: { title: string; code: string; from: string; to: string; onClose: () => void }) {
+function JournalModal({ title, code, from, to, branch = '', onClose }: { title: string; code: string; from: string; to: string; branch?: string; onClose: () => void }) {
   const [rows, setRows] = useState<{ id: number; entry_date: string; doc_no: string; doc_type: string; memo: string; lines: { account: string; code: string; debit: number; credit: number; party: string | null }[] }[] | null>(null);
   useEffect(() => {
     api<Account[]>('/accounts').then((all) => {
       const acc = all.find((x) => x.code === code);
-      if (acc) api<NonNullable<typeof rows>>(`/accounting/journal?account_id=${acc.id}&from=${from}&to=${to}`).then(setRows);
+      if (acc) api<NonNullable<typeof rows>>(`/accounting/journal?account_id=${acc.id}&from=${from}&to=${to}${branch ? `&branch=${branch}` : ''}`).then(setRows);
     });
   }, [code]);
   return (
@@ -471,7 +481,7 @@ function JournalModal({ title, code, from, to, onClose }: { title: string; code:
       <p className="muted">The documents behind this number, with how each one was booked.</p>
       {!rows ? <p className="muted">Loading…</p> : rows.length === 0 ? <div className="empty">Nothing in this period</div> : (
         <table className="ledger pl">
-          <thead><tr><th>Date</th><th>Document</th><th>Account</th><th className="r">Debit</th><th className="r">Credit</th></tr></thead>
+          <thead><tr><th>Date</th><th>Document</th><th>Account</th><th className="r" title="Debit (Dr): money coming in, something the shop owns going up, or a cost">Debit</th><th className="r" title="Credit (Cr): money going out, something the shop owes going up, or income">Credit</th></tr></thead>
           <tbody>{rows.map((r) => (
             <Fragment key={r.id}>{r.lines.map((l, i) => (
               <tr key={i} style={i === 0 ? { borderTop: '2px solid var(--line)' } : undefined}>
@@ -541,7 +551,9 @@ export function Opening() {
           <button className="primary big" style={{ marginTop: 8 }} disabled={owed.some((x) => !x.customer_id || n(x.amount) <= 0)} onClick={async () => {
             if (!await ask('Confirm the opening balances? This is done once and cannot be edited.')) return;
             try {
-              await api('/opening', { accounts: o.accounts.map((a) => ({ account_id: a.id, amount: n(amounts[a.id]) })), customers: owed.map((x) => ({ customer_id: x.customer_id, amount: n(x.amount) })) });
+              const pin = await managerPin();
+              if (pin === null) return;
+              await api('/opening', { pin: pin || undefined, accounts: o.accounts.map((a) => ({ account_id: a.id, amount: n(amounts[a.id]) })), customers: owed.map((x) => ({ customer_id: x.customer_id, amount: n(x.amount) })) });
               load();
             } catch (e) { setErr((e as Error).message); }
           }}>Confirm opening balances</button>
