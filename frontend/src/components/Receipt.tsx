@@ -13,19 +13,24 @@ export function ReceiptModal({ sale, refunded = 0, onClose }: { sale: Sale; refu
   }, [onClose]);
   if (!shop) return null;
   const items = sale.lines.reduce((s, l) => s + l.quantity, 0);
+  // The branch's own header, footer and clock where set; else the shop's.
+  const b = sale.branch;
+  const head = { name: b?.receipt_name || shop.name, address: b?.address || shop.address, phone: b?.phone || shop.phone, footer: b?.receipt_footer || shop.receipt_footer };
 
   return (
     <div className="backdrop" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
         <div className="receipt">
-          <div className="c big">{shop.name}</div>
-          <div className="c">{shop.address}</div>
-          <div className="c">Phone: {shop.phone}</div>
+          <div className="c big">{head.name}</div>
+          <div className="c">{head.address}</div>
+          {head.phone && <div className="c">Phone: {head.phone}</div>}
+          {b?.vat_reg && <div className="c">VAT reg: {b.vat_reg}</div>}
           <hr />
-          {pad(sale.invoice_no, new Date(sale.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}
+          {pad(sale.invoice_no, new Date(sale.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', ...(b?.tz ? { timeZone: b.tz } : {}) }))}
           {sale.voided_at && <div className="c big">*** CANCELLED ***</div>}
           {sale.exchange_of && <div className="c">EXCHANGE for {sale.exchange_of}</div>}
           {sale.prepared_by && <div>Served by: {sale.prepared_by}</div>}
+          {sale.till && <div>Counter: {sale.till}</div>}
           {sale.customer && <div>Customer: {sale.customer.name} {sale.customer.phone}</div>}
           <hr />
           <table><tbody>
@@ -64,7 +69,7 @@ export function ReceiptModal({ sale, refunded = 0, onClose }: { sale: Sale; refu
             <hr />
           </>}
           {sale.returned_amount > 0 && <div className="c">Items worth {sale.returned_amount.toFixed(2)} were returned from this bill</div>}
-          <div className="c">{shop.receipt_footer}</div>
+          <div className="c">{head.footer}</div>
         </div>
         <div className="row" style={{ marginTop: 14, justifyContent: 'center' }}>
           <button className="primary" onClick={() => print()}>Print receipt</button>

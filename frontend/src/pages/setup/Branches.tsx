@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../app/api';
 
-type Branch = { id: number; code: string; name: string; address: string; phone: string; is_active: boolean };
+type Branch = { id: number; code: string; name: string; address: string; phone: string; is_active: boolean;
+  receipt_name: string; receipt_footer: string; vat_reg: string; vat_percent: number | null; tz: string | null };
 type Warehouse = { id: number; branch_id: number | null; code: string; name: string; is_active: boolean };
 type Till = { id: number; branch_id: number; warehouse_id: number; code: string; name: string; cash_account: string | null; is_active: boolean };
 type Structure = { branches: Branch[]; warehouses: Warehouse[]; tills: Till[] };
@@ -75,7 +76,9 @@ function Edit({ form, s, onClose, onSaved }: { form: Form; s: Structure; onClose
   const what = { branch: 'branch', warehouse: v.branch_id == null ? 'central warehouse' : 'store', till: 'counter' }[form.kind];
   const save = async () => {
     setErr('');
-    try { onSaved(await api<Structure>(`/${form.kind === 'till' ? 'tills' : form.kind === 'branch' ? 'branches' : 'warehouses'}`, v)); }
+    // Empty VAT rate = the shop's rate, not 0%.
+    const body = form.kind === 'branch' ? { ...v, vat_percent: v.vat_percent === '' || v.vat_percent == null ? null : Number(v.vat_percent), tz: v.tz || null } : v;
+    try { onSaved(await api<Structure>(`/${form.kind === 'till' ? 'tills' : form.kind === 'branch' ? 'branches' : 'warehouses'}`, body)); }
     catch (e) { setErr((e as ApiError).message); }
   };
   const text = (k: string, label: string, extra: Record<string, unknown> = {}) => (
@@ -88,6 +91,14 @@ function Edit({ form, s, onClose, onSaved }: { form: Form; s: Structure; onClose
         <div className="pair">{text('name', 'Name', { autoFocus: true })}{text('code', 'Short code', { maxLength: form.kind === 'warehouse' ? 6 : 4, style: { textTransform: 'uppercase' } })}</div>
         {form.kind === 'branch' && <>
           {text('address', 'Address')}{text('phone', 'Phone')}
+          <details>
+            <summary>Receipt, VAT and time zone for this branch</summary>
+            <p className="muted">Leave empty to use the shop's (Setup → Shop details and Rules).</p>
+            {text('receipt_name', 'Name on receipts', { placeholder: 'Shop name' })}
+            {text('receipt_footer', 'Receipt footer', { placeholder: "Shop's footer" })}
+            <div className="pair">{text('vat_reg', 'VAT registration no.')}{text('vat_percent', 'VAT %', { type: 'number', min: 0, max: 100, step: '0.01', placeholder: "Shop's rate" })}</div>
+            {text('tz', 'Time zone', { placeholder: 'e.g. Asia/Dhaka, Europe/London' })}
+          </details>
           {!v.id && <p className="muted">A new branch gets its own store and Counter 1. The code goes into its bill numbers, for example U → INV-U1-2026-00001.</p>}
         </>}
         {form.kind === 'till' && (

@@ -3,7 +3,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { Express } from 'express';
 import { z } from 'zod';
-import { pool, tx } from '../core/db.js';
+import { pool, tx, validTz } from '../core/db.js';
 import { code, fail, id } from '../core/util.js';
 import { preparedBy, type Db } from '../inventory/stock.js';
 
@@ -76,8 +76,14 @@ export function registerFoundation(app: Express) {
 
   app.post('/api/branches', async (req, res) => {
     const b = z.object({ id: id.optional(), code: code.pipe(z.string().max(4, 'Code: at most 4 letters')), name,
-      address: z.string().trim().max(200).default(''), phone: z.string().trim().max(30).default(''), is_active: z.boolean().default(true) }).parse(req.body);
+      address: z.string().trim().max(200).default(''), phone: z.string().trim().max(30).default(''), is_active: z.boolean().default(true),
+      // Phase 5: own receipt header/footer, VAT registration and rate, time zone. Empty = the shop's.
+      receipt_name: z.string().trim().max(100).default(''), receipt_footer: z.string().trim().max(200).default(''), vat_reg: z.string().trim().max(40).default(''),
+      vat_percent: z.coerce.number().min(0).max(100).nullable().default(null),
+      tz: z.string().trim().max(40).nullable().default(null).refine((t) => !t || validTz(t), 'Not a time zone (e.g. Asia/Dhaka, Europe/London)'),
+    }).parse(req.body);
     await tx(async (c) => {
+      let bid = b.id;
       if (b.id) {
         if (!b.is_active && (await c.query('SELECT 1 FROM tills WHERE branch_id = $1 AND is_active', [b.id])).rowCount) fail(409, 'Close its counters first');
         await c.query('UPDATE branches SET code = $2, name = $3, address = $4, phone = $5, is_active = $6 WHERE id = $1',
@@ -89,7 +95,10 @@ export function registerFoundation(app: Express) {
         const wh = (await c.query('INSERT INTO warehouses (branch_id, code, name) VALUES ($1, $2, $3) RETURNING id',
           [br.id, `${b.code}1`, `${b.name} store`]).catch((e) => unique(e, 'store code'))).rows[0];
         await c.query(`INSERT INTO tills (branch_id, warehouse_id, code, name) VALUES ($1, $2, '1', 'Counter 1')`, [br.id, wh.id]);
+        bid = br.id;
       }
+      await c.query('UPDATE branches SET receipt_name = $2, receipt_footer = $3, vat_reg = $4, vat_percent = $5, tz = $6 WHERE id = $1',
+        [bid, b.receipt_name, b.receipt_footer, b.vat_reg, b.vat_percent, b.tz || null]);
     });
     res.json(await structure());
   });

@@ -22,6 +22,7 @@ export type Sale = {
   credit: number; returned_amount: number; exchange_of: string | null;
   cash_received: number | null; change_due: number | null;
   created_at: string; voided_at: string | null;
+  till?: string | null; branch?: { name: string; receipt_name: string; address: string; phone: string; receipt_footer: string; vat_reg: string; tz: string | null } | null;
   on_credit: number; customer?: { id: number; name: string; phone: string } | null;
   kisti_charge?: number; kisti?: { plan_no: string; months: number; charge: number; imei: string; parts: { n: number; due_date: string; amount: number }[] } | null;
   points_earned?: number; points_used?: number; points_paid?: number; points_balance?: number | null;

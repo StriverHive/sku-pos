@@ -59,7 +59,10 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   })();
   if (b.promo_code && offer.code && !offer.code.ok) fail(400, offer.code.message); // a typed code that can't apply stops the bill, never silently dropped
   const customerId = b.customer_id ?? offer.code?.customer_id ?? null;
-  const { vat_percent: vatPct, expired_sale_rule: rule } = (await c.query('SELECT vat_percent, expired_sale_rule FROM shop_settings')).rows[0];
+  const till = await mustTill(c);
+  // The counter's branch may charge its own VAT rate (Setup → Branches & counters); else the shop's.
+  const { vat_percent: vatPct, expired_sale_rule: rule } = (await c.query(`SELECT COALESCE(b.vat_percent, s.vat_percent)::float AS vat_percent, s.expired_sale_rule
+    FROM shop_settings s, branches b WHERE b.id = $1`, [till.branch_id])).rows[0];
   // Batch-tracked items: is there enough stock that has not expired?
   const need = new Map<number, number>();
   for (const l of priced) need.set(l.u.variant_id, (need.get(l.u.variant_id) ?? 0) + l.base);
@@ -102,7 +105,6 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     if (got < due) fail(400, 'Cash received is less than the amount due');
     change = got - due;
   }
-  const till = await mustTill(c);
   const no = await nextNo(c, await series(c, 'INV', till));
   const s = (await c.query(
     `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit, till_id, branch_id)
@@ -135,7 +137,10 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
 }
 
 const salesSelect = `
-  SELECT s.*, json_agg(json_build_object('sku', v.sku, 'name', p.name, 'options',
+  SELECT s.*, (SELECT json_build_object('name', b.name, 'receipt_name', b.receipt_name, 'address', b.address, 'phone', b.phone,
+      'receipt_footer', b.receipt_footer, 'vat_reg', b.vat_reg, 'tz', b.tz) FROM branches b WHERE b.id = s.branch_id) AS branch,
+    (SELECT name FROM tills t WHERE t.id = s.till_id) AS till,
+    json_agg(json_build_object('sku', v.sku, 'name', p.name, 'options',
            COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
              JOIN attribute_values av ON av.id = vv.attribute_value_id JOIN attributes a ON a.id = vv.attribute_id
              WHERE vv.variant_id = v.id), ''),

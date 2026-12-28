@@ -1693,3 +1693,22 @@ test('branch books: every line has a branch, P&L per branch adds up, Way 2 trans
   assert.ok(rep.find((r: { id: number }) => r.id === uTill.id).bills >= 1);
   assert.equal(await books(), true);
 });
+
+test('branch settings: own receipt header and VAT rate; empty means the shop\'s', async () => {
+  const s = (await call('/structure')).body;
+  const u = s.branches.find((b: { code: string }) => b.code === 'U');
+  const uTill = s.tills.find((t: { branch_id: number; is_active: boolean }) => t.branch_id === u.id && t.is_active);
+  assert.equal((await call('/branches', { ...u, tz: 'Mars/Base' })).status, 400);
+  assert.equal((await call('/branches', { ...u, receipt_name: 'Uttara Superstore', vat_reg: 'BIN-123', vat_percent: 10, tz: 'Asia/Dhaka' })).status, 200);
+  const water = await variant('XS-WTR-MUM-500ML');
+  const sell = async (till: number) => (await fetch(base + '/sales', { method: 'POST', headers: { 'content-type': 'application/json', 'x-till-id': String(till) },
+    body: JSON.stringify({ payment_method: 'Card', lines: [{ variant_unit_id: water.units[0].id, quantity: 1 }] }) })).json();
+  const sale = await sell(uTill.id);
+  assert.equal(sale.vat, Math.round((sale.subtotal - sale.discount) * 10) / 100);
+  assert.equal(sale.branch.receipt_name, 'Uttara Superstore'); assert.equal(sale.branch.vat_reg, 'BIN-123');
+  // Empty again: the shop's rate.
+  assert.equal((await call('/branches', { ...u, vat_percent: null })).status, 200);
+  const shopVat = (await call('/settings')).body.vat_percent;
+  const again = await sell(uTill.id);
+  assert.equal(again.vat, Math.round((again.subtotal - again.discount) * shopVat) / 100);
+});
