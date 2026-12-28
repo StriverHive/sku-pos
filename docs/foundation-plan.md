@@ -25,7 +25,8 @@ Agreed 2026-12-25. Built in phases; each phase is tested and committed on its ow
 2. Stock per warehouse, transfers with priority and tracking, approvals table and rules. ✅
 3. Till per device, cash account and drawer per till, bill numbers per till. ✅
    (browser sends x-till-id, `core/till.ts`; migration 004; returns follow `returns_at`)
-4. Branch tag on documents and journal lines, reports per branch and till, debts between branches (Way 2).
+4. Branch tag on documents and journal lines, reports per branch and till, debts between branches (Way 2). ✅
+   (journal_lines.branch_id, P&L branch filter, Reports → Branches & counters, account 1700 Between branches; migration 005)
 5. Branch settings: receipt header, time zone, VAT per branch.
 
 Later, on this foundation: tax engine per country, languages, offline till with sync, login with users per branch and till.

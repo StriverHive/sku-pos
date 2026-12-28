@@ -5,8 +5,10 @@ import { fail, fmtMoney } from '../core/util.js';
 import { mustTill } from '../core/till.js';
 
 // amount in paisa: + debit, − credit. party marks whose due it is (customer or supplier sub-ledger).
-export type Line = { code?: string; accountId?: number; amount: number; party?: { type: 'customer' | 'supplier'; id: number }; dept?: number | null };
-export type Entry = { docType: string; docId: number; docNo: string; date: string; memo?: string; by?: string; lines: Line[] };
+export type Line = { code?: string; accountId?: number; amount: number; party?: { type: 'customer' | 'supplier'; id: number }; dept?: number | null; branch?: number | null };
+// branch: whose books a line belongs to (null = the company). A line's own branch wins, then a counter's cash
+// account (its counter's branch), then the entry's branch.
+export type Entry = { docType: string; docId: number; docNo: string; date: string; memo?: string; by?: string; branch?: number | null; lines: Line[] };
 
 export const CASH_DRAWER = '1000'; // Counter 1's drawer; every counter has its own (tills.cash_account_id)
 
@@ -60,13 +62,15 @@ async function drawerGuard(c: Db, accountIds: number[]) {
 }
 
 export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: number } = {}) {
-  const merged = new Map<string, { accountId: number; amount: number; party?: Line['party']; dept?: number | null }>();
+  const merged = new Map<string, { accountId: number; amount: number; party?: Line['party']; dept?: number | null; branch: number | null }>();
+  const tillBranch = new Map<number, number>((await c.query('SELECT cash_account_id, branch_id FROM tills')).rows.map((r) => [Number(r.cash_account_id), r.branch_id]));
   for (const l of e.lines) {
     if (!l.amount) continue;
     const aid = l.accountId ?? await accountId(c, l.code!);
-    const key = `${aid}:${l.party?.type ?? ''}:${l.party?.id ?? ''}:${l.dept ?? ''}`;
+    const branch = l.branch !== undefined ? l.branch : tillBranch.get(Number(aid)) ?? e.branch ?? null;
+    const key = `${aid}:${l.party?.type ?? ''}:${l.party?.id ?? ''}:${l.dept ?? ''}:${branch ?? ''}`;
     const m = merged.get(key);
-    if (m) m.amount += l.amount; else merged.set(key, { accountId: aid, amount: l.amount, party: l.party, dept: l.dept ?? null });
+    if (m) m.amount += l.amount; else merged.set(key, { accountId: aid, amount: l.amount, party: l.party, dept: l.dept ?? null, branch });
   }
   const lines = [...merged.values()].filter((l) => l.amount !== 0);
   if (!lines.length) return null;
@@ -91,10 +95,10 @@ export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: num
   const entry = (await c.query(`INSERT INTO journal_entries (entry_date, doc_type, doc_id, doc_no, memo, reverses_id, prepared_by)
     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [e.date, e.docType, e.docId, e.docNo, e.memo ?? '', o.reverses ?? null, e.by ?? ''])).rows[0].id;
   // One statement for all lines, so the balance check also holds outside a transaction.
-  await c.query(`INSERT INTO journal_lines (entry_id, account_id, debit, credit, party_type, party_id, dept_id)
-    SELECT $1, a, d / 100.0, cr / 100.0, pt, pi, dp FROM unnest($2::bigint[], $3::bigint[], $4::bigint[], $5::text[], $6::bigint[], $7::bigint[]) AS t(a, d, cr, pt, pi, dp)`,
+  await c.query(`INSERT INTO journal_lines (entry_id, account_id, debit, credit, party_type, party_id, dept_id, branch_id)
+    SELECT $1, a, d / 100.0, cr / 100.0, pt, pi, dp, br FROM unnest($2::bigint[], $3::bigint[], $4::bigint[], $5::text[], $6::bigint[], $7::bigint[], $8::int[]) AS t(a, d, cr, pt, pi, dp, br)`,
     [entry, lines.map((l) => l.accountId), lines.map((l) => Math.max(l.amount, 0)), lines.map((l) => Math.max(-l.amount, 0)),
-      lines.map((l) => l.party?.type ?? null), lines.map((l) => l.party?.id ?? null), lines.map((l) => l.dept ?? null)]);
+      lines.map((l) => l.party?.type ?? null), lines.map((l) => l.party?.id ?? null), lines.map((l) => l.dept ?? null), lines.map((l) => l.branch)]);
   return entry as number;
 }
 
@@ -103,10 +107,10 @@ export async function reverse(c: Db, docType: string, docId: number, o: { date?:
   const entries = (await c.query(`SELECT e.* FROM journal_entries e WHERE e.doc_type = $1 AND e.doc_id = $2 AND e.reverses_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id) ORDER BY e.id`, [docType, docId])).rows;
   for (const e of entries) {
-    const lines = (await c.query(`SELECT account_id, round((credit - debit) * 100)::bigint AS amount, party_type, party_id, dept_id FROM journal_lines WHERE entry_id = $1`, [e.id])).rows;
+    const lines = (await c.query(`SELECT account_id, round((credit - debit) * 100)::bigint AS amount, party_type, party_id, dept_id, branch_id FROM journal_lines WHERE entry_id = $1`, [e.id])).rows;
     await post(c, { docType, docId, docNo: e.doc_no, date: o.date ?? (await c.query('SELECT current_date::text AS d')).rows[0].d,
       memo: `Cancelled: ${e.memo}`.slice(0, 200), by: o.by,
-      lines: lines.map((l) => ({ accountId: l.account_id, amount: Number(l.amount), party: l.party_type ? { type: l.party_type, id: l.party_id } : undefined, dept: l.dept_id })) },
+      lines: lines.map((l) => ({ accountId: l.account_id, amount: Number(l.amount), party: l.party_type ? { type: l.party_type, id: l.party_id } : undefined, dept: l.dept_id, branch: l.branch_id })) },
     { guard: o.guard, reverses: e.id });
   }
 }

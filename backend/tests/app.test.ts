@@ -1650,3 +1650,46 @@ test('counters: own drawer, cash account and bill numbers; returns follow the re
   } finally { await pool.query(`UPDATE shop_settings SET returns_at = 'any'`); }
   assert.equal((await call('/accounting/check')).body.ok, true);
 });
+
+test('branch books: every line has a branch, P&L per branch adds up, Way 2 transfer is owed between branches', async () => {
+  const s = (await call('/structure')).body;
+  const main = s.warehouses.find((w: { code: string }) => w.code === 'MAIN');
+  const u = s.branches.find((b: { code: string }) => b.code === 'U');
+  const uStore = s.warehouses.find((w: { branch_id: number }) => w.branch_id === u.id);
+  const uTill = s.tills.find((t: { branch_id: number; is_active: boolean }) => t.branch_id === u.id && t.is_active);
+  const water = await variant('XS-WTR-MUM-500ML');
+  const books = async () => (await call('/accounting/check')).body.ok;
+
+  // Way 2: goods sent from Main to Uttara are owed for.
+  await pool.query(`UPDATE shop_settings SET stock_owner = 'branch', approve_transfer_over = NULL`);
+  try {
+    const t = (await call('/stock-transfers', { from_id: main.id, to_id: uStore.id, lines: [{ variant_id: water.id, quantity: 5 }] })).body;
+    assert.equal((await call(`/stock-transfers/${t.id}/send`, {})).status, 204);
+    assert.equal((await call(`/stock-transfers/${t.id}/receive`, { lines: [{ variant_id: water.id, received: 5, damaged: 0 }] })).status, 204);
+    const owed = (await pool.query(`SELECT l.branch_id, sum(l.debit - l.credit)::float AS v FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id
+      WHERE a.code = '1700' GROUP BY 1`)).rows;
+    const of = (b: number) => owed.find((r) => r.branch_id === b)?.v ?? 0;
+    assert.ok(of(main.branch_id) > 0 && Math.abs(of(main.branch_id) + of(u.id)) < 0.005, JSON.stringify(owed)); // Main is owed, Uttara owes, total zero
+  } finally { await pool.query(`UPDATE shop_settings SET stock_owner = 'company'`); }
+
+  // A sale at Uttara's counter lands in Uttara's books.
+  const at = (path: string, body?: unknown) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-till-id': String(uTill.id) }, body: JSON.stringify(body) })
+    .then(async (r) => ({ status: r.status, body: await r.json() }));
+  await at('/drawer/open', { counted: 0 });
+  const sale = await at('/sales', { payment_method: 'Cash', cash_received: 500, lines: [{ variant_unit_id: water.units[0].id, quantity: 1 }] });
+  assert.equal(sale.status, 201, JSON.stringify(sale.body));
+  assert.match(sale.body.invoice_no, /^INV-U1-/);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+    WHERE e.doc_type = 'sale' AND e.doc_id = $1 AND l.branch_id IS DISTINCT FROM $2`, [sale.body.id, u.id])).rows[0].n, 0);
+
+  // P&L: the branches plus the company's own lines make the whole company.
+  const d = sale.body.created_at.slice(0, 10);
+  const pl = async (b?: number) => (await call(`/accounting/pl?from=2020-01-01&to=${d}${b === undefined ? '' : `&branch=${b}`}`)).body.now.net;
+  const parts = (await Promise.all([...s.branches.map((b: { id: number }) => pl(b.id)), pl(0)])).reduce((x: number, y: number) => x + y, 0);
+  assert.ok(Math.abs(parts - await pl()) < 0.01);
+  assert.ok((await pl(u.id)) !== 0);
+
+  const rep = (await call(`/reports/counters?from=${d}&to=${d}`)).body;
+  assert.ok(rep.find((r: { id: number }) => r.id === uTill.id).bills >= 1);
+  assert.equal(await books(), true);
+});

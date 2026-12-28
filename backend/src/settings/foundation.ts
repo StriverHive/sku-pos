@@ -11,7 +11,7 @@ import { preparedBy, type Db } from '../inventory/stock.js';
 export const CHOICES = {
   costing_method: { options: ['average', 'fifo', 'item'], locked: true, ready: ['average'] },
   cost_scope: { options: ['company', 'warehouse'], locked: true, ready: ['company'] },
-  stock_owner: { options: ['company', 'branch'], locked: true, ready: ['company'] },
+  stock_owner: { options: ['company', 'branch'], locked: true, ready: ['company', 'branch'] },
   bill_numbers: { options: ['till', 'branch', 'company'], locked: true, ready: ['till', 'branch', 'company'] },
   buying: { options: ['branch', 'central', 'both'], locked: false, ready: ['branch', 'central', 'both'] },
   returns_at: { options: ['till', 'branch', 'any'], locked: false, ready: ['till', 'branch', 'any'] },

@@ -25,7 +25,7 @@ import { Returns } from '../pages/sales/Returns';
 import { StockHistory } from '../pages/inventory/History';
 import { Expiry } from '../pages/inventory/Batches';
 import { SupplierBills, SupplierReturns, Suppliers } from '../pages/purchasing/Payables';
-import { Accounts, Expenses, Opening, Owner, ProfitLoss } from '../pages/accounts/Money';
+import { Accounts, Expenses, Opening, Owner, ProfitLoss, CounterReport } from '../pages/accounts/Money';
 import { Drawer, DrawerPill, TillPicker } from '../pages/accounts/Drawer';
 import { Customers } from '../pages/sales/Customers';
 import { BalanceSheet } from '../pages/reports/BalanceSheet';
@@ -91,6 +91,7 @@ const NAV: Group[] = [
   { key: 'reports', label: 'Reports', items: [
     { key: 'profit-loss', label: 'Profit & Loss', page: ProfitLoss },
     { key: 'department-profit', label: 'Profit by department', page: DepartmentProfit },
+    { key: 'counter-report', label: 'Branches & counters', page: CounterReport },
     { key: 'customer-report', label: 'Customers', page: CustomerReport },
     { key: 'offer-report', label: 'Offers', page: OfferReport },
     { key: 'vat', label: 'VAT', page: Vat },

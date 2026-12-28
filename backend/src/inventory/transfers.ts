@@ -128,6 +128,14 @@ export function registerTransfers(app: Express) {
         if (g.received) await carry(c, { variantId: Number(l.variant_id), n: g.received, from: transit, to: t.to_id, doc, by, batches: take(left, Number(l.variant_id), g.received) });
         await c.query('UPDATE stock_transfer_lines SET received_qty = $2, damaged_qty = $3 WHERE id = $1', [l.id, g.received, g.damaged]);
       }
+      // Way 2 (each branch owns its stock): goods crossing to another branch are owed for, at what they left at.
+      const way2 = (await c.query(`SELECT s.stock_owner = 'branch' AND f.branch_id IS DISTINCT FROM o.branch_id AS on FROM shop_settings s, warehouses f, warehouses o
+        WHERE f.id = $1 AND o.id = $2`, [t.from_id, t.to_id])).rows[0].on;
+      if (way2) {
+        await c.query(`UPDATE stock_transfers SET value = (SELECT COALESCE(-sum(change * unit_cost), 0) FROM stock_movements
+          WHERE doc_type = 'transfer' AND doc_id = $1 AND reason = 'transfer_out' AND warehouse_id = $2) WHERE id = $1`, [tid, t.from_id]);
+        await postDoc(c, 'stock_transfer', tid, { by });
+      }
       // Broken on the way: one "Damaged" adjustment, at the receiving store, written off in the books.
       const broken = lines.filter((l) => got.get(Number(l.variant_id))!.damaged > 0);
       if (broken.length) {

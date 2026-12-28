@@ -7,7 +7,7 @@ import { pool, tx, shopToday } from '../core/db.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
 import { accountId, balance, customerBalance, moneyAccount } from './engine.js';
-import { mustTill } from '../core/till.js';
+import { currentTill, mustTill } from '../core/till.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';
 import { registerClose } from './close.js';
@@ -180,7 +180,7 @@ export function registerAccounting(app: Express) {
   app.post('/api/expenses', async (req, res) => {
     const b = z.object({
       expense_date: date.optional(), category_id: id, amount: positive, advance: money.default(0),
-      paid_from_id: id.nullish(), payee: text(100), note: text(200), receipt_ref: text(50), dept_id: id.nullish(),
+      paid_from_id: id.nullish(), payee: text(100), note: text(200), receipt_ref: text(50), dept_id: id.nullish(), branch_id: id.nullable().optional(),
     }).parse(req.body);
     if (b.advance > b.amount) fail(400, 'The advance cannot be more than the expense');
     const by = preparedBy(req);
@@ -200,9 +200,10 @@ export function registerAccounting(app: Express) {
         if (from.money_type !== 'bank' && (await balance(c, { accountId: from.id })) < net) fail(400, `${from.name} holds only ${tk(await balance(c, { accountId: from.id }))}`);
       }
       const no = await nextNo(c, 'EXP');
-      const e = (await c.query(`INSERT INTO expenses (exp_no, expense_date, category_id, amount, advance, paid_on_create, paid_account_id, paid_at, payee, note, receipt_ref, prepared_by, dept_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $6 THEN now() END, $8, $9, $10, $11, $12) RETURNING *`,
-        [no, d, b.category_id, b.amount, b.advance, !!b.paid_from_id, b.paid_from_id ?? null, b.payee, b.note, b.receipt_ref, by, b.dept_id ?? null])).rows[0];
+      const e = (await c.query(`INSERT INTO expenses (exp_no, expense_date, category_id, amount, advance, paid_on_create, paid_account_id, paid_at, payee, note, receipt_ref, prepared_by, dept_id, branch_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $6 THEN now() END, $8, $9, $10, $11, $12, $13) RETURNING *`,
+        [no, d, b.category_id, b.amount, b.advance, !!b.paid_from_id, b.paid_from_id ?? null, b.payee, b.note, b.receipt_ref, by, b.dept_id ?? null,
+          b.branch_id !== undefined ? b.branch_id : (await currentTill(c))?.branch_id ?? null])).rows[0];
       await postDoc(c, 'expense', e.id, { by });
       return e;
     });
@@ -493,7 +494,8 @@ export function registerAccounting(app: Express) {
   });
 
   app.get('/api/accounting/pl', async (req, res) => {
-    const q = z.object({ from: date, to: date, prev_from: date.optional(), prev_to: date.optional() }).parse(req.query);
+    // branch: one branch's books; 0 = only the company's own (head office) lines; left out = the whole company.
+    const q = z.object({ from: date, to: date, prev_from: date.optional(), prev_to: date.optional(), branch: z.coerce.number().int().min(0).optional() }).parse(req.query);
     if (q.to < q.from) fail(400, 'The end date is before the start date');
     // Compare with the period given (last month, last year), or else the same number of days just before.
     const span = q.prev_from && q.prev_to ? { pf: q.prev_from, pt: q.prev_to }
@@ -501,7 +503,8 @@ export function registerAccounting(app: Express) {
     const sums = async (from: string, to: string) => (await pool.query(`
       SELECT a.id, a.code, a.name, a.type, sum(l.debit - l.credit) AS net FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
       JOIN ledger_accounts a ON a.id = l.account_id WHERE e.doc_type <> 'year_close' AND e.entry_date BETWEEN $1 AND $2 AND (a.type IN ('income', 'expense') OR (a.code = '2300' AND e.doc_type IN ('sale', 'return')))
-      GROUP BY a.id ORDER BY a.code`, [from, to])).rows as { id: number; code: string; name: string; type: string; net: number }[];
+        AND ($3::int IS NULL OR l.branch_id IS NOT DISTINCT FROM NULLIF($3::int, 0))
+      GROUP BY a.id ORDER BY a.code`, [from, to, q.branch ?? null])).rows as { id: number; code: string; name: string; type: string; net: number }[];
     const build = (rows: Awaited<ReturnType<typeof sums>>) => {
       const v = (code: string) => -(rows.find((r) => r.code === code)?.net ?? 0); // income as a positive number
       const sales = v('4000'), returns = -v('4100'), discounts = -v('4200');
@@ -521,6 +524,21 @@ export function registerAccounting(app: Express) {
         vat: r2(v('2300')) };
     };
     res.json({ from: q.from, to: q.to, prev_from: span.pf, prev_to: span.pt, now: build(await sums(q.from, q.to)), prev: build(await sums(span.pf, span.pt)) });
+  });
+
+  // Sales per branch and counter for a period: bills, takings, returns, and the cash each counter should have taken.
+  app.get('/api/reports/counters', async (req, res) => {
+    const q = z.object({ from: date, to: date }).parse(req.query);
+    res.json((await pool.query(`
+      SELECT t.id, t.name, b.code || t.code AS code, b.id AS branch_id, b.name AS branch,
+        count(s.id) FILTER (WHERE s.voided_at IS NULL)::int AS bills,
+        COALESCE(sum(s.total) FILTER (WHERE s.voided_at IS NULL), 0) AS sales,
+        COALESCE(sum(s.total) FILTER (WHERE s.voided_at IS NULL AND s.payment_method = 'Cash'), 0) AS cash_sales,
+        (SELECT COALESCE(sum(r.amount), 0) FROM returns r WHERE r.till_id = t.id AND r.created_at::date BETWEEN $1 AND $2) AS returns,
+        (SELECT count(*) FROM returns r WHERE r.till_id = t.id AND r.created_at::date BETWEEN $1 AND $2)::int AS return_count
+      FROM tills t JOIN branches b ON b.id = t.branch_id
+      LEFT JOIN sales s ON s.till_id = t.id AND s.created_at::date BETWEEN $1 AND $2
+      GROUP BY t.id, b.id ORDER BY b.id, t.id`, [q.from, q.to])).rows);
   });
 
   // Journal lines behind a P&L line or a document, for the "where does this number come from" view.

@@ -1,7 +1,7 @@
 // Money: today's cash, expenses, accounts, owner's money, profit & loss, opening balances.
 import { ask, askText, tell } from '../../components/Dialog';
 import { monthPeriod, PeriodPicker, type Period } from '../../components/Period';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Cheques, Reconcile } from './Reconcile';
 import { api, ApiError, day, today, tk, type Account, type Customer, type Settings, type Variant, cur } from '../../app/api';
 
@@ -391,10 +391,13 @@ export function ProfitLoss() {
   const [check, setCheck] = useState<Check | null>(null);
   const [detail, setDetail] = useState<{ title: string; code?: string; id?: number } | null>(null);
   const { from, to } = period;
+  const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
+  const [branch, setBranch] = useState(''); // '' = whole company, '0' = head office only
+  useEffect(() => { api<{ branches: { id: number; name: string }[] }>('/structure').then((x) => setBranches(x.branches)).catch(() => {}); }, []);
   useEffect(() => {
     const prev = period.prevFrom ? `&prev_from=${period.prevFrom}&prev_to=${period.prevTo}` : '';
-    api<PL>(`/accounting/pl?from=${from}&to=${to}${prev}`).then(setPl); api<Check>('/accounting/check').then(setCheck);
-  }, [from, to]);
+    api<PL>(`/accounting/pl?from=${from}&to=${to}${prev}${branch ? `&branch=${branch}` : ''}`).then(setPl); api<Check>('/accounting/check').then(setCheck);
+  }, [from, to, branch]);
   if (!pl) return null;
   const a = pl.now, b = pl.prev;
   const pct = (x: number, base: number) => (base ? `${Math.round((x / base) * 1000) / 10}%` : '');
@@ -409,7 +412,14 @@ export function ProfitLoss() {
   return (
     <>
       <div className="spread page-head no-print"><h1>Profit & Loss</h1>
-        <div className="row tight"><PeriodPicker value={period} onChange={setPeriod} /><button onClick={() => print()}>Print</button></div></div>
+        <div className="row tight">
+          {branches.length > 1 && (
+            <select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)}>
+              <option value="">Whole company</option>
+              {branches.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              <option value="0">Head office only</option>
+            </select>)}
+          <PeriodPicker value={period} onChange={setPeriod} /><button onClick={() => print()}>Print</button></div></div>
       <div className="cols report-cols">
       <div className="card">
         <h2>{period.label}</h2>
@@ -543,3 +553,38 @@ export function Opening() {
 
 export type { Settings };
 export { ApiError };
+
+// Reports → Branches & counters: what each counter took in a period.
+type CounterRow = { id: number; name: string; code: string; branch_id: number; branch: string; bills: number; sales: number; cash_sales: number; returns: number; return_count: number };
+export function CounterReport() {
+  const [period, setPeriod] = useState<Period>(monthPeriod(today().slice(0, 7)));
+  const [rows, setRows] = useState<CounterRow[] | null>(null);
+  useEffect(() => { api<CounterRow[]>(`/reports/counters?from=${period.from}&to=${period.to}`).then(setRows); }, [period.from, period.to]);
+  if (!rows) return null;
+  const branches = [...new Map(rows.map((r) => [r.branch_id, r.branch])).entries()];
+  const sum = (rs: CounterRow[], k: 'bills' | 'sales' | 'cash_sales' | 'returns') => rs.reduce((t, r) => t + Number(r[k]), 0);
+  const Line = ({ label, rs, cls = '' }: { label: ReactNode; rs: CounterRow[]; cls?: string }) => (
+    <tr className={cls}><td>{label}</td><td className="r">{sum(rs, 'bills')}</td><td className="r">{tk(sum(rs, 'sales'))}</td>
+      <td className="r">{tk(sum(rs, 'cash_sales'))}</td><td className="r">{tk(sum(rs, 'returns'))}</td><td className="r"><b>{tk(sum(rs, 'sales') - sum(rs, 'returns'))}</b></td></tr>);
+  return (
+    <>
+      <div className="spread page-head no-print"><h1>Branches & counters</h1>
+        <div className="row tight"><PeriodPicker value={period} onChange={setPeriod} /><button onClick={() => print()}>Print</button></div></div>
+      <div className="card">
+        <h2>{period.label}</h2>
+        <table className="ledger pl">
+          <thead><tr><th>Counter</th><th className="r">Bills</th><th className="r">Sales</th><th className="r">Of which cash</th><th className="r">Returns</th><th className="r">Net</th></tr></thead>
+          <tbody>{branches.map(([id, name]) => {
+            const rs = rows.filter((r) => r.branch_id === id);
+            return [
+              ...rs.map((r) => <Line key={r.id} label={<>{r.name} <span className="mono muted">{r.code}</span></>} rs={[r]} />),
+              <Line key={'b' + id} label={<b>{name}</b>} rs={rs} cls="sub" />,
+            ];
+          })}
+          {branches.length > 1 && <Line label={<b>Whole company</b>} rs={rows} cls="sub" />}</tbody>
+        </table>
+        <p className="muted">Profit per branch: Reports → Profit & Loss, then choose the branch.</p>
+      </div>
+    </>
+  );
+}
