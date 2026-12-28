@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { pool, tx, shopToday } from '../core/db.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
-import { accountId, balance, CASH_DRAWER, customerBalance, moneyAccount } from './engine.js';
+import { accountId, balance, customerBalance, moneyAccount } from './engine.js';
+import { mustTill } from '../core/till.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';
 import { registerClose } from './close.js';
@@ -65,8 +66,9 @@ async function makeRecurring() {
 }
 
 async function drawerState(c: Db) {
-  const s = (await c.query('SELECT * FROM drawer_sessions ORDER BY id DESC LIMIT 1')).rows[0] ?? null;
-  const drawer = await accountId(c, CASH_DRAWER);
+  const t = await mustTill(c);
+  const s = (await c.query('SELECT * FROM drawer_sessions WHERE till_id = $1 ORDER BY id DESC LIMIT 1', [t.id])).rows[0] ?? null;
+  const drawer = t.cash_account_id;
   const expected = await balance(c, { accountId: drawer });
   const open = s && !s.closed_at ? s : null;
   // What moved the drawer since it was opened, by kind of document.
@@ -74,7 +76,7 @@ async function drawerState(c: Db) {
     WHERE l.account_id = $1 AND e.id > (SELECT max(id) FROM journal_entries WHERE doc_type = 'drawer_open' AND doc_id = $2) GROUP BY e.doc_type ORDER BY 2 DESC`,
     [drawer, open.id])).rows : [];
   const settings = (await c.query('SELECT drawer_required, cash_short_flag, drawer_float, cash_notes, currency_symbol FROM shop_settings')).rows[0];
-  return { open, last: s, expected: expected / 100, flows, stale: open ? shopToday(new Date(open.opened_at)) !== shopToday() : false, ...settings };
+  return { till: { id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, cash_code: t.cash_code }, open, last: s, expected: expected / 100, flows, stale: open ? shopToday(new Date(open.opened_at)) !== shopToday() : false, ...settings };
 }
 
 export function registerAccounting(app: Express) {
@@ -111,7 +113,7 @@ export function registerAccounting(app: Express) {
     const b = z.object({ name: z.string().trim().min(1).max(60).optional(), is_active: z.boolean().optional() }).parse(req.body);
     const a = (await pool.query('SELECT * FROM ledger_accounts WHERE id = $1', [aid])).rows[0] ?? fail(404, 'Account not found');
     if (b.is_active === false && a.pay_method) fail(409, `${a.name} takes ${a.pay_method} payments at the till and cannot be switched off`);
-    if (b.is_active === false && a.code === CASH_DRAWER) fail(409, 'The cash drawer is always in use');
+    if (b.is_active === false && (await pool.query('SELECT 1 FROM tills WHERE cash_account_id = $1', [a.id])).rowCount) fail(409, 'A counter uses this cash drawer, so it stays in use');
     res.json((await pool.query('UPDATE ledger_accounts SET name = COALESCE($2, name), is_active = COALESCE($3, is_active) WHERE id = $1 RETURNING *',
       [aid, b.name ?? null, b.is_active ?? null])).rows[0]);
   });
@@ -334,21 +336,30 @@ export function registerAccounting(app: Express) {
   app.get('/api/drawer', async (_req, res) => { res.json(await drawerState(pool)); });
 
   app.get('/api/drawer/history', async (_req, res) => {
-    res.json((await pool.query(`SELECT *, counted - expected AS difference FROM drawer_sessions ORDER BY id DESC LIMIT 60`)).rows);
+    res.json((await pool.query(`SELECT d.*, d.counted - d.expected AS difference, t.name AS till FROM drawer_sessions d JOIN tills t ON t.id = d.till_id ORDER BY d.id DESC LIMIT 60`)).rows);
+  });
+
+  // Every counter's drawer at a glance: open or not, and the cash it should hold.
+  app.get('/api/drawers', async (_req, res) => {
+    res.json((await pool.query(`SELECT t.id, t.name, b.code || t.code AS code, b.name AS branch, t.is_active, d.opened_at, d.opened_by, d.cls_no,
+        (SELECT COALESCE(sum(debit - credit), 0) FROM journal_lines WHERE account_id = t.cash_account_id) AS expected
+      FROM tills t JOIN branches b ON b.id = t.branch_id LEFT JOIN drawer_sessions d ON d.till_id = t.id AND d.closed_at IS NULL
+      WHERE t.is_active ORDER BY t.branch_id, t.id`)).rows);
   });
 
   app.post('/api/drawer/open', async (req, res) => {
     const b = z.object({ counted: money, reason: text(200) }).parse(req.body);
     const by = preparedBy(req);
     const out = await tx(async (c) => {
-      await c.query('LOCK TABLE drawer_sessions IN EXCLUSIVE MODE');
-      if ((await c.query('SELECT 1 FROM drawer_sessions WHERE closed_at IS NULL')).rowCount) fail(409, 'The drawer is already open. Close it first');
-      const expected = await balance(c, { accountId: await accountId(c, CASH_DRAWER) });
+      const t = await mustTill(c);
+      await c.query('SELECT 1 FROM tills WHERE id = $1 FOR UPDATE', [t.id]);
+      if ((await c.query('SELECT 1 FROM drawer_sessions WHERE closed_at IS NULL AND till_id = $1', [t.id])).rowCount) fail(409, 'The drawer is already open. Close it first');
+      const expected = await balance(c, { accountId: t.cash_account_id });
       if (cents(b.counted) !== expected && !b.reason)
         fail(409, `The drawer should hold ${tk(expected)} from the last closing. Count again, or give a reason`, { expected: expected / 100, confirm: true });
       const no = await nextNo(c, 'CLS');
-      const s = (await c.query(`INSERT INTO drawer_sessions (cls_no, opened_by, open_expected, open_counted, open_reason) VALUES ($1, $2, $3 / 100.0, $4, $5) RETURNING *`,
-        [no, by, expected, b.counted, b.reason])).rows[0];
+      const s = (await c.query(`INSERT INTO drawer_sessions (cls_no, opened_by, open_expected, open_counted, open_reason, till_id) VALUES ($1, $2, $3 / 100.0, $4, $5, $6) RETURNING *`,
+        [no, by, expected, b.counted, b.reason, t.id])).rows[0];
       await postDoc(c, 'drawer_open', s.id, { by, guard: false });
       return s;
     });
@@ -362,11 +373,12 @@ export function registerAccounting(app: Express) {
     }).parse(req.body);
     const by = preparedBy(req);
     const out = await tx(async (c) => {
-      const s = (await c.query('SELECT * FROM drawer_sessions WHERE closed_at IS NULL FOR UPDATE')).rows[0] ?? fail(409, 'The drawer is not open');
+      const t = await mustTill(c);
+      const s = (await c.query('SELECT * FROM drawer_sessions WHERE closed_at IS NULL AND till_id = $1 FOR UPDATE', [t.id])).rows[0] ?? fail(409, 'The drawer is not open');
       const fromNotes = Object.entries(b.notes).reduce((t, [note, n]) => t + Math.round(Number(note) * 100) * n, 0);
       const counted = b.counted !== undefined ? cents(b.counted) : fromNotes;
       if (b.counted !== undefined && Object.keys(b.notes).length && fromNotes !== counted) fail(400, 'The notes do not add up to the amount counted');
-      const expected = await balance(c, { accountId: await accountId(c, CASH_DRAWER) });
+      const expected = await balance(c, { accountId: t.cash_account_id });
       const diff = counted - expected;
       if (diff < 0 && !b.reason) fail(409, `The drawer is ${tk(-diff)} short. Write what happened`, { expected: expected / 100, short: -diff / 100, confirm: true });
       if (cents(b.left_float) > counted) fail(400, 'You cannot leave more than you counted');

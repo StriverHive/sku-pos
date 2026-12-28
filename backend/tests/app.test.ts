@@ -59,7 +59,7 @@ test('cartons and bottles share one stock counted in bottles', async () => {
   assert.equal(sale.body.total, 624.75);
   assert.equal(sale.body.change_due, 375.25);
   assert.equal(sale.body.lines.length, 2);
-  assert.match(sale.body.invoice_no, /^INV-\d{4}-\d{5}$/);
+  assert.match(sale.body.invoice_no, /^INV-M1-\d{4}-\d{5}$/);
   assert.equal((await call(`/sales/find/${Number(sale.body.invoice_no.slice(-5))}`)).body.id, sale.body.id);
   assert.equal((await variant(coke.sku)).stock_quantity, start + 215);
 
@@ -1606,4 +1606,47 @@ test('stock per store: transfer with batches, broken on arrival, approval limit,
     await pool.query('UPDATE shop_settings SET approve_transfer_over = NULL, approve_adjust_over = NULL');
     void set;
   }
+});
+
+test('counters: own drawer, cash account and bill numbers; returns follow the returns_at choice', async () => {
+  const at = async (till: number, path: string, body?: unknown) => {
+    const r = await fetch(base + path, body === undefined ? { headers: { 'x-till-id': String(till) } }
+      : { method: 'POST', headers: { 'content-type': 'application/json', 'x-till-id': String(till) }, body: JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  const s = (await call('/structure')).body;
+  const main = s.warehouses.find((w: { code: string }) => w.code === 'MAIN');
+  const made = await call('/tills', { branch_id: main.branch_id, warehouse_id: main.id, code: '9', name: 'Counter 9' });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const t2 = (await call('/structure')).body.tills.find((t: { code: string; branch_id: number }) => t.code === '9' && t.branch_id === main.branch_id);
+  assert.ok(t2.cash_account_id, 'a new counter gets its own cash account');
+  assert.match(t2.cash_account, /^Cash M Counter 9/);
+  assert.equal((await at(999, '/drawer')).status, 409); // a closed or unknown counter
+
+  await pool.query('UPDATE shop_settings SET drawer_required = true');
+  const coke = await variant('XS-SFT-COKE-250ML');
+  const sell = () => at(t2.id, '/sales', { payment_method: 'Cash', cash_received: 1000, lines: [{ variant_unit_id: coke.units[0].id, quantity: 1 }] });
+  assert.equal((await sell()).status, 409); // Counter 9's drawer is not open yet
+  assert.equal((await at(t2.id, '/drawer/open', { counted: 0 })).status, 201);
+  const c1Before = (await call('/drawer')).body.expected;
+  const sale = await sell();
+  assert.equal(sale.status, 201, JSON.stringify(sale.body));
+  assert.match(sale.body.invoice_no, /^INV-M9-\d{4}-00001$/);
+  const d2 = (await at(t2.id, '/drawer')).body;
+  assert.equal(d2.till.id, t2.id); assert.equal(d2.expected, sale.body.total);
+  assert.equal((await call('/drawer')).body.expected, c1Before); // Counter 1's cash did not move
+  assert.equal((await call('/drawers')).body.length >= 2, true);
+
+  // Returns: 'till' sends it back to Counter 2; 'any' takes it at Counter 1 and pays from Counter 1's drawer.
+  const ret = { sale_id: sale.body.id, refund_method: 'Cash', reason: 'Changed mind', lines: [{ sale_line_id: sale.body.lines[0].id, quantity: 1, restock: true }] };
+  await pool.query(`UPDATE shop_settings SET returns_at = 'till'`);
+  try {
+    assert.equal((await call('/returns', ret)).status, 409);
+    await pool.query(`UPDATE shop_settings SET returns_at = 'any'`);
+    const r = await call('/returns', ret);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.match(r.body.return.return_no, /^RET-M1-/);
+    assert.equal((await call('/drawer')).body.expected, c1Before - sale.body.total);
+  } finally { await pool.query(`UPDATE shop_settings SET returns_at = 'any'`); }
+  assert.equal((await call('/accounting/check')).body.ok, true);
 });

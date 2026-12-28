@@ -23,7 +23,8 @@ Agreed 2026-12-25. Built in phases; each phase is tested and committed on its ow
 1. Branches, warehouses, tills; move existing data to Main branch / Main store / Counter 1; foundation settings; ✅
    setup wizard; manager PIN.
 2. Stock per warehouse, transfers with priority and tracking, approvals table and rules. ✅
-3. Till per device, cash account and drawer per till, bill numbers per till.
+3. Till per device, cash account and drawer per till, bill numbers per till. ✅
+   (browser sends x-till-id, `core/till.ts`; migration 004; returns follow `returns_at`)
 4. Branch tag on documents and journal lines, reports per branch and till, debts between branches (Way 2).
 5. Branch settings: receipt header, time zone, VAT per branch.
 

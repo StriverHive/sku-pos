@@ -3,6 +3,7 @@ import { variantSelect } from '../catalog/routes.js';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx, shopToday } from '../core/db.js';
+import { currentTill, mustTill, series } from '../core/till.js';
 import { type Db, defaultWarehouse, loadUnits, moveStock, nextNo, preparedBy, reverseDoc } from '../inventory/stock.js';
 import { EXPIRY_SELECT } from '../inventory/batches.js';
 import { checkKisti, kistiBody, saveKisti } from '../customers/kisti.js';
@@ -101,11 +102,12 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     if (got < due) fail(400, 'Cash received is less than the amount due');
     change = got - due;
   }
-  const no = await nextNo(c, 'INV');
+  const till = await mustTill(c);
+  const no = await nextNo(c, await series(c, 'INV', till));
   const s = (await c.query(
-    `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit)
-     VALUES ($9, $10, $1/100.0, $2/100.0, $7/100.0, $3/100.0, $8/100.0, $4, $5/100.0, $6/100.0, $11, $12/100.0) RETURNING *`,
-    [subtotal, discount, total, b.payment_method, b.payment_method === 'Cash' ? cents(b.cash_received ?? 0) : null, change, vat, credit, no, by, customer?.id ?? null, onCredit])).rows[0];
+    `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit, till_id, branch_id)
+     VALUES ($9, $10, $1/100.0, $2/100.0, $7/100.0, $3/100.0, $8/100.0, $4, $5/100.0, $6/100.0, $11, $12/100.0, $13, $14) RETURNING *`,
+    [subtotal, discount, total, b.payment_method, b.payment_method === 'Cash' ? cents(b.cash_received ?? 0) : null, change, vat, credit, no, by, customer?.id ?? null, onCredit, till.id, till.branch_id])).rows[0];
   // Same variant on two lines (bottle + carton) is summed by sequential updates in one transaction.
   for (const [i, l] of priced.entries()) {
     const after = await moveStock(c, { variantId: l.u.variant_id, change: -l.base, reason: 'sale', doc: { type: 'sale', id: s.id, no }, by, expired: expiredMode });
@@ -160,7 +162,9 @@ export function registerSales(app: Express) {
   // Accepts the full number (INV-2026-00123) or just the digits (123 = this year's 123rd bill).
   app.get('/api/sales/find/:no', async (req, res) => {
     const raw = req.params.no.trim().toUpperCase();
-    const digits = /^\d+$/.test(raw) ? `INV-${shopToday().slice(0, 4)}-${raw.padStart(5, '0')}` : raw;
+    // Just the number: this counter's series (INV-M1-2026-00042).
+    const t = await currentTill(pool);
+    const digits = /^\d+$/.test(raw) && t ? `${await series(pool, 'INV', t)}-${shopToday().slice(0, 4)}-${raw.padStart(5, '0')}` : raw;
     const r = (await pool.query('SELECT id FROM sales WHERE invoice_no = $1', [digits])).rows[0] ?? fail(404, `No sale with invoice number ${req.params.no}`);
     res.json(await saleById(r.id));
   });
@@ -190,6 +194,11 @@ export function registerSales(app: Express) {
       // Lock the sale so two returns of the same bill can't both pass the quantity check.
       const sale = (await c.query('SELECT * FROM sales WHERE id = $1 FOR UPDATE', [b.sale_id])).rows[0] ?? fail(404, 'Sale not found');
       if (sale.voided_at) fail(409, 'That sale was cancelled');
+      // Returns at another counter or branch follow the returns_at choice (Setup → Foundation).
+      const till = await mustTill(c);
+      const { returns_at: at } = (await c.query('SELECT returns_at FROM shop_settings')).rows[0];
+      if (at === 'till' && sale.till_id && sale.till_id !== till.id) fail(409, 'This bill was sold at another counter. Take the return there');
+      if (at === 'branch' && sale.branch_id && sale.branch_id !== till.branch_id) fail(409, 'This bill was sold at another branch. Take the return there');
       const sold = new Map<number, { variant_id: number; quantity: number; base_quantity: number; line_total: number; cost_price: number; returned: number; discount: number }>(
         (await c.query(`SELECT l.*, COALESCE((SELECT sum(r.quantity) FROM return_lines r WHERE r.sale_line_id = l.id), 0)::int AS returned
           FROM sale_lines l WHERE l.sale_id = $1`, [b.sale_id])).rows.map((r) => [r.id, r]));
@@ -217,11 +226,11 @@ export function registerSales(app: Express) {
         owed = Math.min(refund, Math.max(0, await customerBalance(c, sale.customer_id)));
         refund -= owed;
       }
-      const no = await nextNo(c, 'RET');
+      const no = await nextNo(c, await series(c, 'RET', till));
       const r = (await c.query(
-        `INSERT INTO returns (return_no, prepared_by, sale_id, exchange_sale_id, amount, refund_amount, refund_method, reason, customer_credit)
-         VALUES ($7, $8, $1, $2, $3/100.0, $4/100.0, $5, $6, $9/100.0) RETURNING *`,
-        [b.sale_id, ex?.sale.id ?? null, amount, refund, b.refund_method, b.reason, no, by, owed])).rows[0];
+        `INSERT INTO returns (return_no, prepared_by, sale_id, exchange_sale_id, amount, refund_amount, refund_method, reason, customer_credit, till_id, branch_id)
+         VALUES ($7, $8, $1, $2, $3/100.0, $4/100.0, $5, $6, $9/100.0, $10, $11) RETURNING *`,
+        [b.sale_id, ex?.sale.id ?? null, amount, refund, b.refund_method, b.reason, no, by, owed, till.id, till.branch_id])).rows[0];
       if (pts.taken || pts.back) Object.assign(r, (await c.query('UPDATE returns SET points_taken = $2, points_back = $3, points_back_paid = $4 / 100.0, point_value = $5 WHERE id = $1 RETURNING *',
         [r.id, pts.taken, pts.back, backPaid, pts.value])).rows[0]);
       for (const l of rows) {
@@ -236,9 +245,9 @@ export function registerSales(app: Express) {
           const n = Math.min(left, p.open);
           left -= n;
           await c.query('UPDATE sale_line_batches SET returned = returned + $3 WHERE sale_line_id = $1 AND batch_id = $2', [l.sale_line_id, p.batch_id, n]);
-          if (l.restock) await moveStock(c, { variantId: l.s.variant_id, change: n, reason: 'return', doc: { type: 'return', id: r.id, no }, unitCost: l.s.cost_price, batchId: p.batch_id, by });
+          if (l.restock) await moveStock(c, { variantId: l.s.variant_id, change: n, reason: 'return', doc: { type: 'return', id: r.id, no }, unitCost: l.s.cost_price, batchId: p.batch_id, warehouseId: till.warehouse_id, by });
         }
-        if (left && l.restock) await moveStock(c, { variantId: l.s.variant_id, change: left, reason: 'return', doc: { type: 'return', id: r.id, no }, unitCost: l.s.cost_price, by });
+        if (left && l.restock) await moveStock(c, { variantId: l.s.variant_id, change: left, reason: 'return', doc: { type: 'return', id: r.id, no }, unitCost: l.s.cost_price, warehouseId: till.warehouse_id, by });
       }
       await postDoc(c, 'return', r.id, { by });
       return { r, exId: ex?.sale.id };

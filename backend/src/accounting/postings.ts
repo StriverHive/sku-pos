@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import type { Db } from '../inventory/stock.js';
 import { cents, fmtMoney } from '../core/util.js';
-import { CASH_DRAWER, methodAccount, payAccount, post, reverse, type Line } from './engine.js';
+import { methodAccount, payAccount, post, reverse, tillCash, type Line } from './engine.js';
 
 type Opts = { guard?: boolean; by?: string };
 const day = (t: string | Date) => (t instanceof Date ? t.toLocaleDateString('en-CA') : String(t).slice(0, 10));
@@ -57,7 +57,7 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     const cost = (await stockByDept(c, 'sale', id, 'sale')).map((x) => ({ d: x.d, w: -x.w }));
     return { no: s.invoice_no, date: s.d, memo: 'Sale', lines: [
       ...perDept('4000', byShare(-cents(s.subtotal), rev)), ...perDept('4200', byShare(cents(s.discount), off.some((x) => x.w > 0) ? off : rev)), { code: '2300', amount: -cents(s.vat) },
-      { accountId: await payAccount(c, s.payment_method), amount: paid },
+      { accountId: await payAccount(c, s.payment_method, s.till_id), amount: paid },
       { code: '1500', amount: cents(s.on_credit) + cents(s.kisti_charge), party: s.customer_id ? cus(s.customer_id) : undefined },
       { code: '4600', amount: -cents(s.kisti_charge) },
       { code: '2900', amount: cents(s.credit) },
@@ -75,7 +75,7 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     const rev = await weights(c, `SELECT dept_of_variant(variant_id) AS d, sum(amount) AS w FROM return_lines WHERE return_id = $1 GROUP BY 1 ORDER BY 1`, [id]);
     return { no: r.return_no, date: r.d, memo: r.reason || 'Customer return', lines: [
       ...perDept('4100', byShare(amount - vat, rev)), { code: '2300', amount: vat },
-      { accountId: await payAccount(c, r.refund_method), amount: -refund },
+      { accountId: await payAccount(c, r.refund_method, r.till_id), amount: -refund },
       { code: '1500', amount: -owed, party: r.customer_id ? cus(r.customer_id) : undefined },
       { code: '2900', amount: -(amount - refund - owed - backPaid) },
       { code: '2500', amount: taken - backOwed }, { code: '5500', amount: backOwed - backPaid - taken },
@@ -186,13 +186,14 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
   async drawer_open(c, id) {
     const s = await row(c, `SELECT *, opened_at::date::text AS d FROM drawer_sessions WHERE id = $1`, id);
     const diff = cents(s.open_counted) - cents(s.open_expected);
-    return { no: s.cls_no, date: s.d, memo: `Drawer opened${s.open_reason ? ': ' + s.open_reason : ''}`, lines: [{ code: CASH_DRAWER, amount: diff }, { code: '5900', amount: -diff }] };
+    return { no: s.cls_no, date: s.d, memo: `Drawer opened${s.open_reason ? ': ' + s.open_reason : ''}`, lines: [{ accountId: await tillCash(c, s.till_id), amount: diff }, { code: '5900', amount: -diff }] };
   },
   async drawer_close(c, id) {
     const s = await row(c, `SELECT *, COALESCE(closed_at, now())::date::text AS d FROM drawer_sessions WHERE id = $1`, id);
     const diff = cents(s.counted) - cents(s.expected);
+    const cash = await tillCash(c, s.till_id);
     return { no: s.cls_no, date: s.d, memo: `Drawer closed${s.reason ? ': ' + s.reason : ''}`, lines: [
-      { code: CASH_DRAWER, amount: diff }, { code: '5900', amount: -diff }, { code: '1010', amount: cents(s.to_safe) }, { code: CASH_DRAWER, amount: -cents(s.to_safe) }] };
+      { accountId: cash, amount: diff }, { code: '5900', amount: -diff }, { code: '1010', amount: cents(s.to_safe) }, { accountId: cash, amount: -cents(s.to_safe) }] };
   },
   async opening(c) {
     const o = await row(c, `SELECT *, confirmed_at::date::text AS d FROM opening_balances WHERE id = $1`, 1);

@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS drawer_sessions (
   closed_by     VARCHAR(60),
   closed_at     TIMESTAMPTZ
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_open_drawer ON drawer_sessions ((closed_at IS NULL)) WHERE closed_at IS NULL;
+-- One open drawer per counter: index one_open_drawer_per_till, database/migrations/004_tills_cash_numbers.sql.
 
 CREATE TABLE IF NOT EXISTS opening_balances (
   id           SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),

@@ -17,9 +17,11 @@ import { registerSettings } from './settings/routes.js';
 import { registerBackups } from './settings/backup.js';
 import { registerFoundation } from './settings/foundation.js';
 import { registerTransfers } from './inventory/transfers.js';
+import { tillMiddleware } from './core/till.js';
 
 export const app = express();
 app.use(express.json());
+app.use(tillMiddleware);
 
 registerPurchasing(app);
 registerPayables(app);

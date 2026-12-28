@@ -1,13 +1,14 @@
 // Money → Cash drawer: open it in the morning, see what should be in it, move cash in or out, close it at night.
 // The till shows the same state in a small pill (DrawerPill) and can open the drawer from there.
 import { useEffect, useState } from 'react';
-import { api, ApiError, cur, day, iso, tk, today } from '../../app/api';
+import { api, ApiError, cur, day, iso, tillId, tk, today } from '../../app/api';
 import { TransferModal } from './Money';
 
 type Session = { id: number; cls_no: string; opened_at: string; opened_by: string; open_expected: number; open_counted: number; open_reason: string;
   expected: number | null; counted: number | null; left_float: number | null; to_safe: number | null; reason: string; closed_by: string | null; closed_at: string | null;
-  difference?: number; notes?: Record<string, number> | null };
-export type DrawerState = { open: Session | null; last: Session | null; expected: number; flows: { doc_type: string; amount: number; n: number }[]; stale: boolean;
+  difference?: number; notes?: Record<string, number> | null; till?: string };
+type Counter = { id: number; name: string; code: string; branch: string; opened_at: string | null; opened_by: string | null; expected: number };
+export type DrawerState = { till: { id: number; name: string; code: string; cash_code: string }; open: Session | null; last: Session | null; expected: number; flows: { doc_type: string; amount: number; n: number }[]; stale: boolean;
   drawer_required: boolean; cash_short_flag: number; drawer_float: number; cash_notes: string; currency_symbol: string };
 
 const FLOW: Record<string, string> = {
@@ -36,7 +37,8 @@ export function Drawer() {
   const [dialog, setDialog] = useState<'open' | 'close' | 'in' | 'out' | 'safe-in' | 'safe-out' | null>(null);
   const [z, setZ] = useState<Session | null>(null);
   const [onlyDiff, setOnlyDiff] = useState(false);
-  const load = () => { api<DrawerState>('/drawer').then(setD); api<Session[]>('/drawer/history').then(setHist); };
+  const [all, setAll] = useState<Counter[]>([]);
+  const load = () => { api<DrawerState>('/drawer').then(setD); api<Session[]>('/drawer/history').then(setHist); api<Counter[]>('/drawers').then(setAll); };
   useEffect(load, []);
   if (!d) return null;
   const o = d.open;
@@ -47,7 +49,7 @@ export function Drawer() {
 
   return (
     <>
-      <h1>Cash drawer</h1>
+      <h1>Cash drawer{all.length > 1 && <span className="muted"> · {d.till.name}</span>}</h1>
       <section className={'card drawer-status ' + (o ? 'is-open' : 'is-closed')} aria-live="polite">
         <span className="dot" aria-hidden="true" />
         <div className="grow">
@@ -61,6 +63,22 @@ export function Drawer() {
         {o ? <button className="primary big-btn" onClick={() => setDialog('close')}>Close drawer</button>
           : <button className="primary big-btn" onClick={() => setDialog('open')}>Open drawer</button>}
       </section>
+      {all.length > 1 && (
+        <div className="card">
+          <h2>All counters</h2>
+          <table className="ledger pl">
+            <thead><tr><th>Counter</th><th>Branch</th><th>Drawer</th><th className="r">Should hold</th></tr></thead>
+            <tbody>{all.map((c) => (
+              <tr key={c.id} className={c.id === d.till.id ? 'sel' : ''}>
+                <td>{c.name} <span className="mono muted">{c.code}</span>{c.id === d.till.id && <span className="muted"> · this computer</span>}</td>
+                <td>{c.branch}</td>
+                <td>{c.opened_at ? <>Open since {time(c.opened_at)}{c.opened_by && <span className="muted"> by {c.opened_by}</span>}</> : <span className="muted">Closed</span>}</td>
+                <td className="r">{tk(Number(c.expected))}</td>
+              </tr>))}</tbody>
+          </table>
+          <p className="muted">To move cash between counters, use Money → Transfers.</p>
+        </div>
+      )}
       {d.stale && o && <div className="err" role="alert">This drawer was opened on {day(o.opened_at)} and never closed. Close it now (count what is in it), then open today's.</div>}
 
       {o && (
@@ -93,7 +111,7 @@ export function Drawer() {
               const diff = Number(s.difference);
               return (
                 <tr key={s.id}>
-                  <td>{day(s.opened_at)}<div className="mono muted">{s.cls_no}</div></td>
+                  <td>{day(s.opened_at)}<div className="mono muted">{s.cls_no}{all.length > 1 && ` · ${s.till}`}</div></td>
                   <td>{time(s.opened_at)}<div className="muted">{s.opened_by}</div></td>
                   <td>{time(s.closed_at!)}<div className="muted">{s.closed_by}</div></td>
                   <td className="r">{tk(Number(s.expected))}</td>
@@ -110,8 +128,8 @@ export function Drawer() {
       {dialog === 'open' && <OpenDrawerDialog d={d} onClose={(done) => { setDialog(null); if (done) load(); }} />}
       {dialog === 'close' && <CloseDrawerDialog d={d} onClose={(s) => { setDialog(null); if (s) { setZ(s); load(); } }} />}
       {(dialog === 'in' || dialog === 'out') && <CashMove dir={dialog} onPick={(x) => setDialog(x)} onClose={() => setDialog(null)} />}
-      {dialog === 'safe-in' && <TransferModal fromCode="1010" toCode="1000" title="Bring cash from the safe" onClose={(done) => { setDialog(null); if (done) load(); }} />}
-      {dialog === 'safe-out' && <TransferModal fromCode="1000" toCode="1010" title="Move cash to the safe or bank" onClose={(done) => { setDialog(null); if (done) load(); }} />}
+      {dialog === 'safe-in' && <TransferModal fromCode="1010" toCode={d.till.cash_code} title="Bring cash from the safe" onClose={(done) => { setDialog(null); if (done) load(); }} />}
+      {dialog === 'safe-out' && <TransferModal fromCode={d.till.cash_code} toCode="1010" title="Move cash to the safe or bank" onClose={(done) => { setDialog(null); if (done) load(); }} />}
       {z && <DayReport s={z} onClose={() => setZ(null)} />}
     </>
   );
@@ -309,5 +327,27 @@ export function DrawerPill() {
           <span className="dot" aria-hidden="true" />Drawer closed · <b>Open</b></button>}
       {opening && <OpenDrawerDialog d={d} onClose={(done) => { setOpening(false); if (done) api<DrawerState>('/drawer').then(setD); }} />}
     </>
+  );
+}
+
+// "This computer is…": which counter this browser sells at. Shown only when the shop has more than one counter.
+export function TillPicker() {
+  const [tills, setTills] = useState<{ id: number; name: string; branch_name: string; is_active: boolean }[]>([]);
+  useEffect(() => {
+    api<{ tills: { id: number; name: string; branch_id: number; is_active: boolean }[]; branches: { id: number; name: string }[] }>('/structure').then((s) => {
+      const open = s.tills.filter((t) => t.is_active).map((t) => ({ ...t, branch_name: s.branches.find((b) => b.id === t.branch_id)?.name ?? '' }));
+      // The counter this computer was set to was closed: forget it, so the first counter takes over.
+      if (tillId.get() && !open.some((t) => String(t.id) === tillId.get())) { tillId.set(''); location.reload(); }
+      setTills(open);
+    }).catch(() => {});
+  }, []);
+  if (tills.length < 2) return null;
+  const many = new Set(tills.map((t) => t.branch_name)).size > 1;
+  return (
+    <label className="row tight">This computer is
+      <select value={tillId.get() || String(tills[0].id)} onChange={(e) => { tillId.set(e.target.value); location.reload(); }}>
+        {tills.map((t) => <option key={t.id} value={t.id}>{many ? `${t.branch_name} · ` : ''}{t.name}</option>)}
+      </select>
+    </label>
   );
 }

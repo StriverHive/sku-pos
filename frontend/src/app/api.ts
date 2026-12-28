@@ -31,6 +31,9 @@ export type Sale = {
 
 // Name typed in the sidebar; the server writes it on every document as "prepared by".
 export const userName = { get: () => localStorage.getItem('pos-user') ?? '', set: (n: string) => localStorage.setItem('pos-user', n) };
+// "This computer is Counter 2": remembered by this browser and sent on every request. Empty = the first counter.
+export const tillId = { get: () => localStorage.getItem('pos-till') ?? '', set: (id: string) => localStorage.setItem('pos-till', id) };
+const who = () => ({ 'x-user-name': encodeURIComponent(userName.get()), ...(tillId.get() ? { 'x-till-id': tillId.get() } : {}) });
 
 // Keeps the server's extra fields (confirm, over, price_check, expired) so a page can ask the user and resend.
 export class ApiError extends Error {
@@ -38,7 +41,7 @@ export class ApiError extends Error {
 }
 
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
-  const headers = { 'x-user-name': encodeURIComponent(userName.get()) };
+  const headers = who();
   const r = await fetch('/api' + path, body === undefined ? { headers }
     : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
@@ -52,7 +55,7 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
 /** One page of a long list, with the full count from the server (X-Total-Count). */
 export async function apiPage<T>(path: string, offset = 0, limit = 100): Promise<{ rows: T[]; total: number }> {
   const sep = path.includes('?') ? '&' : '?';
-  const r = await fetch(`/api${path}${sep}limit=${limit}&offset=${offset}`, { headers: { 'x-user-name': encodeURIComponent(userName.get()) } })
+  const r = await fetch(`/api${path}${sep}limit=${limit}&offset=${offset}`, { headers: who() })
     .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
   if (!r.ok) throw new ApiError((await r.json().catch(() => ({})))?.error ?? `Request failed (${r.status})`, r.status, {});
   return { rows: await r.json(), total: Number(r.headers.get('X-Total-Count') ?? 0) };

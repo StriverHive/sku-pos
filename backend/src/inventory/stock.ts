@@ -1,5 +1,6 @@
 // The only code that changes stock. Every change updates the variant and writes one stock history row.
 import { shopToday } from '../core/db.js';
+import { currentTill } from '../core/till.js';
 import type { Request } from 'express';
 import type pg from 'pg';
 
@@ -56,16 +57,18 @@ export function expiryDate(s: string) {
  *   out: batchId, else first-expiry-first-out by the expired mode.
  *
  * Stock is kept per warehouse (stock_levels, batches.warehouse_id). warehouseId left out: the batch's own warehouse
- * when a batchId is given, else the main counter's warehouse. A batchId from another warehouse means "the same batch
+ * when a batchId is given, else this counter's warehouse. A batchId from another warehouse means "the same batch
  * number here" (a return taken at another branch, a transfer arriving).
  */
 export async function defaultWarehouse(c: Db): Promise<number> {
+  const t = await currentTill(c);
+  if (t) return t.warehouse_id;
   const r = (await c.query(`SELECT COALESCE((SELECT warehouse_id FROM tills WHERE is_active ORDER BY id LIMIT 1),
     (SELECT min(id) FROM warehouses WHERE NOT is_system)) AS id`)).rows[0];
   return r.id;
 }
 
-// The warehouse a document uses: the one chosen (must be open), else the main counter's.
+// The warehouse a document uses: the one chosen (must be open), else this counter's.
 export async function storeOf(c: Db, chosen?: number | null): Promise<number> {
   if (!chosen) return defaultWarehouse(c);
   if (!(await c.query('SELECT 1 FROM warehouses WHERE id = $1 AND is_active AND NOT is_system', [chosen])).rowCount) throw new StockError('Choose an open store');

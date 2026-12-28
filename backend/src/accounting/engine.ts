@@ -2,24 +2,30 @@
 // Other modules never build debits and credits; they call postDoc / voidDoc from ./postings with a document id.
 import type { Db } from '../inventory/stock.js';
 import { fail, fmtMoney } from '../core/util.js';
+import { mustTill } from '../core/till.js';
 
 // amount in paisa: + debit, − credit. party marks whose due it is (customer or supplier sub-ledger).
 export type Line = { code?: string; accountId?: number; amount: number; party?: { type: 'customer' | 'supplier'; id: number }; dept?: number | null };
 export type Entry = { docType: string; docId: number; docNo: string; date: string; memo?: string; by?: string; lines: Line[] };
 
-export const CASH_DRAWER = '1000';
+export const CASH_DRAWER = '1000'; // Counter 1's drawer; every counter has its own (tills.cash_account_id)
+
+// The cash account of a counter: the one given, else this computer's.
+export const tillCash = async (c: Db, tillId?: number | null): Promise<number> => tillId
+  ? (await c.query('SELECT cash_account_id FROM tills WHERE id = $1', [tillId])).rows[0]?.cash_account_id ?? fail(404, 'Counter not found')
+  : (await mustTill(c)).cash_account_id;
 
 export const accountId = async (c: Db, code: string): Promise<number> =>
   (await c.query('SELECT id FROM ledger_accounts WHERE code = $1', [code])).rows[0]?.id ?? fail(500, `Account ${code} is missing`);
 
-// Where till payments of a method land (Cash → drawer, Mobile → bKash, Card → card machine).
-export const payAccount = async (c: Db, method: string): Promise<number> =>
+// Where till payments of a method land (Cash → that counter's drawer, Mobile → bKash, Card → card machine).
+export const payAccount = async (c: Db, method: string, tillId?: number | null): Promise<number> => method === 'Cash' ? tillCash(c, tillId) :
   (await c.query('SELECT id FROM ledger_accounts WHERE pay_method = $1', [method])).rows[0]?.id ?? fail(500, `No account takes ${method} payments`);
 
 // Supplier payment methods: cash from the drawer, bank and cheques from the first bank, mobile from bKash.
 export const methodAccount = async (c: Db, method: string, chosen?: number | null): Promise<number> => {
   if (chosen) return chosen;
-  if (method === 'cash') return accountId(c, CASH_DRAWER);
+  if (method === 'cash') return tillCash(c);
   if (method === 'mobile') return payAccount(c, 'Mobile');
   return (await c.query(`SELECT id FROM ledger_accounts WHERE money_type = 'bank' AND is_active ORDER BY code LIMIT 1`)).rows[0]?.id ?? fail(400, 'Add a bank account first');
 };
@@ -40,13 +46,17 @@ export async function balance(c: Db, o: { accountId: number; party?: { type: str
 export const customerBalance = async (c: Db, customerId: number) =>
   balance(c, { accountId: await accountId(c, '1500'), party: { type: 'customer', id: customerId } });
 
-// Cash may only move through the drawer while today's drawer is open (shop rule, on by default).
-async function drawerGuard(c: Db) {
+// Cash may only move through a counter's drawer while its drawer is open today (shop rule, on by default).
+async function drawerGuard(c: Db, accountIds: number[]) {
   const s = (await c.query('SELECT drawer_required FROM shop_settings')).rows[0];
   if (!s?.drawer_required) return;
-  const open = (await c.query('SELECT opened_at::date = current_date AS today FROM drawer_sessions WHERE closed_at IS NULL')).rows[0];
-  if (!open) fail(409, "The cash drawer is closed. Open the cash drawer first (Money → Cash drawer)");
-  if (!open.today) fail(409, "Yesterday's cash drawer was not closed. Close it first (Money → Cash drawer)");
+  const tills = (await c.query(`SELECT t.name, d.id AS open, d.opened_at::date = current_date AS today, (SELECT count(*) FROM tills WHERE is_active) > 1 AS many
+    FROM tills t LEFT JOIN drawer_sessions d ON d.till_id = t.id AND d.closed_at IS NULL WHERE t.cash_account_id = ANY($1)`, [accountIds])).rows;
+  for (const t of tills) {
+    const which = t.many ? `${t.name}'s cash drawer` : 'The cash drawer';
+    if (!t.open) fail(409, `${which} is closed. Open it first (Money → Cash drawer)`);
+    if (!t.today) fail(409, `${which} from yesterday was not closed. Close it first (Money → Cash drawer)`);
+  }
 }
 
 export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: number } = {}) {
@@ -69,8 +79,7 @@ export async function post(c: Db, e: Entry, o: { guard?: boolean; reverses?: num
       const m = new Date(`${e.date}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
       fail(409, `${m} is closed (books locked to ${lock}). Use today's date, or reopen the month in Setup → Lock past months`);
     }
-    const drawer = await accountId(c, CASH_DRAWER);
-    if (lines.some((l) => l.accountId === drawer)) await drawerGuard(c);
+    await drawerGuard(c, lines.map((l) => l.accountId));
     // Cash, bKash/Nagad and the card machine can't go below zero: you can't hand out notes or send money you don't have. A bank may overdraw.
     for (const l of lines.filter((x) => x.amount < 0)) {
       const a = (await c.query(`SELECT name, money_type FROM ledger_accounts WHERE id = $1`, [l.accountId])).rows[0];

@@ -195,7 +195,9 @@ export function registerFoundation(app: Express) {
       const main = (await c.query(`SELECT b.id AS branch_id, w.id AS warehouse_id FROM branches b JOIN warehouses w ON w.branch_id = b.id
         WHERE b.is_active ORDER BY b.id, w.id LIMIT 1`)).rows[0];
       for (let n = 2; n <= b.counters; n++) {
-        await c.query(`INSERT INTO tills (branch_id, warehouse_id, code, name) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        // Not ON CONFLICT: the insert trigger would already have made a cash account for the skipped row.
+        await c.query(`INSERT INTO tills (branch_id, warehouse_id, code, name) SELECT $1::int, $2::int, $3::text, $4::text
+          WHERE NOT EXISTS (SELECT 1 FROM tills WHERE branch_id = $1 AND (code = $3 OR name = $4))`,
           [main.branch_id, main.warehouse_id, String(n), `Counter ${n}`]);
       }
       if (b.godown !== 'none') {
