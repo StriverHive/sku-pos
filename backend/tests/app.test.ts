@@ -1712,3 +1712,41 @@ test('branch settings: own receipt header and VAT rate; empty means the shop\'s'
   const again = await sell(uTill.id);
   assert.equal(again.vat, Math.round((again.subtotal - again.discount) * shopVat) / 100);
 });
+
+test('hold bill: hold at one counter, recall at another, once only; limit, delete record, other branch refused', async () => {
+  const s = (await call('/structure')).body;
+  const main = s.branches.find((b: { code: string }) => b.code === 'M');
+  const [c1, c2] = s.tills.filter((t: { branch_id: number; is_active: boolean }) => t.branch_id === main.id && t.is_active);
+  const uTill = s.tills.find((t: { branch_id: number; is_active: boolean; code: string }) => t.branch_id !== main.id && t.is_active);
+  const at = async (till: number, path: string, body?: unknown) => {
+    const r = await fetch(base + path, body === undefined ? { headers: { 'x-till-id': String(till) } }
+      : { method: 'POST', headers: { 'content-type': 'application/json', 'x-till-id': String(till) }, body: JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  const water = await variant('XS-WTR-MUM-500ML');
+  const cart = { label: 'Blue shirt man', lines: [{ variant_unit_id: water.units[0].id, quantity: 3 }], total: 60 };
+  const h = await at(c1.id, '/holds', cart);
+  assert.equal(h.status, 201, JSON.stringify(h.body));
+  assert.match(h.body.hold_no, /^H-M-\d{4}-\d{5}$/);
+  assert.ok((await at(c2.id, '/holds?q=blue')).body.some((x: { id: number }) => x.id === h.body.id)); // seen at the other counter
+  assert.equal((await at(uTill.id, '/holds/recall', { hold_no: h.body.hold_no })).status, 409); // not at another branch
+  const r = await at(c2.id, '/holds/recall', { hold_no: h.body.hold_no.toLowerCase() });
+  assert.equal(r.status, 200); assert.deepEqual(r.body.lines, cart.lines);
+  const again = await at(c1.id, '/holds/recall', { id: h.body.id });
+  assert.equal(again.status, 409); assert.match(again.body.error, /Already recalled/);
+
+  // The limit counts open holds in the branch; a deleted hold is kept as a record.
+  await pool.query('UPDATE shop_settings SET hold_limit = 1');
+  try {
+    const one = (await at(c1.id, '/holds', cart)).body;
+    assert.equal((await at(c2.id, '/holds', cart)).status, 409);
+    assert.equal((await at(c2.id, `/holds/${one.id}/delete`, { reason: 'Customer left' })).status, 204);
+    const rec = (await pool.query('SELECT deleted_by, delete_reason FROM held_bills WHERE id = $1', [one.id])).rows[0];
+    assert.equal(rec.delete_reason, 'Customer left');
+    assert.equal((await at(c2.id, '/holds', cart)).status, 201);
+    assert.equal((await at(c2.id, '/holds/clear', {})).body.deleted >= 1, true);
+  } finally { await pool.query('UPDATE shop_settings SET hold_limit = 20'); }
+  const hist = (await call(`/holds/history?from=2020-01-01&to=2099-01-01`)).body;
+  assert.ok(hist.some((x: { id: number; status: string }) => x.id === h.body.id && x.status === 'recalled'));
+  assert.equal(typeof (await at(uTill.id, '/till')).body.vat_percent, 'number');
+});

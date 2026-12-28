@@ -1,4 +1,5 @@
-import { ask } from '../../components/Dialog';
+import { ask, askText } from '../../components/Dialog';
+import { HeldList, HoldSlip, type Hold, type TillInfo } from './Holds';
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -79,12 +80,22 @@ export function Sell() {
     setEx(null);
   };
   const search = useRef<HTMLInputElement>(null);
+  const [till, setTill] = useState<TillInfo | null>(null);
+  const [held, setHeld] = useState(0);
+  const [showHeld, setShowHeld] = useState(false);
+  const [slip, setSlip] = useState<Hold | null>(null);
+  const [note, setNote] = useState("");
+  const countHeld = () => api<Hold[]>("/holds").then((h) => setHeld(h.length)).catch(() => {});
 
   const load = () => apiAll<Variant>("/variants?q=").then(setItems);
   useEffect(() => {
     load();
     api<Category[]>("/categories").then(setCats);
-    api<Settings>("/settings").then((s) => setVatPct(s.vat_percent));
+    // This counter's VAT rate (its branch may have its own) and hold rules.
+    api<TillInfo>("/till").then((t) => { setTill(t); setVatPct(t.vat_percent); }).catch(() => api<Settings>("/settings").then((s) => setVatPct(s.vat_percent)));
+    countHeld();
+    const t = setInterval(countHeld, 20_000);
+    return () => clearInterval(t);
   }, []);
 
   const shown = useMemo(() => {
@@ -122,6 +133,12 @@ export function Sell() {
 
   const scan = async () => {
     if (!q.trim()) return;
+    // A hold slip's barcode: H-M-2026-00007.
+    if (/^H-[A-Z0-9]+-\d{4}-\d{5}$/i.test(q.trim())) {
+      const no = q.trim();
+      setQ("");
+      return recall({ hold_no: no });
+    }
     if (shown.length === 1) {
       add(shown[0], shown[0].units[0].id);
       setQ("");
@@ -243,12 +260,7 @@ export function Sell() {
         s = await api<Sale>("/sales", bill);
         setRefunded(0);
       }
-      setCart([]);
-      setDiscount("");
-      setPromo(""); setPromoIn(""); setOffer(null);
-      setCash("");
-      setMethod("Cash");
-      setCustomer(null);
+      clearBill();
       setReceipt(s);
       load();
     } catch (e) {
@@ -273,12 +285,76 @@ export function Sell() {
     }
   };
 
-  // Keyboard: F2 = search, F9 = pay.
+  const clearBill = () => {
+    setCart([]);
+    setDiscount("");
+    setPromo(""); setPromoIn(""); setOffer(null);
+    setCash("");
+    setMethod("Cash");
+    setCustomer(null);
+    setNote("");
+  };
+
+  // Put this bill aside (F8) and serve the next customer; any counter of the branch can finish it.
+  const hold = async () => {
+    if (!cart.length || ex) return;
+    const label = await askText("Name or note for this bill (optional)", customer?.name ?? "", { ok: "Hold bill", placeholder: "e.g. Blue shirt man" });
+    if (label === null) return;
+    try {
+      const h = await api<Hold>("/holds", {
+        label, customer_id: customer?.id, lines: cart.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty })),
+        discount: manualLocked ? 0 : Number(discount) || 0, promo_code: promo, total,
+      });
+      clearBill();
+      countHeld();
+      if (till?.hold_slip) setSlip({ ...h, till: till.name });
+      else setNote(`Held as ${h.hold_no}${h.label ? ` (${h.label})` : ""}`);
+      search.current?.focus();
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  // Bring a held bill back. Prices and offers are worked out again (today's), and stock is checked now.
+  const recall = async (pick: { id?: number; hold_no?: string }) => {
+    setShowHeld(false);
+    if (cart.length && !(await ask("This bill already has items. Add the held bill to it? (To keep them apart, hold this bill first.)", { ok: "Add to this bill" }))) return;
+    try {
+      const h = await api<Hold>("/holds/recall", pick);
+      const fresh = await apiAll<Variant>("/variants?q=");
+      setItems(fresh);
+      const problems: string[] = [];
+      const next = [...cart];
+      for (const l of h.lines) {
+        const v = fresh.find((x) => x.units.some((u) => u.id === l.variant_unit_id));
+        if (!v) { problems.push("an item that is no longer sold"); continue; }
+        const u = v.units.find((x) => x.id === l.variant_unit_id)!;
+        const used = next.reduce((t, x) => t + (x.v.id === v.id ? x.qty * unitOf(x).quantity : 0), 0);
+        const qty = Math.min(l.quantity, Math.floor((v.stock_quantity - used) / u.quantity));
+        if (qty < l.quantity) problems.push(`${v.product_name} ${v.options}: ${qty ? `only ${qty} left` : "sold out"}`.trim());
+        if (qty < 1) continue;
+        const i = next.findIndex((x) => x.unitId === u.id);
+        if (i < 0) next.push({ v, unitId: u.id, qty }); else next[i] = { ...next[i], qty: next[i].qty + qty };
+      }
+      setCart(next);
+      if (Number(h.discount)) setDiscount(String(h.discount));
+      if (h.promo_code) { setPromo(h.promo_code); setPromoIn(h.promo_code); }
+      if (h.customer_id && !customer) api<Customer[]>("/customers").then((cs) => setCustomer(cs.find((c) => c.id === h.customer_id) ?? null)).catch(() => {});
+      setErr(problems.length ? `Changed since it was held: ${problems.join(", ")}` : "");
+      setNote(`Recalled ${h.hold_no}${h.label ? ` (${h.label})` : ""}. It was ${tk(Number(h.total))} when held; prices are today's.`);
+      countHeld();
+      search.current?.focus();
+    } catch (e) { setErr((e as Error).message); countHeld(); }
+  };
+
+  // Keyboard: F2 = search, F8 = hold, F9 = pay.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "F2") {
         e.preventDefault();
         search.current?.focus();
+      }
+      if (e.key === "F8" && cart.length && !receipt && !slip && till?.hold_enabled !== false) {
+        e.preventDefault();
+        hold();
       }
       if (e.key === "F9" && cart.length && !receipt) {
         e.preventDefault();
@@ -396,12 +472,17 @@ export function Sell() {
         />
         <div className="spread">
           <h2>Current bill</h2>
-          {cart.length > 0 && (
-            <button className="link" onClick={() => setCart([])}>
-              Clear
-            </button>
-          )}
+          <div className="row tight">
+            {held > 0 && <button onClick={() => setShowHeld(true)}>Held ({held})</button>}
+            {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer">Hold (F8)</button>}
+            {cart.length > 0 && (
+              <button className="link" onClick={() => setCart([])}>
+                Clear
+              </button>
+            )}
+          </div>
         </div>
+        {note && <p className="muted" role="status">{note}</p>}
         <div className="lines">
           {cart.length === 0 && (
             <p className="muted">Scan a barcode or tap a product.</p>
@@ -666,6 +747,8 @@ export function Sell() {
         </div>
       </div>
 
+      {showHeld && <HeldList onRecall={(h) => recall({ id: h.id })} onClose={() => setShowHeld(false)} />}
+      {slip && <HoldSlip h={slip} onClose={() => { setSlip(null); search.current?.focus(); }} />}
       {receipt && (
         <ReceiptModal
           sale={receipt}

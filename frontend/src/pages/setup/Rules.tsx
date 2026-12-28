@@ -77,7 +77,7 @@ export function Rules() {
   const ep = (p: Partial<PointSettings>) => { setState(''); setPts({ ...pts, ...p }); };
   const save = async () => {
     setState('saving');
-    try { await api('/settings', shop); await api('/points/settings', pts); await api('/reminders/settings', rem); await api('/kisti/settings', ks); await api('/offers-settings', off); setErr(''); await load(); setState('saved'); }
+    try { await api('/settings', shop); await api('/holds/rules', shop); await api('/points/settings', pts); await api('/reminders/settings', rem); await api('/kisti/settings', ks); await api('/offers-settings', off); setErr(''); await load(); setState('saved'); }
     catch (e) { setErr((e as Error).message); setState(''); }
   };
   const spend = Number(pts.spend) || 0, value = Number(pts.value) || 0;
@@ -208,6 +208,24 @@ export function Rules() {
             <textarea rows={k === 'pay' ? 1 : 3} value={rem.templates[tplLang][k]}
               onChange={(e) => er({ templates: { ...rem.templates, [tplLang]: { ...rem.templates[tplLang], [k]: e.target.value } } })} /></label>)}
         </div>}
+      </Section>
+
+      <Section title="Hold bill" about="A cashier can put a bill aside (F8) while the customer fetches something, serve the next customer, and finish it later at any counter.">
+        <Row label="Allow holding bills" hint={shop.hold_enabled ? 'The till shows Hold (F8) and Held (n).' : 'The till has no Hold button.'} rec={!shop.hold_enabled ? 'On' : undefined}>
+          <Segmented label="Hold bills" value={shop.hold_enabled} options={ONOFF} onChange={(v) => ed({ hold_enabled: v })} /></Row>
+        {shop.hold_enabled && <>
+          <Row label="Recall at" hint={shop.hold_recall === 'branch' ? 'Any counter of the same branch can finish a held bill.' : 'Only the counter that held it.'} rec={shop.hold_recall !== 'branch' ? 'Any counter in the branch' : undefined}>
+            <Segmented label="Recall at" value={shop.hold_recall} options={[['branch', 'Any counter in the branch'], ['till', 'Same counter only']] as const} onChange={(v) => ed({ hold_recall: v })} /></Row>
+          <Row label="Bills on hold at once" hint="Per branch. When it is full, finish or delete one first." rec={shop.hold_limit !== 20 ? '20' : undefined}>
+            <input type="number" className="num" min={1} max={100} value={shop.hold_limit} onChange={(e) => ed({ hold_limit: Number(e.target.value) })} /></Row>
+          <Row label="A held bill lasts" hint={shop.hold_hours ? `It disappears from the till ${shop.hold_hours} hours after it was held.` : 'Until the end of the day.'} rec={shop.hold_hours ? 'End of the day' : undefined}>
+            <Segmented label="Hold lasts" value={shop.hold_hours ? 'hours' : 'day'} options={[['day', 'End of the day'], ['hours', 'Some hours']] as const} onChange={(v) => ed({ hold_hours: v === 'day' ? null : 2 })} />
+            {shop.hold_hours && <input type="number" className="num" min={1} max={72} value={shop.hold_hours} aria-label="Hours" onChange={(e) => ed({ hold_hours: Number(e.target.value) || 1 })} />}</Row>
+          <Row label="Print a hold slip" hint="A slip with a barcode; scan it at any counter to bring the bill back." rec={!shop.hold_slip ? 'On' : undefined}>
+            <Segmented label="Hold slip" value={shop.hold_slip} options={ONOFF} onChange={(v) => ed({ hold_slip: v })} /></Row>
+          <Row label="When the last drawer closes" hint={shop.hold_on_close === 'ask' ? 'Ask whether to delete the bills still on hold.' : 'Delete them by itself (kept in the record).'} rec={shop.hold_on_close !== 'ask' ? 'Ask' : undefined}>
+            <Segmented label="On close" value={shop.hold_on_close} options={[['ask', 'Ask'], ['delete', 'Delete them']] as const} onChange={(v) => ed({ hold_on_close: v })} /></Row>
+        </>}
       </Section>
 
       <p className="muted rules-foot">Batch and expiry tracking is switched on per product, in Products.</p>

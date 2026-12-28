@@ -8,6 +8,7 @@ import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
 import { accountId, balance, customerBalance, moneyAccount } from './engine.js';
 import { currentTill, mustTill } from '../core/till.js';
+import { holdsAtDayEnd } from '../sales/holds.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';
 import { registerClose } from './close.js';
@@ -386,7 +387,8 @@ export function registerAccounting(app: Express) {
       await c.query(`UPDATE drawer_sessions SET expected = $2 / 100.0, counted = $3 / 100.0, notes = $4, left_float = $5, to_safe = ($3 / 100.0) - $5, reason = $6, closed_by = $7 WHERE id = $1`,
         [s.id, expected, counted, JSON.stringify(b.notes), b.left_float, b.reason, by]);
       await postDoc(c, 'drawer_close', s.id, { by });
-      return (await c.query('UPDATE drawer_sessions SET closed_at = now() WHERE id = $1 RETURNING *, counted - expected AS difference', [s.id])).rows[0];
+      const closed = (await c.query('UPDATE drawer_sessions SET closed_at = now() WHERE id = $1 RETURNING *, counted - expected AS difference', [s.id])).rows[0];
+      return { ...closed, holds_waiting: await holdsAtDayEnd(c, t.branch_id, by) };
     });
     res.json(out);
   });

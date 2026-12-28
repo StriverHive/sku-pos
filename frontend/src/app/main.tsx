@@ -27,6 +27,7 @@ import { Expiry } from '../pages/inventory/Batches';
 import { SupplierBills, SupplierReturns, Suppliers } from '../pages/purchasing/Payables';
 import { Accounts, Expenses, Opening, Owner, ProfitLoss, CounterReport } from '../pages/accounts/Money';
 import { Drawer, DrawerPill, TillPicker } from '../pages/accounts/Drawer';
+import { HeldReport } from '../pages/sales/Holds';
 import { Customers } from '../pages/sales/Customers';
 import { BalanceSheet } from '../pages/reports/BalanceSheet';
 import { CashFlow } from '../pages/reports/CashFlow';
@@ -61,6 +62,7 @@ const NAV: Group[] = [
   one('returns', 'Returns & exchanges', Returns),
   { key: 'sales', label: 'Sales', items: [
     { key: 'sales', label: 'Bills', page: Sales },
+    { key: 'held-bills', label: 'Held bills', page: HeldReport },
     { key: 'customers', label: 'Customers', page: Customers },
     { key: 'installments', label: 'Installments', page: KistiPage },
     { key: 'offers', label: 'Offers', page: OffersPage },

@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, cur, day, iso, tillId, tk, today } from '../../app/api';
 import { TransferModal } from './Money';
+import { askClearHolds } from '../sales/Holds';
 
 type Session = { id: number; cls_no: string; opened_at: string; opened_by: string; open_expected: number; open_counted: number; open_reason: string;
   expected: number | null; counted: number | null; left_float: number | null; to_safe: number | null; reason: string; closed_by: string | null; closed_at: string | null;
-  difference?: number; notes?: Record<string, number> | null; till?: string };
+  difference?: number; notes?: Record<string, number> | null; till?: string; holds_waiting?: number };
 type Counter = { id: number; name: string; code: string; branch: string; opened_at: string | null; opened_by: string | null; expected: number };
 export type DrawerState = { till: { id: number; name: string; code: string; cash_code: string }; open: Session | null; last: Session | null; expected: number; flows: { doc_type: string; amount: number; n: number }[]; stale: boolean;
   drawer_required: boolean; cash_short_flag: number; drawer_float: number; cash_notes: string; currency_symbol: string };
@@ -126,7 +127,7 @@ export function Drawer() {
       </div>
 
       {dialog === 'open' && <OpenDrawerDialog d={d} onClose={(done) => { setDialog(null); if (done) load(); }} />}
-      {dialog === 'close' && <CloseDrawerDialog d={d} onClose={(s) => { setDialog(null); if (s) { setZ(s); load(); } }} />}
+      {dialog === 'close' && <CloseDrawerDialog d={d} onClose={(s) => { setDialog(null); if (s) { setZ(s); load(); askClearHolds(s.holds_waiting ?? 0).catch(() => {}); } }} />}
       {(dialog === 'in' || dialog === 'out') && <CashMove dir={dialog} onPick={(x) => setDialog(x)} onClose={() => setDialog(null)} />}
       {dialog === 'safe-in' && <TransferModal fromCode="1010" toCode={d.till.cash_code} title="Bring cash from the safe" onClose={(done) => { setDialog(null); if (done) load(); }} />}
       {dialog === 'safe-out' && <TransferModal fromCode={d.till.cash_code} toCode="1010" title="Move cash to the safe or bank" onClose={(done) => { setDialog(null); if (done) load(); }} />}

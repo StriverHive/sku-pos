@@ -18,6 +18,7 @@ import { registerBackups } from './settings/backup.js';
 import { registerFoundation } from './settings/foundation.js';
 import { registerTransfers } from './inventory/transfers.js';
 import { tillMiddleware } from './core/till.js';
+import { registerHolds } from './sales/holds.js';
 
 export const app = express();
 app.use(express.json());
@@ -31,6 +32,7 @@ registerCustomers(app);
 registerOffers(app);
 registerCatalog(app);
 registerSales(app);
+registerHolds(app);
 registerInventory(app);
 registerSettings(app);
 registerBackups(app);
