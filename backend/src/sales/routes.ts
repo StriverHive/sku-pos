@@ -201,6 +201,7 @@ export function registerSales(app: Express) {
       reason: z.string().trim().max(200).default(''),
       refund_method: z.enum(['Cash', 'Card', 'Mobile']).default('Cash'),
       exchange: saleBody.optional(),
+      approval,                                   // manager PIN for a big refund (Setup → Rules)
     }).parse(req.body);
     const by = preparedBy(req);
     const out = await tx(async (c) => {
@@ -261,6 +262,14 @@ export function registerSales(app: Express) {
           if (l.restock) await moveStock(c, { variantId: l.s.variant_id, change: n, reason: 'return', doc: { type: 'return', id: r.id, no }, unitCost: l.s.cost_price, batchId: p.batch_id, warehouseId: till.warehouse_id, by });
         }
         if (left && l.restock) await moveStock(c, { variantId: l.s.variant_id, change: left, reason: 'return', doc: { type: 'return', id: r.id, no }, unitCost: l.s.cost_price, warehouseId: till.warehouse_id, by });
+      }
+      // Manager approval at the till: money going out of the drawer follows the refund rule; a small refund, or one that
+      // only lowers what the customer owes, is just recorded. An even exchange is free.
+      if (refund > 0 || owed > 0) {
+        const { refund_tk: upTo } = await guardRules(c);
+        await tillGuard(c, { action: 'refund', value: (refund + owed) / 100, by, doc: { type: 'return', id: r.id, no },
+          detail: `${rows.length} item${rows.length > 1 ? 's' : ''} of ${sale.invoice_no}${refund ? `, ${fmtMoney(refund / 100)} ${b.refund_method}` : ''}${owed ? `, ${fmtMoney(owed / 100)} off what is owed` : ''}${b.reason ? ` · ${b.reason}` : ''}`,
+          approval: b.approval ?? b.exchange?.approval, atMost: !refund || (upTo !== null && refund <= cents(upTo)) ? 'record' : undefined });
       }
       await postDoc(c, 'return', r.id, { by });
       return { r, exId: ex?.sale.id };

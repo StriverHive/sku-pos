@@ -1,4 +1,4 @@
-import { ask } from '../../components/Dialog';
+import { ask, withPin } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, exchange, payLabel, returnValue, tk, type Return, type Sale } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
@@ -40,7 +40,9 @@ export function Returns() {
   const refund = async () => {
     setErr('');
     try {
-      const r = await api<{ return: Return }>('/returns', { ...body(), refund_method: method });
+      const done = await withPin((approval) => api<{ return: Return }>('/returns', { ...body(), refund_method: method, approval }));
+      if (!done) return;
+      const r = done.value;
       const full = (await api<Return[]>('/returns')).find((x) => x.id === r.return.id)!;
       setSlip({ r: full, sale: sale! }); setSale(null); setInv(''); loadList();
     } catch (e) { setErr((e as Error).message); }

@@ -7,7 +7,7 @@ export type Hold = { id: number; hold_no: string; label: string; till: string; t
   lines: { variant_unit_id: number; quantity: number }[]; discount: number; promo_code: string; items: number; total: number; held_by: string; held_at: string };
 type GuardMode = 'free' | 'record' | 'pin';
 export type GuardRules = { level: 'off' | 'light' | 'full' | 'custom'; modes: Record<string, GuardMode>; custom: Record<string, GuardMode>;
-  discount_pct: number; discount_tk: number; whole_bill: boolean };
+  discount_pct: number; discount_tk: number; whole_bill: boolean; refund_tk: number | null };
 export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules };
 
 const time = (s: string) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

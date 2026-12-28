@@ -7,7 +7,7 @@ type Row = { id: number; action: string; status: 'approved' | 'recorded' | 'deni
 type Total = { action: string; status: Row['status']; n: number; value: number };
 const ACTION: Record<string, string> = {
   remove_item: 'Item removed', clear_bill: 'Bill cleared', void_sale: 'Sale cancelled', discount: 'Big discount',
-  delete_hold: 'Held bill deleted', credit_over: 'Credit over the limit', expired: 'Expired goods sold',
+  delete_hold: 'Held bill deleted', credit_over: 'Credit over the limit', expired: 'Expired goods sold', refund: 'Refund',
 };
 const STATUS = { approved: 'PIN given', recorded: 'Recorded', denied: 'Wrong PIN' } as const;
 

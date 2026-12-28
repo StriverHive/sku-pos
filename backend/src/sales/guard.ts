@@ -9,27 +9,28 @@ import { type Db, preparedBy } from '../inventory/stock.js';
 import { checkPin } from '../settings/foundation.js';
 import { cents, fail, fmtMoney } from '../core/util.js';
 
-export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired'] as const;
+export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired', 'refund'] as const;
 export type Action = typeof ACTIONS[number];
 type Mode = 'free' | 'record' | 'pin';
 const LEVELS: Record<'off' | 'light' | 'full', Record<Action, Mode>> = {
-  off: { remove_item: 'free', clear_bill: 'free', void_sale: 'free', discount: 'free', delete_hold: 'free', credit_over: 'free', expired: 'free' },
-  light: { remove_item: 'record', clear_bill: 'record', void_sale: 'pin', discount: 'pin', delete_hold: 'record', credit_over: 'free', expired: 'free' },
-  full: { remove_item: 'pin', clear_bill: 'pin', void_sale: 'pin', discount: 'pin', delete_hold: 'pin', credit_over: 'pin', expired: 'pin' },
+  off: { remove_item: 'free', clear_bill: 'free', void_sale: 'free', discount: 'free', delete_hold: 'free', credit_over: 'free', expired: 'free', refund: 'free' },
+  light: { remove_item: 'record', clear_bill: 'record', void_sale: 'pin', discount: 'pin', delete_hold: 'record', credit_over: 'free', expired: 'free', refund: 'record' },
+  full: { remove_item: 'pin', clear_bill: 'pin', void_sale: 'pin', discount: 'pin', delete_hold: 'pin', credit_over: 'pin', expired: 'pin', refund: 'pin' },
 };
 const WHAT: Record<Action, string> = {
   remove_item: 'Remove an item', clear_bill: 'Clear the bill', void_sale: 'Cancel a sale', discount: 'Discount',
-  delete_hold: 'Delete a held bill', credit_over: 'Credit over the limit', expired: 'Sell expired goods',
+  delete_hold: 'Delete a held bill', credit_over: 'Credit over the limit', expired: 'Sell expired goods', refund: 'Refund',
 };
 
 export const approval = z.object({ pin: z.string().max(8), reason: z.string().trim().max(300).default('') }).optional();
 
 /** The mode of every action, and the discount limits, as the till needs them. */
 export async function guardRules(c: Db) {
-  const s = (await c.query('SELECT till_guard, till_guard_custom, till_discount_pct, till_discount_tk, till_guard_whole_bill FROM shop_settings')).rows[0];
+  const s = (await c.query('SELECT till_guard, till_guard_custom, till_discount_pct, till_discount_tk, till_guard_whole_bill, till_refund_tk FROM shop_settings')).rows[0];
   const modes = s.till_guard === 'custom' ? Object.fromEntries(ACTIONS.map((a) => [a, s.till_guard_custom[a] ?? 'free'])) as Record<Action, Mode> : LEVELS[s.till_guard as 'off'];
   return { level: s.till_guard as string, modes, custom: s.till_guard_custom as Partial<Record<Action, Mode>>,
-    discount_pct: Number(s.till_discount_pct), discount_tk: Number(s.till_discount_tk), whole_bill: s.till_guard_whole_bill as boolean };
+    discount_pct: Number(s.till_discount_pct), discount_tk: Number(s.till_discount_tk), whole_bill: s.till_guard_whole_bill as boolean,
+    refund_tk: s.till_refund_tk === null ? null : Number(s.till_refund_tk) };
 }
 
 /** A manual discount is big when it is over the % of the bill or over the amount, whichever comes first. */
@@ -41,8 +42,9 @@ export const bigDiscount = (r: { discount_pct: number; discount_tk: number }, di
  * 409 { approval: true } so the till asks the manager and sends it again; a wrong PIN is kept as denied.
  */
 export async function tillGuard(c: Db, o: { action: Action; value: number; by: string; detail?: string;
-  doc?: { type: string; id: number; no: string }; approval?: z.infer<typeof approval> }) {
-  const mode = (await guardRules(c)).modes[o.action];
+  doc?: { type: string; id: number; no: string }; approval?: z.infer<typeof approval>; atMost?: Mode }) {
+  let mode = (await guardRules(c)).modes[o.action];
+  if (o.atMost === 'record' && mode === 'pin') mode = 'record'; // e.g. a small refund: kept in the report, no PIN
   if (mode === 'free') return;
   const t = await currentTill(c);
   const log = (db: Db, status: string) => db.query(`INSERT INTO approvals (action, doc_type, doc_id, doc_no, value, requested_by, approved_by, reason, status, till_id, branch_id, detail)
@@ -77,11 +79,12 @@ export function registerGuard(app: Express) {
       level: z.enum(['off', 'light', 'full', 'custom']),
       custom: z.object(Object.fromEntries(ACTIONS.map((a) => [a, mode.optional()]))).default({}),
       discount_pct: z.coerce.number().min(0).max(100), discount_tk: z.coerce.number().min(0).max(1e9), whole_bill: z.boolean(),
+      refund_tk: z.coerce.number().min(0).max(1e9).nullable().default(null),
     }).parse(req.body);
     if (b.level !== 'off' && !(await pool.query('SELECT manager_pin IS NOT NULL AS has FROM shop_settings')).rows[0].has)
       fail(409, 'Set a manager PIN first (Setup → Foundation)');
-    await pool.query(`UPDATE shop_settings SET till_guard = $1, till_guard_custom = $2, till_discount_pct = $3, till_discount_tk = $4, till_guard_whole_bill = $5`,
-      [b.level, b.custom, b.discount_pct, b.discount_tk, b.whole_bill]);
+    await pool.query(`UPDATE shop_settings SET till_guard = $1, till_guard_custom = $2, till_discount_pct = $3, till_discount_tk = $4, till_guard_whole_bill = $5, till_refund_tk = $6`,
+      [b.level, b.custom, b.discount_pct, b.discount_tk, b.whole_bill, b.refund_tk]);
     res.json(await guardRules(pool));
   });
 

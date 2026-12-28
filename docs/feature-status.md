@@ -75,7 +75,8 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Refund in cash, mobile or to credit | ✅ | |
 | Points taken back on a return | ✅ | |
 | Return window and where returns are allowed (set in Rules) | ✅ | |
-| Return without a receipt (with supervisor PIN) | ❌ | Next, comes with the supervisor PIN |
+| Manager PIN or record for refunds (over an amount you set) | ✅ | |
+| Return without a receipt | ❌ | Later; would use the same PIN |
 
 ## 3. Customers, credit, installments, loyalty — 80%
 

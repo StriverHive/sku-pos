@@ -1879,3 +1879,24 @@ test('manager approval at the till: off asks nothing; light guards cancel and bi
     await rules('off');
   }
 });
+
+test('manager approval at the till: a refund over the amount needs the PIN, a small one is only recorded', async () => {
+  if (!(await call('/foundation')).body.has_pin) await call('/foundation/pin', { new_pin: '4321' });
+  const water = await variant('XS-WTR-MUM-500ML');
+  const rules = (refund_tk: number | null) => call('/till-guard/rules', { level: 'custom', custom: { refund: 'pin' }, discount_pct: 5, discount_tk: 200, whole_bill: true, refund_tk });
+  const count = async (status: string) => Number((await pool.query(`SELECT count(*) FROM approvals WHERE action = 'refund' AND status = $1`, [status])).rows[0].count);
+  try {
+    const sale = (await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: water.units[0].id, quantity: 2 }] })).body;
+    const back = (approval?: unknown) => call('/returns', { sale_id: sale.id, lines: [{ sale_line_id: sale.lines[0].id, quantity: 1 }], refund_method: 'Card', reason: 'Test', approval });
+    assert.equal((await rules(1000)).status, 200);
+    const rec = await count('recorded');
+    assert.equal((await back()).status, 201); // small: recorded, no PIN
+    assert.equal(await count('recorded'), rec + 1);
+    await rules(null);
+    const asked = await back();
+    assert.equal(asked.status, 409); assert.equal(asked.body.approval, true);
+    assert.equal((await back({ pin: '4321' })).status, 201);
+  } finally {
+    await call('/till-guard/rules', { level: 'off', custom: {}, discount_pct: 5, discount_tk: 200, whole_bill: true, refund_tk: null });
+  }
+});

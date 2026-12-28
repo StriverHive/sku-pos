@@ -249,6 +249,11 @@ export function Rules() {
               <span className="muted">or</span>
               <input type="number" className="num" min={0} value={gd.discount_tk} aria-label="Amount" onChange={(e) => eg({ discount_tk: Number(e.target.value) })} />{cur()}
             </span></Row>
+          <Row label="A refund needs the PIN from" hint={gd.refund_tk === null ? 'Every refund follows its setting above.' : `Refunds up to ${tk(gd.refund_tk)} are only recorded. Refunds to the customer's credit are always only recorded.`}>
+            <span className="row tight">
+              <input type="number" className="num" min={0} placeholder="Any" value={gd.refund_tk ?? ''} aria-label="Refund amount"
+                onChange={(e) => eg({ refund_tk: e.target.value === '' ? null : Number(e.target.value) })} />{cur()}
+            </span></Row>
           <Row label="One PIN covers the bill" hint={gd.whole_bill ? 'After one approval, the rest of that bill needs no PIN.' : 'Every action asks again.'}>
             <Segmented label="Whole bill" value={gd.whole_bill} options={ONOFF} onChange={(v) => eg({ whole_bill: v })} /></Row>
         </>}
@@ -271,8 +276,8 @@ export function Rules() {
 
 const GUARD_HINT = {
   off: 'Nothing is asked and nothing is recorded; the till works as it always has.',
-  light: 'PIN for cancelling a sale and a big discount. Removing items, clearing a bill and deleting a held bill are recorded.',
-  full: 'PIN for every risky action: removing items, clearing a bill, cancelling a sale, a big discount, deleting a held bill, credit over the limit, expired goods.',
+  light: 'PIN for cancelling a sale and a big discount. Removing items, clearing a bill, deleting a held bill and refunds are recorded.',
+  full: 'PIN for every risky action: removing items, clearing a bill, cancelling a sale, a big discount, deleting a held bill, credit over the limit, expired goods, refunds.',
   custom: 'Choose for each action below.',
 } as const;
 const GUARD_ACTIONS = [
@@ -283,4 +288,5 @@ const GUARD_ACTIONS = [
   ['delete_hold', 'Delete a held bill', ''],
   ['credit_over', 'Credit over the limit', 'Only when the credit rule is Warn'],
   ['expired', 'Sell expired goods', 'Only when the expired rule is Warn'],
+  ['refund', 'Return or refund', 'Money paid back to a customer. An even exchange is always free'],
 ] as const;
