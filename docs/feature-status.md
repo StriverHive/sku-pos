@@ -1,0 +1,273 @@
+# SKU POS — feature status
+
+What the system has, what it is missing, and how far each part is. Updated after every piece of work.
+
+**Last updated:** 28 Dec 2026
+
+**Status marks**
+- ✅ **built** — working and tested
+- 🟡 **partly built** — the basics work, something is still missing
+- ❌ **missing** — not built yet
+
+**Labels on missing features**
+- **Next** — worth building soon for a Bangladesh superstore
+- **Later** — needed when going abroad or growing big
+- **Maybe never** — big-chain features (Tesco scale)
+
+The percentages are estimates: how much of what a strong retail ERP has in that area is already built.
+
+## Overall
+
+| Area | Done |
+|---|---|
+| 1. Selling (till) | 70% |
+| 2. Returns and exchanges | 85% |
+| 3. Customers, credit, installments, loyalty | 80% |
+| 4. Offers and pricing | 55% |
+| 5. Products (catalog) | 60% |
+| 6. Stock (inventory) | 70% |
+| 7. Buying (purchasing) | 75% |
+| 8. Money and accounting | 85% |
+| 9. Reports | 70% |
+| 10. Branches, stores, counters | 85% |
+| 11. Setup, rules, backups | 85% |
+| 12. Hardware and payments | 25% |
+| 13. Security, users, fraud control | 20% |
+| 14. Working offline, speed, scale | 10% |
+| 15. International (time, money, tax, language) | 10% |
+| 16. Online selling and apps | 0% |
+| **Whole system** | **about 60%** |
+
+For a single-country superstore (areas 1–11 only), it is **about 75%** done.
+
+---
+
+## 1. Selling (till) — 70%
+
+| Feature | Status | Note |
+|---|---|---|
+| Sell page with search, barcode scan, product tiles, categories | ✅ | |
+| Sell in packs (bottle, carton) | ✅ | |
+| Cash, mobile and card payment, change worked out | ✅ | |
+| Keyboard keys (F8 hold, F9 charge) | ✅ | |
+| Hold bill, recall at any counter, hold slip with barcode | ✅ | |
+| Receipt printing with branch header | ✅ | Test on the real printer |
+| Full-screen till | ✅ | |
+| Promo code and extra discount | ✅ | |
+| Sell on credit or installments | ✅ | |
+| Blocks expired stock | ✅ | Block or warn, set in Rules |
+| Bill numbers per counter | ✅ | |
+| Split payment (part cash, part card) | ❌ | Next |
+| Supervisor PIN at the till (big discount, delete a scanned item, refund without receipt) | ❌ | Next |
+| Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next |
+| Age check flag (cigarettes) | ❌ | Next, small |
+| Shift handover (cashier changes mid-day) | ❌ | Next |
+| Customer display (second screen) | ❌ | Later |
+| Self-checkout, scan as you shop | ❌ | Maybe never |
+
+## 2. Returns and exchanges — 85%
+
+| Feature | Status | Note |
+|---|---|---|
+| Find an old bill and return items | ✅ | |
+| Exchange (return plus new sale) | ✅ | |
+| Restock or don't restock | ✅ | |
+| Refund in cash, mobile or to credit | ✅ | |
+| Points taken back on a return | ✅ | |
+| Return window and where returns are allowed (set in Rules) | ✅ | |
+| Return without a receipt (with supervisor PIN) | ❌ | Next, comes with the supervisor PIN |
+
+## 3. Customers, credit, installments, loyalty — 80%
+
+| Feature | Status | Note |
+|---|---|---|
+| Customer list, phone search, quick add at the till | ✅ | |
+| Credit limit, overdue days | ✅ | |
+| Installments with plans, down payment, NID, guarantor | ✅ | |
+| WhatsApp due reminders (Bangla or English) | ✅ | |
+| Loyalty points: earn, spend, expire, per department | ✅ | |
+| Customer report | ✅ | |
+| Member prices (cheaper price only for members) | ❌ | Later |
+| Personal one-use coupons | ❌ | Later |
+| SMS sending built in | ❌ | Later, WhatsApp text is ready to send by hand |
+
+## 4. Offers and pricing — 55%
+
+| Feature | Status | Note |
+|---|---|---|
+| Offers and promo codes | ✅ | |
+| Selling price change with history | ✅ | |
+| Minimum profit warning when costs go up | ✅ | |
+| Price per branch | ❌ | Later |
+| Price per currency | ❌ | Later, multi-country |
+| Happy hour (time-based offers) | 🟡 | Depends on how offers are set up |
+| Price labels and barcode label printing | ❌ | Next |
+
+## 5. Products (catalog) — 60%
+
+| Feature | Status | Note |
+|---|---|---|
+| Products with variants, attributes, SKU, barcodes | ✅ | |
+| Departments and categories (product structure) | ✅ | |
+| Pack sizes (piece, carton) | ✅ | |
+| Batch and expiry tracking per product | ✅ | |
+| Reorder level | ✅ | |
+| One shared product list for all branches | ✅ | |
+| Size and colour grid (enter a whole shoe size run at once) | ❌ | Next, planned |
+| IMEI and serial numbers for phones | ❌ | Next, planned |
+| Products from a spreadsheet (bulk import) | ❌ | Next |
+| Product photos | ❌ | Later |
+| "Sold at" branches (hide products a branch doesn't sell) | ❌ | Later |
+| Repacking (a 50 kg rice sack becomes 1 kg packs) | ❌ | Next |
+
+## 6. Stock (inventory) — 70%
+
+| Feature | Status | Note |
+|---|---|---|
+| Stock per store or warehouse | ✅ | |
+| Stock count and adjustments with reasons | ✅ | |
+| Transfers between stores (requested → sent → received, with damage) | ✅ | |
+| Expiry list | ✅ | |
+| Stock history (every movement) | ✅ | |
+| Stock value (average cost) | ✅ | |
+| Low stock shown | ✅ | Dashboard and products |
+| Automatic re-order suggestions (make the purchase order for me) | ❌ | Next |
+| Stock reserved for delivery or online orders | ❌ | Later |
+| Bin or shelf locations | ❌ | Later |
+
+## 7. Buying (purchasing) — 75%
+
+| Feature | Status | Note |
+|---|---|---|
+| Purchase orders | ✅ | |
+| Receive deliveries (delivery note), part deliveries, over-delivery rule | ✅ | |
+| Quick purchase (local market) | ✅ | |
+| Supplier bills and payments | ✅ | |
+| Returns to suppliers | ✅ | |
+| Who buys: central or each branch | ✅ | |
+| Supplier price lists and comparison | ❌ | Later |
+| Approval for large purchase orders | 🟡 | The approvals table exists; the screens are not all wired |
+
+## 8. Money and accounting — 85%
+
+| Feature | Status | Note |
+|---|---|---|
+| Double-entry books, done automatically | ✅ | |
+| Cash drawer per counter: open, count, close, shortage | ✅ | |
+| Safe, bank and wallets, moving money between them | ✅ | |
+| Expenses, bills to pay, every-month expenses | ✅ | |
+| Other income, owner in and out, loans | ✅ | |
+| Starting balances | ✅ | |
+| Lock past months, year close (with manager PIN) | ✅ | |
+| VAT report | ✅ | |
+| Between branches (who owes whom, settle) | ✅ | |
+| For your accountant (export) | ✅ | |
+| Bank statement matching | 🟡 | Reconcile exists; no file import |
+| Budgets | ❌ | Later |
+| Fixed assets and depreciation (fridges, AC) | ❌ | Later |
+| Staff salary sheet (payroll) | 🟡 | Salary is paid as an expense; no payroll sheet |
+
+## 9. Reports — 70%
+
+| Feature | Status | Note |
+|---|---|---|
+| Dashboard | ✅ | |
+| Profit and Loss, per branch | ✅ | |
+| Profit by department | ✅ | |
+| Balance sheet, cash flow | ✅ | |
+| Branches and counters report | ✅ | |
+| Held bills report | ✅ | |
+| Best and worst sellers, slow-moving stock | ❌ | Next |
+| Cashier performance | ❌ | Next, needs login |
+| Hourly sales (busy hours) | ❌ | Later |
+| Export any report to Excel | 🟡 | The accountant export only |
+
+## 10. Branches, stores, counters — 85%
+
+| Feature | Status | Note |
+|---|---|---|
+| Many branches, stores and central warehouses | ✅ | |
+| Many counters, each PC picks its counter | ✅ | |
+| Cash, bill numbers and books per counter and branch | ✅ | |
+| Branch receipt name, footer, VAT number, VAT % | ✅ | |
+| Branch owns its stock, or the company does | ✅ | |
+| Full branch time zone | ❌ | Later, multi-country |
+
+## 11. Setup, rules, backups — 85%
+
+| Feature | Status | Note |
+|---|---|---|
+| Setup wizard on first run | ✅ | |
+| Rules page (every rule changeable) | ✅ | |
+| Settings change history | ✅ | |
+| Manager PIN | ✅ | |
+| Daily automatic backup, second copy folder, restore | ✅ | |
+| Database updates (migrations) with a backup first | ✅ | |
+| Cloud backup built in | ❌ | Later; a Google Drive or OneDrive folder works today |
+
+## 12. Hardware and payments — 25%
+
+| Feature | Status | Note |
+|---|---|---|
+| Receipt printer, barcode scanner | ✅ | Test at the shop |
+| Cash drawer kick (drawer opens when printing) | ❌ | Next |
+| Weighing scale | ❌ | Next |
+| Label printer | ❌ | Next |
+| Card machine connected (the amount is sent to the machine) | ❌ | Later |
+| bKash or Nagad connected (automatic check) | ❌ | Later |
+
+## 13. Security, users, fraud control — 20%
+
+| Feature | Status | Note |
+|---|---|---|
+| Manager PIN for risky actions | ✅ | Books and restore only |
+| "Prepared by" name on documents | ✅ | |
+| Backups and restore only from the shop PC | ✅ | |
+| Login and users | ❌ | Planned **last**, as agreed |
+| Roles (cashier, manager, accountant) and permissions per branch | ❌ | With login |
+| Full audit log (who changed what) | ❌ | With login |
+| Supervisor PIN at the till | ❌ | Next |
+
+## 14. Working offline, speed, scale — 10%
+
+| Feature | Status | Note |
+|---|---|---|
+| Runs on the shop PC network | ✅ | |
+| Till keeps selling when the network or server is down, then syncs | ❌ | Next, big work |
+| Branches in different cities syncing to one head office online | ❌ | Later |
+
+## 15. International — 10%
+
+| Feature | Status | Note |
+|---|---|---|
+| Branch time zone on receipts | ✅ | |
+| Foundations ready (branches, per-branch settings) | ✅ | |
+| Time engine (each branch's own day) | ❌ | Later |
+| Many currencies and exchange rates | ❌ | Later |
+| Tax engine (GST, UK VAT, per product tax) | ❌ | Planned |
+| Languages (Bangla, English, others) | ❌ | Later |
+
+## 16. Online selling and apps — 0%
+
+| Feature | Status | Note |
+|---|---|---|
+| Online shop or website orders | ❌ | Later |
+| Home delivery orders | ❌ | Later |
+| Owner's mobile app | ❌ | Later |
+| Customer app or loyalty card on the phone | ❌ | Maybe never |
+
+---
+
+## Suggested next 10, in order
+1. Supervisor PIN at the till
+2. Split payment
+3. Size and colour grid
+4. IMEI and serial numbers
+5. Weighing scale and scale barcodes
+6. Barcode and price label printing
+7. Automatic re-order suggestions
+8. Best sellers and slow stock report
+9. Bulk product import from a spreadsheet
+10. Offline till
+
+After those: login and users, as agreed.
