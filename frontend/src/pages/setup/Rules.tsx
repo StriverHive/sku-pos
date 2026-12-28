@@ -14,12 +14,12 @@ const TPL = [['soon', 'Not due yet'], ['overdue', 'Overdue'], ['late', 'Unpaid 6
 type Opt<T> = readonly (readonly [T, string])[];
 
 // Two or three choices side by side: faster to read and change than a dropdown.
-export function Segmented<T extends string | number | boolean>({ value, options, onChange, label, off }: { value: T; options: Opt<T>; onChange: (v: T) => void; label: string; off?: readonly T[] }) {
+export function Segmented<T extends string | number | boolean>({ value, options, onChange, label, off, tips }: { value: T; options: Opt<T>; onChange: (v: T) => void; label: string; off?: readonly T[]; tips?: Partial<Record<string, string>> }) {
   return (
     <div className="seg" role="radiogroup" aria-label={label}>
       {options.map(([v, l]) => (
         <button type="button" key={String(v)} role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} disabled={off?.includes(v)}
-          title={off?.includes(v) ? 'Comes in a later update' : undefined} onClick={() => onChange(v)}>{l}</button>
+          title={off?.includes(v) ? 'Comes in a later update' : tips?.[String(v)]} onClick={() => onChange(v)}>{l}</button>
       ))}
     </div>
   );
@@ -238,8 +238,8 @@ export function Rules() {
           <Segmented label="Approval" value={gd.level} options={[['off', 'Off'], ['light', 'Light'], ['full', 'Full'], ['custom', 'Custom']] as const}
             onChange={(v) => eg({ level: v, custom: v === 'custom' && !Object.keys(gd.custom).length ? gd.modes : gd.custom })} /></Row>
         {gd.level === 'custom' && GUARD_ACTIONS.map(([a, label, hint]) => (
-          <Row key={a} label={label} hint={hint}>
-            <Segmented label={label} value={gd.custom[a] ?? 'free'} options={[['free', 'Free'], ['record', 'Record only'], ['pin', 'Needs PIN']] as const}
+          <Row key={a} label={label} hint={`${hint ? `${hint}. ` : ''}${MODE_HINT[gd.custom[a] ?? 'free']}`}>
+            <Segmented label={label} value={gd.custom[a] ?? 'free'} options={[['free', 'Free'], ['record', 'Record only'], ['pin', 'Needs PIN']] as const} tips={MODE_HINT}
               onChange={(v) => eg({ custom: { ...gd.custom, [a]: v } })} /></Row>
         ))}
         {gd.level !== 'off' && <>
@@ -279,6 +279,11 @@ const GUARD_HINT = {
   light: 'PIN for cancelling a sale and a big discount. Removing items, clearing a bill, deleting a held bill and refunds are recorded.',
   full: 'PIN for every risky action: removing items, clearing a bill, cancelling a sale, a big discount, deleting a held bill, credit over the limit, expired goods, refunds.',
   custom: 'Choose for each action below.',
+} as const;
+const MODE_HINT = {
+  free: 'Allowed; nothing is asked or recorded.',
+  record: 'Allowed without a PIN; kept in Sales → Approvals at the till.',
+  pin: "Asks the manager's PIN; the approval and any wrong PIN are kept in the report.",
 } as const;
 const GUARD_ACTIONS = [
   ['remove_item', 'Remove an item', 'Taking an item off the bill, or lowering its quantity'],
