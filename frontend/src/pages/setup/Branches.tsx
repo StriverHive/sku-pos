@@ -97,7 +97,10 @@ function Edit({ form, s, onClose, onSaved }: { form: Form; s: Structure; onClose
             {text('receipt_name', 'Name on receipts', { placeholder: 'Shop name' })}
             {text('receipt_footer', 'Receipt footer', { placeholder: "Shop's footer" })}
             <div className="pair">{text('vat_reg', 'VAT registration no.')}{text('vat_percent', 'VAT %', { type: 'number', min: 0, max: 100, step: '0.01', placeholder: "Shop's rate" })}</div>
-            {text('tz', 'Time zone', { placeholder: 'e.g. Asia/Dhaka, Europe/London' })}
+            <label className="stack">Time zone<select value={v.tz ?? ''} onChange={(e) => set('tz', e.target.value)}>
+              <option value="">Shop's time zone</option>
+              {Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}</select></label>
+            <p className="muted">The branch's day follows it: bills, drawer, reports, expiry and month close start at its own midnight.</p>
           </details>
           {!v.id && <p className="muted">A new branch gets its own store and Counter 1. The code goes into its bill numbers, for example U → INV-U1-2026-00001.</p>}
         </>}

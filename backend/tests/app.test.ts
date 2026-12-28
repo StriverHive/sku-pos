@@ -1799,3 +1799,34 @@ test('pending fixes: expense branch, P&L detail per branch, branch revalue and s
   assert.equal((await call('/backups/copy-folder', { dir: 'Z:\\no\\such\\folder' })).status, 400);
   assert.equal((await call('/backups/copy-folder', { dir: '' })).status, 204);
 });
+
+test('branch time zone: a London sale at 11:30 pm counts on London\'s day, in reports and the books', async () => {
+  const { rebuildBooks } = await import('../src/accounting/postings.js');
+  const { request, shopToday } = await import('../src/core/db.js');
+  const s = (await call('/structure')).body;
+  const u = s.branches.find((b: { code: string }) => b.code === 'U');
+  const uTill = s.tills.find((t: { branch_id: number; is_active: boolean }) => t.branch_id === u.id && t.is_active);
+  assert.equal((await call('/branches', { ...u, tz: 'Europe/London' })).status, 200);
+  const water = await variant('XS-WTR-MUM-500ML');
+  const sale = await (await fetch(base + '/sales', { method: 'POST', headers: { 'content-type': 'application/json', 'x-till-id': String(uTill.id) },
+    body: JSON.stringify({ payment_method: 'Card', lines: [{ variant_unit_id: water.units[0].id, quantity: 1 }] }) })).json();
+  const rebuild = async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await rebuildBooks(c); await c.query('COMMIT'); } finally { c.release(); } };
+  const was = (await pool.query('SELECT created_at FROM sales WHERE id = $1', [sale.id])).rows[0].created_at;
+  try {
+    // 23:30 on 15 June in London (summer time) is already 04:30 on the 16th in Dhaka.
+    await pool.query(`UPDATE sales SET created_at = '2026-06-15 23:30 Europe/London' WHERE id = $1`, [sale.id]);
+    await rebuild();
+    const day = (await pool.query(`SELECT branch_day(created_at, branch_id)::text AS d,
+      (SELECT entry_date::text FROM journal_entries WHERE doc_type = 'sale' AND doc_id = $1 AND reverses_id IS NULL ORDER BY id LIMIT 1) AS books
+      FROM sales WHERE id = $1`, [sale.id])).rows[0];
+    assert.deepEqual(day, { d: '2026-06-15', books: '2026-06-15' });
+    // Each request runs on its counter's clock; work outside a request on the shop's.
+    assert.equal(await request.run({ id: null, tz: 'Pacific/Kiritimati' }, async () => (await pool.query(`SELECT current_setting('TimeZone') AS z`)).rows[0].z), 'Pacific/Kiritimati');
+    assert.equal(request.run({ id: null, tz: 'Pacific/Kiritimati' }, () => shopToday(new Date('2026-06-15T12:00:00Z'))), '2026-06-16');
+    assert.equal(shopToday(new Date('2026-06-15T12:00:00Z')), '2026-06-15');
+  } finally {
+    await pool.query('UPDATE sales SET created_at = $2 WHERE id = $1', [sale.id, was]);
+    assert.equal((await call('/branches', { ...u, tz: null })).status, 200);
+    await rebuild();
+  }
+});

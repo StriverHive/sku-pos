@@ -21,7 +21,7 @@ const lastYearClosed = async (c: Db) => (await one(c, `SELECT max(year_end)::tex
 // What stops (blockers) or should be looked at (warnings) before closing up to `to`.
 async function checks(c: Db, to: string) {
   const blockers: string[] = [], warnings: string[] = [];
-  const drawer = await one(c, `SELECT opened_at::date::text AS d FROM drawer_sessions WHERE closed_at IS NULL AND opened_at::date <= $1`, [to]);
+  const drawer = await one(c, `SELECT branch_day(opened_at, (SELECT branch_id FROM tills WHERE id = till_id))::text AS d FROM drawer_sessions WHERE closed_at IS NULL AND branch_day(opened_at, (SELECT branch_id FROM tills WHERE id = till_id)) <= $1`, [to]);
   if (drawer) blockers.push(`The cash drawer opened on ${drawer.d} is still open. Close it in Money → Cash drawer`);
   // Bank, bKash and card accounts with entries up to `to` that were not matched with a statement that far.
   const unmatched = (await c.query(`

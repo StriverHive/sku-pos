@@ -1,15 +1,27 @@
 // Which counter (till) a request comes from. Each computer remembers "This computer is Counter 2" and sends
 // x-till-id; no header means the first open counter. Kept per request so deep code (stock, books) can ask.
-import { AsyncLocalStorage } from 'node:async_hooks';
 import type { NextFunction, Request, Response } from 'express';
 import type { Db } from '../inventory/stock.js';
 import { fail } from './util.js';
+import { pool, request } from './db.js';
 
-const store = new AsyncLocalStorage<{ id: number | null }>();
+const store = request;
+// Time zone per counter (its branch's, if set). Forgotten whenever branches or counters change.
+let zones: Map<number, string | null> | null = null;
+const zoneOfTill = async (id: number | null) => {
+  if (!zones) {
+    const rows = (await pool.query('SELECT t.id, b.tz FROM tills t JOIN branches b ON b.id = t.branch_id WHERE t.is_active ORDER BY t.id')).rows;
+    zones = new Map(rows.map((r) => [r.id, r.tz]));
+    zones.set(0, rows[0]?.tz ?? null); // no header: the first open counter, as currentTill does
+  }
+  return zones.get(id ?? 0) ?? null;
+};
 
-export function tillMiddleware(req: Request, _res: Response, next: NextFunction) {
+export function tillMiddleware(req: Request, res: Response, next: NextFunction) {
   const n = Number(req.get('x-till-id'));
-  store.run({ id: Number.isInteger(n) && n > 0 ? n : null }, next);
+  const id = Number.isInteger(n) && n > 0 ? n : null;
+  if (req.method !== 'GET' && /^\/api\/(branches|tills|foundation|backups)/.test(req.path)) res.on('finish', () => { zones = null; });
+  zoneOfTill(id).catch(() => null).then((tz) => store.run({ id, tz }, next));
 }
 
 export type Till = { id: number; code: string; name: string; branch_id: number; branch_code: string; warehouse_id: number; cash_account_id: number; cash_code: string };

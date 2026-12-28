@@ -12,7 +12,7 @@ import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 const RULES = 'hold_enabled, hold_limit, hold_hours, hold_recall, hold_slip, hold_on_close';
 // Still waiting: not recalled, not deleted, not past its time (end of the day, or hold_hours).
 const OPEN = `h.recalled_at IS NULL AND h.deleted_at IS NULL
-  AND (CASE WHEN s.hold_hours IS NULL THEN h.held_at::date = current_date ELSE h.held_at > now() - make_interval(hours => s.hold_hours) END)`;
+  AND (CASE WHEN s.hold_hours IS NULL THEN branch_day(h.held_at, h.branch_id) = current_date ELSE h.held_at > now() - make_interval(hours => s.hold_hours) END)`;
 // Which open holds this counter may see: its branch, or only its own when the rule says so.
 const MINE = `h.branch_id = $1 AND (s.hold_recall = 'branch' OR h.till_id = $2)`;
 
@@ -39,7 +39,7 @@ export function registerHolds(app: Express) {
   app.get('/api/holds/history', async (req, res) => {
     const q = z.object({ from: date, to: date }).parse(req.query);
     res.json((await pool.query(`${SELECT} LEFT JOIN tills rt ON rt.id = h.recalled_till_id
-      WHERE h.held_at::date BETWEEN $1 AND $2 ORDER BY h.held_at DESC`.replace('SELECT h.*,', `SELECT h.*, rt.name AS recalled_till,
+      WHERE branch_day(h.held_at, h.branch_id) BETWEEN $1 AND $2 ORDER BY h.held_at DESC`.replace('SELECT h.*,', `SELECT h.*, rt.name AS recalled_till,
         CASE WHEN h.recalled_at IS NOT NULL THEN 'recalled' WHEN h.deleted_at IS NOT NULL THEN 'deleted' WHEN ${OPEN} THEN 'open' ELSE 'expired' END AS status,`), [q.from, q.to])).rows);
   });
 

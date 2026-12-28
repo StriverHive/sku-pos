@@ -435,3 +435,11 @@ ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS currency_symbol VARCHAR(8) NO
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS time_zone VARCHAR(60) NOT NULL DEFAULT 'Asia/Dhaka';
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS currency_after BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE shop_settings ADD COLUMN IF NOT EXISTS number_format VARCHAR(10) NOT NULL DEFAULT 'en-US';
+
+-- The day a document belongs to. Here only the shop's clock; migration 009 replaces it with the branch's own clock.
+DO $$ BEGIN
+  IF to_regprocedure('branch_day(timestamptz,int)') IS NULL THEN
+    CREATE FUNCTION branch_day(ts timestamptz, b int) RETURNS date LANGUAGE sql STABLE
+      AS 'SELECT (ts AT TIME ZONE (SELECT time_zone FROM shop_settings LIMIT 1))::date';
+  END IF;
+END $$;

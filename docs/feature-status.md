@@ -29,12 +29,12 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 7. Buying (purchasing) | 75% |
 | 8. Money and accounting | 85% |
 | 9. Reports | 70% |
-| 10. Branches, stores, counters | 85% |
+| 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 85% |
 | 12. Hardware and payments | 25% |
 | 13. Security, users, fraud control | 20% |
 | 14. Working offline, speed, scale | 10% |
-| 15. International (time, money, tax, language) | 10% |
+| 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
 | **Whole system** | **about 60%** |
 
@@ -182,7 +182,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Hourly sales (busy hours) | ❌ | Later |
 | Export any report to Excel | 🟡 | The accountant export only |
 
-## 10. Branches, stores, counters — 85%
+## 10. Branches, stores, counters — 90%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -191,7 +191,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Cash, bill numbers and books per counter and branch | ✅ | |
 | Branch receipt name, footer, VAT number, VAT % | ✅ | |
 | Branch owns its stock, or the company does | ✅ | |
-| Full branch time zone | ❌ | Later, multi-country |
+| Full branch time zone (each branch's own day) | ✅ | |
 
 ## 11. Setup, rules, backups — 85%
 
@@ -236,13 +236,13 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Till keeps selling when the network or server is down, then syncs | ❌ | Next, big work |
 | Branches in different cities syncing to one head office online | ❌ | Later |
 
-## 15. International — 10%
+## 15. International — 25%
 
 | Feature | Status | Note |
 |---|---|---|
 | Branch time zone on receipts | ✅ | |
 | Foundations ready (branches, per-branch settings) | ✅ | |
-| Time engine (each branch's own day) | ❌ | Later |
+| Time engine (each branch's own day) | ✅ | Reports, books, drawer, expiry, holds, bill year |
 | Many currencies and exchange rates | ❌ | Later |
 | Tax engine (GST, UK VAT, per product tax) | ❌ | Planned |
 | Languages (Bangla, English, others) | ❌ | Later |

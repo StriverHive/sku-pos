@@ -538,10 +538,10 @@ export function registerAccounting(app: Express) {
         count(s.id) FILTER (WHERE s.voided_at IS NULL)::int AS bills,
         COALESCE(sum(s.total) FILTER (WHERE s.voided_at IS NULL), 0) AS sales,
         COALESCE(sum(s.total) FILTER (WHERE s.voided_at IS NULL AND s.payment_method = 'Cash'), 0) AS cash_sales,
-        (SELECT COALESCE(sum(r.amount), 0) FROM returns r WHERE r.till_id = t.id AND r.created_at::date BETWEEN $1 AND $2) AS returns,
-        (SELECT count(*) FROM returns r WHERE r.till_id = t.id AND r.created_at::date BETWEEN $1 AND $2)::int AS return_count
+        (SELECT COALESCE(sum(r.amount), 0) FROM returns r WHERE r.till_id = t.id AND branch_day(r.created_at, r.branch_id) BETWEEN $1 AND $2) AS returns,
+        (SELECT count(*) FROM returns r WHERE r.till_id = t.id AND branch_day(r.created_at, r.branch_id) BETWEEN $1 AND $2)::int AS return_count
       FROM tills t JOIN branches b ON b.id = t.branch_id
-      LEFT JOIN sales s ON s.till_id = t.id AND s.created_at::date BETWEEN $1 AND $2
+      LEFT JOIN sales s ON s.till_id = t.id AND branch_day(s.created_at, s.branch_id) BETWEEN $1 AND $2
       GROUP BY t.id, b.id ORDER BY b.id, t.id`, [q.from, q.to])).rows);
   });
 

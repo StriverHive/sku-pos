@@ -13,7 +13,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const PER_CUSTOMER = `
   WITH s AS (
     SELECT s.*, CASE WHEN s.total > 0 THEN (s.total - s.vat) / s.total ELSE 0 END AS exvat
-    FROM sales s WHERE s.voided_at IS NULL AND s.created_at::date BETWEEN $1 AND $2),
+    FROM sales s WHERE s.voided_at IS NULL AND branch_day(s.created_at, s.branch_id) BETWEEN $1 AND $2),
   bill AS (
     SELECT s.id, s.customer_id, s.total, s.created_at,
            (s.subtotal - s.discount) - COALESCE((SELECT sum(l.base_quantity * l.cost_price) FROM sale_lines l WHERE l.sale_id = s.id), 0) AS profit,
@@ -56,7 +56,7 @@ export function registerCustomerReport(app: Express) {
       .sort((a, b) => String(b.first_visit).localeCompare(String(a.first_visit)));
 
     const pts = (await pool.query(`SELECT COALESCE(sum(points_earned * point_value), 0) AS given, COALESCE(sum(points_paid), 0) AS used
-      FROM sales WHERE voided_at IS NULL AND created_at::date BETWEEN $1 AND $2`, [q.from, q.to])).rows[0];
+      FROM sales WHERE voided_at IS NULL AND branch_day(created_at, branch_id) BETWEEN $1 AND $2`, [q.from, q.to])).rows[0];
     const total = sum('spent') + walk.spent;
     res.json({
       summary: {

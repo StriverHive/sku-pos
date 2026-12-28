@@ -47,7 +47,7 @@ const perDept = (code: string, parts: { d: number | null; amount: number }[]): L
 
 const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: string; memo: string; lines: Line[]; branch?: number | null } | null>> = {
   async sale(c, id) {
-    const s = await row(c, `SELECT *, created_at::date::text AS d FROM sales WHERE id = $1`, id);
+    const s = await row(c, `SELECT *, branch_day(created_at, branch_id)::text AS d FROM sales WHERE id = $1`, id);
     const cogs = -(await stockValue(c, 'sale', id, 'sale'));
     const paid = cents(s.total) - cents(s.credit) - cents(s.on_credit) - cents(s.points_paid);
     const earned = Math.round(s.points_earned * Number(s.point_value) * 100);
@@ -65,7 +65,7 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
       ...perDept('5000', exact(cogs, cost)), { code: '1400', amount: -cogs }] };
   },
   async return(c, id) {
-    const r = await row(c, `SELECT r.*, r.created_at::date::text AS d, s.vat, s.total, s.customer_id FROM returns r JOIN sales s ON s.id = r.sale_id WHERE r.id = $1`, id);
+    const r = await row(c, `SELECT r.*, branch_day(r.created_at, r.branch_id)::text AS d, s.vat, s.total, s.customer_id FROM returns r JOIN sales s ON s.id = r.sale_id WHERE r.id = $1`, id);
     const amount = cents(r.amount);
     const vat = r.total > 0 ? Math.round(amount * cents(r.vat) / cents(r.total)) : 0;
     const back = await stockValue(c, 'return', id, 'return');
@@ -82,22 +82,22 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
       { code: '1400', amount: back }, ...perDept('5000', exact(-back, (await stockByDept(c, 'return', id, 'return')).map((x) => ({ d: x.d, w: -x.w }))))] };
   },
   async points_expiry(c, id) {
-    const e = await row(c, `SELECT e.*, e.created_at::date::text AS d, cu.name FROM point_expiries e JOIN customers cu ON cu.id = e.customer_id WHERE e.id = $1`, id);
+    const e = await row(c, `SELECT e.*, branch_day(e.created_at, NULL)::text AS d, cu.name FROM point_expiries e JOIN customers cu ON cu.id = e.customer_id WHERE e.id = $1`, id);
     const v = Math.round(e.points * Number(e.point_value) * 100);
     return { no: `PTX-${e.id}`, date: e.d, memo: `${e.points} points expired: ${e.name}`, lines: [{ code: '2500', amount: v }, { code: '5500', amount: -v }] };
   },
   async points_revalue(c, id) {
-    const r = await row(c, `SELECT *, created_at::date::text AS d FROM point_revalues WHERE id = $1`, id);
+    const r = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM point_revalues WHERE id = $1`, id);
     const v = Math.round(r.points * (Number(r.new_value) - Number(r.old_value)) * 100);
     return { no: `PTR-${r.id}`, date: r.d, memo: `Point value changed from ${fmtMoney(Number(r.old_value))} to ${fmtMoney(Number(r.new_value))}`, lines: [{ code: '5500', amount: v }, { code: '2500', amount: -v }] };
   },
   async receipt(c, id) {
-    const r = await row(c, `SELECT grn_no, created_at::date::text AS d, (SELECT branch_id FROM warehouses WHERE id = warehouse_id) AS branch FROM receipts WHERE id = $1`, id);
+    const r = await row(c, `SELECT grn_no, branch_day(created_at, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id))::text AS d, (SELECT branch_id FROM warehouses WHERE id = warehouse_id) AS branch FROM receipts WHERE id = $1`, id);
     const v = await stockValue(c, 'receipt', id, 'receipt');
     return { no: r.grn_no, date: r.d, memo: 'Goods received', branch: r.branch, lines: [{ code: '1400', amount: v }, { code: '2100', amount: -v }] };
   },
   async supplier_bill(c, id) {
-    const b = await row(c, `SELECT *, created_at::date::text AS d FROM supplier_bills WHERE id = $1`, id);
+    const b = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM supplier_bills WHERE id = $1`, id);
     let grn = b.grn_value === null ? null : cents(b.grn_value);
     if (grn === null) { // first posting: remember what its deliveries were booked at (the link is dropped if the bill is cancelled)
       grn = 0;
@@ -110,23 +110,23 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
       { code: '2000', amount: -cents(b.amount), party: sup(b.supplier_id) }] };
   },
   async supplier_payment(c, id) {
-    const p = await row(c, `SELECT *, created_at::date::text AS d FROM supplier_payments WHERE id = $1`, id);
+    const p = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM supplier_payments WHERE id = $1`, id);
     return { no: p.pay_no, date: p.d, memo: 'Paid to supplier', lines: [
       { code: '2000', amount: cents(p.amount), party: sup(p.supplier_id) }, { accountId: await methodAccount(c, p.method, p.account_id), amount: -cents(p.amount) }] };
   },
   async supplier_refund(c, id) {
-    const p = await row(c, `SELECT *, created_at::date::text AS d FROM supplier_refunds WHERE id = $1`, id);
+    const p = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM supplier_refunds WHERE id = $1`, id);
     return { no: p.rf_no, date: p.d, memo: 'Refund from supplier', lines: [
       { accountId: await methodAccount(c, p.method, p.account_id), amount: cents(p.amount) }, { code: '2000', amount: -cents(p.amount), party: sup(p.supplier_id) }] };
   },
   async supplier_return(c, id) {
-    const d = await row(c, `SELECT *, created_at::date::text AS d, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id) AS branch FROM supplier_returns WHERE id = $1`, id);
+    const d = await row(c, `SELECT *, branch_day(created_at, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id))::text AS d, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id) AS branch FROM supplier_returns WHERE id = $1`, id);
     const out = -(await stockValue(c, 'supplier_return', id, 'supplier_return'));
     return { no: d.dn_no, date: d.d, memo: `Returned to supplier: ${d.reason}`, branch: d.branch, lines: [
       { code: '2000', amount: cents(d.amount), party: sup(d.supplier_id) }, { code: '1400', amount: -out }, { code: '5150', amount: out - cents(d.amount) }] };
   },
   async adjustment(c, id) {
-    const a = await row(c, `SELECT *, created_at::date::text AS d, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id) AS branch FROM adjustments WHERE id = $1`, id);
+    const a = await row(c, `SELECT *, branch_day(created_at, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id))::text AS d, (SELECT branch_id FROM warehouses w WHERE w.id = warehouse_id) AS branch FROM adjustments WHERE id = $1`, id);
     const v = await stockValue(c, 'adjustment', id, 'adjustment');
     // Goods taken home are the owner's drawings, not a loss of the shop.
     const own = a.reason === 'Own use / sample';
@@ -141,50 +141,50 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
       e.paid_on_create ? { accountId: e.paid_account_id, amount: -net } : { code: '2200', amount: -net }] };
   },
   async expense_pay(c, id) {
-    const e = await row(c, `SELECT *, paid_at::date::text AS d FROM expenses WHERE id = $1`, id);
+    const e = await row(c, `SELECT *, branch_day(paid_at, branch_id)::text AS d FROM expenses WHERE id = $1`, id);
     const net = cents(e.amount) - cents(e.advance);
     return { no: e.exp_no, date: e.d, memo: `Paid: ${e.payee || 'expense'}`, branch: e.branch_id, lines: [{ code: '2200', amount: net }, { accountId: e.paid_account_id, amount: -net }] };
   },
   async customer_receipt(c, id) {
-    const r = await row(c, `SELECT *, created_at::date::text AS d FROM customer_receipts WHERE id = $1`, id);
+    const r = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM customer_receipts WHERE id = $1`, id);
     return { no: r.rcv_no, date: r.d, memo: 'Payment from customer', lines: [
       { accountId: r.account_id, amount: cents(r.amount) }, { code: '1500', amount: -cents(r.amount), party: cus(r.customer_id) }] };
   },
   // A write-off is an expense (bad debt); a credit note is money off the sale, like a discount given later.
   async customer_adjustment(c, id) {
-    const a = await row(c, `SELECT *, created_at::date::text AS d FROM customer_adjustments WHERE id = $1`, id);
+    const a = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM customer_adjustments WHERE id = $1`, id);
     return { no: a.adj_no, date: a.d, memo: `${a.kind === 'writeoff' ? 'Written off' : 'Credit note'}: ${a.reason}`.slice(0, 200), lines: [
       { code: a.kind === 'writeoff' ? '5300' : '4200', amount: cents(a.amount) }, { code: '1500', amount: -cents(a.amount), party: cus(a.customer_id) }] };
   },
   async loan_move(c, id) {
-    const m = await row(c, `SELECT m.*, m.created_at::date::text AS d, l.lender FROM loan_moves m JOIN loans l ON l.id = m.loan_id WHERE m.id = $1`, id);
+    const m = await row(c, `SELECT m.*, branch_day(m.created_at, NULL)::text AS d, l.lender FROM loan_moves m JOIN loans l ON l.id = m.loan_id WHERE m.id = $1`, id);
     const p = cents(m.principal), i = cents(m.interest);
     return m.kind === 'in'
       ? { no: m.move_no, date: m.d, memo: `Loan from ${m.lender}`, lines: [{ accountId: m.account_id, amount: p }, { code: '2400', amount: -p }] }
       : { no: m.move_no, date: m.d, memo: `Loan repaid to ${m.lender}`, lines: [{ code: '2400', amount: p }, { code: '5400', amount: i }, { accountId: m.account_id, amount: -(p + i) }] };
   },
   async other_income(c, id) {
-    const x = await row(c, `SELECT *, created_at::date::text AS d FROM other_income WHERE id = $1`, id);
+    const x = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM other_income WHERE id = $1`, id);
     return { no: x.inc_no, date: x.d, memo: x.payer || x.note || 'Other income', lines: [{ accountId: x.account_id, amount: cents(x.amount) }, { accountId: x.category_id, amount: -cents(x.amount) }] };
   },
   async transfer(c, id) {
-    const t = await row(c, `SELECT *, created_at::date::text AS d FROM transfers WHERE id = $1`, id);
+    const t = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM transfers WHERE id = $1`, id);
     return { no: t.trf_no, date: t.d, memo: t.note || 'Transfer', lines: [
       { accountId: t.to_id, amount: cents(t.amount) - cents(t.fee) }, { code: '5200', amount: cents(t.fee) }, { accountId: t.from_id, amount: -cents(t.amount) }] };
   },
   async vat_payment(c, id) {
-    const p = await row(c, `SELECT *, created_at::date::text AS d FROM vat_payments WHERE id = $1`, id);
+    const p = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM vat_payments WHERE id = $1`, id);
     return { no: p.pay_no, date: p.d, memo: `VAT paid for ${String(p.period instanceof Date ? p.period.toLocaleDateString('en-CA') : p.period).slice(0, 7)}${p.challan ? ` · ref ${p.challan}` : ''}`,
       lines: [{ code: '2300', amount: cents(p.amount) }, { accountId: p.account_id, amount: -cents(p.amount) }] };
   },
   async owner(c, id) {
-    const o = await row(c, `SELECT *, created_at::date::text AS d FROM owner_entries WHERE id = $1`, id);
+    const o = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM owner_entries WHERE id = $1`, id);
     const a = cents(o.amount);
     return { no: o.own_no, date: o.d, memo: o.note || (o.kind === 'in' ? 'Owner put money in' : 'Owner took money out'),
       lines: o.kind === 'in' ? [{ accountId: o.account_id, amount: a }, { code: '3000', amount: -a }] : [{ code: '3100', amount: a }, { accountId: o.account_id, amount: -a }] };
   },
   async branch_entry(c, id) {
-    const e = await row(c, `SELECT *, created_at::date::text AS d FROM branch_entries WHERE id = $1`, id);
+    const e = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM branch_entries WHERE id = $1`, id);
     if (e.kind === 'revalue') return { no: e.entry_no, date: e.d, memo: e.note, lines: (e.lines as { branch_id: number | null; code: string; amount: number }[])
       .map((l) => ({ code: l.code, amount: l.amount, branch: l.branch_id })) };
     const a = cents(e.amount);
@@ -194,7 +194,7 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
   },
   // Way 2: the receiving branch owes the sending branch for the goods (1700); stock value moves between their books.
   async stock_transfer(c, id) {
-    const t = await row(c, `SELECT x.trf_no, x.value, COALESCE(x.received_at, now())::date::text AS d, f.branch_id AS f, o.branch_id AS t FROM stock_transfers x
+    const t = await row(c, `SELECT x.trf_no, x.value, branch_day(COALESCE(x.received_at, now()), o.branch_id)::text AS d, f.branch_id AS f, o.branch_id AS t FROM stock_transfers x
       JOIN warehouses f ON f.id = x.from_id JOIN warehouses o ON o.id = x.to_id WHERE x.id = $1`, id);
     if (t.value === null) return null;
     const v = cents(t.value);
@@ -202,19 +202,19 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
       { code: '1400', amount: v, branch: t.t }, { code: '1700', amount: -v, branch: t.t }, { code: '1700', amount: v, branch: t.f }, { code: '1400', amount: -v, branch: t.f }] };
   },
   async drawer_open(c, id) {
-    const s = await row(c, `SELECT *, opened_at::date::text AS d, (SELECT branch_id FROM tills t WHERE t.id = till_id) AS branch FROM drawer_sessions WHERE id = $1`, id);
+    const s = await row(c, `SELECT *, branch_day(opened_at, (SELECT branch_id FROM tills t WHERE t.id = till_id))::text AS d, (SELECT branch_id FROM tills t WHERE t.id = till_id) AS branch FROM drawer_sessions WHERE id = $1`, id);
     const diff = cents(s.open_counted) - cents(s.open_expected);
     return { no: s.cls_no, date: s.d, branch: s.branch, memo: `Drawer opened${s.open_reason ? ': ' + s.open_reason : ''}`, lines: [{ accountId: await tillCash(c, s.till_id), amount: diff }, { code: '5900', amount: -diff }] };
   },
   async drawer_close(c, id) {
-    const s = await row(c, `SELECT *, COALESCE(closed_at, now())::date::text AS d, (SELECT branch_id FROM tills t WHERE t.id = till_id) AS branch FROM drawer_sessions WHERE id = $1`, id);
+    const s = await row(c, `SELECT *, branch_day(COALESCE(closed_at, now()), (SELECT branch_id FROM tills t WHERE t.id = till_id))::text AS d, (SELECT branch_id FROM tills t WHERE t.id = till_id) AS branch FROM drawer_sessions WHERE id = $1`, id);
     const diff = cents(s.counted) - cents(s.expected);
     const cash = await tillCash(c, s.till_id);
     return { no: s.cls_no, date: s.d, branch: s.branch, memo: `Drawer closed${s.reason ? ': ' + s.reason : ''}`, lines: [
       { accountId: cash, amount: diff }, { code: '5900', amount: -diff }, { code: '1010', amount: cents(s.to_safe) }, { accountId: cash, amount: -cents(s.to_safe) }] };
   },
   async opening(c) {
-    const o = await row(c, `SELECT *, confirmed_at::date::text AS d FROM opening_balances WHERE id = $1`, 1);
+    const o = await row(c, `SELECT *, branch_day(confirmed_at, NULL)::text AS d FROM opening_balances WHERE id = $1`, 1);
     const lines: Line[] = (o.lines as { account_id?: number; customer_id?: number; diff: number }[]).map((l) =>
       l.customer_id ? { code: '1500', amount: cents(l.diff), party: cus(l.customer_id) } : { accountId: l.account_id, amount: cents(l.diff) });
     return { no: 'OPENING', date: o.d, memo: 'Opening balances', lines: [...lines, { code: '3000', amount: -lines.reduce((t, l) => t + l.amount, 0) }] };

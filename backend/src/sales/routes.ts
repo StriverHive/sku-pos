@@ -265,7 +265,7 @@ export function registerSales(app: Express) {
     const cust = id.optional().parse(req.query.customer_id);
     const pg = pageOf(req.query, 300);
     sendPage(res, (await pool.query(`SELECT x.*, count(*) OVER () AS total_rows FROM (${salesSelect}
-      WHERE ($1::date IS NULL OR s.created_at::date = $1::date) AND ($2::bigint IS NULL OR s.customer_id = $2) GROUP BY s.id) x
+      WHERE ($1::date IS NULL OR branch_day(s.created_at, s.branch_id) = $1::date) AND ($2::bigint IS NULL OR s.customer_id = $2) GROUP BY s.id) x
       ORDER BY x.id DESC LIMIT $3 OFFSET $4`, [day ?? null, cust ?? null, pg.limit, pg.offset])).rows);
   });
 
@@ -287,11 +287,11 @@ export function registerSales(app: Express) {
   app.get('/api/dashboard', async (_req, res) => {
     const days = (await pool.query(`
       WITH s AS (
-        SELECT s.created_at::date AS day, count(*)::int AS sales, sum(s.total) AS revenue,
+        SELECT branch_day(s.created_at, s.branch_id) AS day, count(*)::int AS sales, sum(s.total) AS revenue,
                sum(s.subtotal - s.discount - (SELECT sum(l.cost_price * l.base_quantity) FROM sale_lines l WHERE l.sale_id = s.id)) AS profit
         FROM sales s WHERE s.voided_at IS NULL GROUP BY 1),
       r AS ( -- returned goods take their money back off the day they came back; restocked ones give their cost back
-        SELECT r.created_at::date AS day, sum(rl.amount) AS amount,
+        SELECT branch_day(r.created_at, r.branch_id) AS day, sum(rl.amount) AS amount,
                sum(rl.amount - CASE WHEN rl.restock THEN sl.cost_price * rl.base_quantity ELSE 0 END) AS lost_profit
         FROM returns r JOIN return_lines rl ON rl.return_id = r.id JOIN sale_lines sl ON sl.id = rl.sale_line_id GROUP BY 1)
       SELECT d::date AS day, COALESCE(s.sales, 0) AS sales,

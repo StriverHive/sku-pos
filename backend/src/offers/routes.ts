@@ -276,18 +276,18 @@ export function registerOffers(app: Express) {
       SELECT so.offer_id, max(so.label) AS label, max(o.kind) AS kind, count(DISTINCT so.sale_id)::int AS bills, sum(so.pieces)::int AS pieces, sum(so.amount) AS discount,
         count(DISTINCT so.code)::int AS codes_used, count(DISTINCT s.customer_id)::int AS customers
       FROM sale_offers so JOIN sales s ON s.id = so.sale_id LEFT JOIN offers o ON o.id = so.offer_id
-      WHERE s.voided_at IS NULL AND s.created_at::date BETWEEN $1 AND $2 GROUP BY so.offer_id ORDER BY sum(so.amount) DESC`, [q.from, q.to])).rows;
+      WHERE s.voided_at IS NULL AND branch_day(s.created_at, s.branch_id) BETWEEN $1 AND $2 GROUP BY so.offer_id ORDER BY sum(so.amount) DESC`, [q.from, q.to])).rows;
     const lines = (await pool.query(`
       SELECT so.offer_id, sum(l.line_total) AS gross, sum(l.line_total - l.discount) AS net, sum(l.base_quantity * l.cost_price) AS cost
       FROM (SELECT DISTINCT sale_id, offer_id, label FROM sale_offers) so JOIN sales s ON s.id = so.sale_id
       JOIN sale_lines l ON l.sale_id = s.id AND (l.offer_label = so.label OR (SELECT kind FROM offers WHERE id = so.offer_id) = 'bill')
-      WHERE s.voided_at IS NULL AND s.created_at::date BETWEEN $1 AND $2 GROUP BY so.offer_id`, [q.from, q.to])).rows;
+      WHERE s.voided_at IS NULL AND branch_day(s.created_at, s.branch_id) BETWEEN $1 AND $2 GROUP BY so.offer_id`, [q.from, q.to])).rows;
     const by = new Map(lines.map((l) => [l.offer_id === null ? 'p' : String(l.offer_id), l]));
     const customers = (await pool.query(`
       SELECT cu.id, cu.name, cu.phone, sum(so.amount) AS discount, count(DISTINCT so.sale_id)::int AS bills
       FROM sale_offers so JOIN sales s ON s.id = so.sale_id JOIN customers cu ON cu.id = s.customer_id
-      WHERE s.voided_at IS NULL AND s.created_at::date BETWEEN $1 AND $2 GROUP BY cu.id ORDER BY sum(so.amount) DESC LIMIT 50`, [q.from, q.to])).rows;
-    const total = Number((await pool.query(`SELECT COALESCE(sum(offer_discount), 0) AS d FROM sales WHERE voided_at IS NULL AND created_at::date BETWEEN $1 AND $2`, [q.from, q.to])).rows[0].d);
+      WHERE s.voided_at IS NULL AND branch_day(s.created_at, s.branch_id) BETWEEN $1 AND $2 GROUP BY cu.id ORDER BY sum(so.amount) DESC LIMIT 50`, [q.from, q.to])).rows;
+    const total = Number((await pool.query(`SELECT COALESCE(sum(offer_discount), 0) AS d FROM sales WHERE voided_at IS NULL AND branch_day(created_at, branch_id) BETWEEN $1 AND $2`, [q.from, q.to])).rows[0].d);
     res.json({
       total_discount: total,
       offers: offers.map((o) => { const l = by.get(o.offer_id === null ? 'p' : String(o.offer_id));

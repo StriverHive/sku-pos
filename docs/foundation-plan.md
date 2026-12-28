@@ -28,6 +28,7 @@ Agreed 2026-12-25. Built in phases; each phase is tested and committed on its ow
 4. Branch tag on documents and journal lines, reports per branch and till, debts between branches (Way 2). ✅
    (journal_lines.branch_id, P&L branch filter, Reports → Branches & counters, account 1700 Between branches; migration 005)
 5. Branch settings: receipt header, time zone, VAT per branch. ✅
+6. Full branch clock: each branch's own day (branch_day for documents, request clock per counter). ✅
    (migration 006; empty = the shop's; time zone used on receipts, reports still use the shop's day)
 
 Later, on this foundation: tax engine per country, languages, offline till with sync, login with users per branch and till.

@@ -52,7 +52,7 @@ export const customerBalance = async (c: Db, customerId: number) =>
 async function drawerGuard(c: Db, accountIds: number[]) {
   const s = (await c.query('SELECT drawer_required FROM shop_settings')).rows[0];
   if (!s?.drawer_required) return;
-  const tills = (await c.query(`SELECT t.name, d.id AS open, d.opened_at::date = current_date AS today, (SELECT count(*) FROM tills WHERE is_active) > 1 AS many
+  const tills = (await c.query(`SELECT t.name, d.id AS open, branch_day(d.opened_at, (SELECT branch_id FROM tills WHERE id = d.till_id)) = current_date AS today, (SELECT count(*) FROM tills WHERE is_active) > 1 AS many
     FROM tills t LEFT JOIN drawer_sessions d ON d.till_id = t.id AND d.closed_at IS NULL WHERE t.cash_account_id = ANY($1)`, [accountIds])).rows;
   for (const t of tills) {
     const which = t.many ? `${t.name}'s cash drawer` : 'The cash drawer';
