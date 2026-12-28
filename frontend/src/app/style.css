@@ -443,7 +443,9 @@ button.balance-amount:hover { text-decoration: underline; }
 .modal.ask { max-width: 440px; }
 .modal.ask h2 { margin: 0 0 8px; font-size: 16px; line-height: 1.4; }
 .ask-text { margin: 0 0 12px; color: var(--muted); white-space: pre-line; }
-.modal.ask input { width: 100%; margin-bottom: 4px; }
+.modal.ask input:not([type=checkbox]):not([type=radio]) { width: 100%; margin-bottom: 4px; }
+.modal.ask details { margin: 4px 0 8px; }
+.modal.ask summary { cursor: pointer; padding: 4px 0; }
 .ask-actions { justify-content: flex-end; margin-top: 16px; }
 .modal.ask .danger-btn { background: var(--bad); color: #fff; border-color: var(--bad); }
 .search-btn { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 12px; padding: 8px 12px; background: rgb(255 255 255 / .06); border: 1px solid rgb(255 255 255 / .1); color: inherit; border-radius: 8px; text-align: left; }
