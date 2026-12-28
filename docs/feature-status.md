@@ -20,7 +20,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 
 | Area | Done |
 |---|---|
-| 1. Selling (till) | 70% |
+| 1. Selling (till) | 75% |
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 80% |
 | 4. Offers and pricing | 55% |
@@ -32,7 +32,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 85% |
 | 12. Hardware and payments | 25% |
-| 13. Security, users, fraud control | 20% |
+| 13. Security, users, fraud control | 35% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
@@ -42,7 +42,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
 ---
 
-## 1. Selling (till) — 70%
+## 1. Selling (till) — 75%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -58,7 +58,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Blocks expired stock | ✅ | Block or warn, set in Rules |
 | Bill numbers per counter | ✅ | |
 | Split payment (part cash, part card) | ❌ | Next |
-| Supervisor PIN at the till (big discount, delete a scanned item, refund without receipt) | ❌ | Next |
+| Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
 | Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next |
 | Age check flag (cigarettes) | ❌ | Next, small |
 | Shift handover (cashier changes mid-day) | ❌ | Next |
@@ -216,7 +216,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Card machine connected (the amount is sent to the machine) | ❌ | Later |
 | bKash or Nagad connected (automatic check) | ❌ | Later |
 
-## 13. Security, users, fraud control — 20%
+## 13. Security, users, fraud control — 35%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -226,7 +226,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Login and users | ❌ | Planned **last**, as agreed |
 | Roles (cashier, manager, accountant) and permissions per branch | ❌ | With login |
 | Full audit log (who changed what) | ❌ | With login |
-| Supervisor PIN at the till | ❌ | Next |
+| Manager approval at the till, with report | ✅ | One shared PIN until login |
 
 ## 14. Working offline, speed, scale — 10%
 
@@ -259,7 +259,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 ---
 
 ## Suggested next 10, in order
-1. Supervisor PIN at the till
+1. ~~Supervisor PIN at the till~~ ✅
 2. Split payment
 3. Size and colour grid
 4. IMEI and serial numbers

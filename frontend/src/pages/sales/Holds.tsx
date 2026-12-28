@@ -1,11 +1,14 @@
 // Hold bill on the till: the held list, the hold slip (with a scannable barcode) and the manager's report.
 import { useEffect, useState } from 'react';
 import { api, ApiError, tk, today } from '../../app/api';
-import { ask, askText } from '../../components/Dialog';
+import { ask, askText, withPin } from '../../components/Dialog';
 
 export type Hold = { id: number; hold_no: string; label: string; till: string; till_id: number; customer_id: number | null; customer_name: string | null; customer_phone: string | null;
   lines: { variant_unit_id: number; quantity: number }[]; discount: number; promo_code: string; items: number; total: number; held_by: string; held_at: string };
-export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean };
+type GuardMode = 'free' | 'record' | 'pin';
+export type GuardRules = { level: 'off' | 'light' | 'full' | 'custom'; modes: Record<string, GuardMode>; custom: Record<string, GuardMode>;
+  discount_pct: number; discount_tk: number; whole_bill: boolean };
+export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules };
 
 const time = (s: string) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const ago = (s: string) => { const m = Math.round((Date.now() - new Date(s).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
@@ -67,7 +70,7 @@ export function HeldList({ onRecall, onClose }: { onRecall: (h: Hold) => void; o
   const del = async (h: Hold) => {
     const why = await askText(`Delete held bill ${h.hold_no}${h.label ? ` (${h.label})` : ''}? It is kept in the record.`, '', { ok: 'Delete', placeholder: 'Why (optional), e.g. customer left' });
     if (why === null) return;
-    try { await api(`/holds/${h.id}/delete`, { reason: why }); load(); } catch (e) { setErr((e as ApiError).message); }
+    try { if (await withPin((approval) => api(`/holds/${h.id}/delete`, { reason: why, approval })) === null) return; load(); } catch (e) { setErr((e as ApiError).message); }
   };
   return (
     <div className="backdrop" onClick={onClose}>

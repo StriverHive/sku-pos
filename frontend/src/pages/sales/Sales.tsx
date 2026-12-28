@@ -1,4 +1,4 @@
-import { ask } from '../../components/Dialog';
+import { ask, withPin } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, apiAll, iso, payLabel, tk, type Sale, today } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
@@ -16,7 +16,7 @@ export function Sales({ sub = '' }: { sub?: string }) {
 
   const cancel = async (id: number, no: string) => {
     if (!await ask(`Cancel ${no}? Its items go back into stock.`)) return;
-    try { await api(`/sales/${id}/void`, {}); load(); } catch (e) { setErr((e as Error).message); }
+    try { if (await withPin((approval) => api(`/sales/${id}/void`, { approval })) === null) return; load(); } catch (e) { setErr((e as Error).message); }
   };
 
   const live = sales.filter((s) => !s.voided_at);

@@ -28,6 +28,7 @@ import { SupplierBills, SupplierReturns, Suppliers } from '../pages/purchasing/P
 import { Accounts, Expenses, Opening, Owner, ProfitLoss, CounterReport } from '../pages/accounts/Money';
 import { Drawer, DrawerPill, TillPicker } from '../pages/accounts/Drawer';
 import { HeldReport } from '../pages/sales/Holds';
+import { ApprovalsReport } from '../pages/sales/Approvals';
 import { BranchMoney } from '../pages/accounts/BranchMoney';
 import { Customers } from '../pages/sales/Customers';
 import { BalanceSheet } from '../pages/reports/BalanceSheet';
@@ -64,6 +65,7 @@ const NAV: Group[] = [
   { key: 'sales', label: 'Sales', items: [
     { key: 'sales', label: 'Bills', page: Sales },
     { key: 'held-bills', label: 'Held bills', page: HeldReport },
+    { key: 'till-approvals', label: 'Approvals at the till', page: ApprovalsReport },
     { key: 'customers', label: 'Customers', page: Customers },
     { key: 'installments', label: 'Installments', page: KistiPage },
     { key: 'offers', label: 'Offers', page: OffersPage },

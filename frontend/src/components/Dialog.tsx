@@ -35,6 +35,22 @@ export async function withApproval<T>(send: (approval?: { pin: string; approved_
   }
 }
 
+// Manager approval at the till (Setup → Rules): sends the request; if the server asks for the manager's PIN, asks it
+// and sends again. keep holds the PIN for the rest of a bill ("one approval covers the bill"). null = cancelled, else { value }.
+export type TillApproval = { pin: string; reason: string };
+export async function withPin<T>(send: (a?: TillApproval) => Promise<T>, keep?: { current: TillApproval | null }): Promise<{ value: T } | null> {
+  try { return { value: await send(keep?.current ?? undefined) }; } catch (e) {
+    const err = e as Error & { data?: { approval?: boolean } };
+    if (!err.data?.approval) throw e;
+    const pin = await askText(err.message, '', { ok: 'Approve', secret: true, placeholder: 'Manager PIN' });
+    if (!pin) return null;
+    const a = { pin, reason: '' };
+    const value = await send(a);
+    if (keep) keep.current = a;
+    return { value };
+  }
+}
+
 // The manager PIN for a big step, asked only when the shop has one. null = cancelled.
 export async function managerPin(): Promise<string | null> {
   const f = await api<{ has_pin: boolean }>('/foundation').catch(() => ({ has_pin: false }));

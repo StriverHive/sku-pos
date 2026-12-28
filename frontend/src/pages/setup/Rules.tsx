@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { api, tk, type Settings, cur } from '../../app/api';
 import type { PointSettings } from '../sales/Loyalty';
 import type { KistiRules } from '../sales/Installments';
+import type { GuardRules } from '../sales/Holds';
 
 type Tpl = { soon: string; overdue: string; late: string; pay: string };
 type RemindSettings = { gap: number; lang: 'en' | 'bn'; pay_number: string; templates: { en: Tpl; bn: Tpl }; defaults: { en: Tpl; bn: Tpl } };
@@ -62,14 +63,18 @@ export function Rules() {
   const [orig, setOrig] = useState('');
   const [state, setState] = useState<'' | 'saving' | 'saved'>('');
   const [err, setErr] = useState('');
+  const [gd, setGd] = useState<GuardRules | null>(null);
   const load = async () => {
+    const g = await api<GuardRules>('/till-guard/rules');
+    setGd(g);
     const [s, p, m, k, o] = await Promise.all([api<Settings>('/settings'), api<PointSettings>('/points/settings'), api<RemindSettings>('/reminders/settings'), api<KistiRules>('/kisti/settings'),
       api<{ manual_with_offers: boolean }>('/offers-settings')]);
-    setShop(s); setPts(p); setRem(m); setKs(k); setOff(o); setOrig(JSON.stringify([s, p, m, k, o]));
+    setShop(s); setPts(p); setRem(m); setKs(k); setOff(o); setOrig(JSON.stringify([s, p, m, k, o, g]));
   };
   useEffect(() => { load(); }, []);
-  if (!shop || !pts || !rem || !ks || !off) return null;
-  const dirty = JSON.stringify([shop, pts, rem, ks, off]) !== orig;
+  if (!shop || !pts || !rem || !ks || !off || !gd) return null;
+  const dirty = JSON.stringify([shop, pts, rem, ks, off, gd]) !== orig;
+  const eg = (p: Partial<GuardRules>) => { setState(''); setGd({ ...gd, ...p }); };
   const ek = (p: Partial<KistiRules>) => { setState(''); setKs({ ...ks, ...p }); };
   const plan = (i: number, p: Partial<KistiRules['plans'][number]>) => ek({ plans: ks.plans.map((x, j) => (j === i ? { ...x, ...p } : x)) });
   const er = (p: Partial<RemindSettings>) => { setState(''); setRem({ ...rem, ...p }); };
@@ -77,7 +82,7 @@ export function Rules() {
   const ep = (p: Partial<PointSettings>) => { setState(''); setPts({ ...pts, ...p }); };
   const save = async () => {
     setState('saving');
-    try { await api('/settings', shop); await api('/holds/rules', shop); await api('/points/settings', pts); await api('/reminders/settings', rem); await api('/kisti/settings', ks); await api('/offers-settings', off); setErr(''); await load(); setState('saved'); }
+    try { await api('/settings', shop); await api('/holds/rules', shop); await api('/points/settings', pts); await api('/reminders/settings', rem); await api('/kisti/settings', ks); await api('/offers-settings', off); await api('/till-guard/rules', gd); setErr(''); await load(); setState('saved'); }
     catch (e) { setErr((e as Error).message); setState(''); }
   };
   const spend = Number(pts.spend) || 0, value = Number(pts.value) || 0;
@@ -228,6 +233,27 @@ export function Rules() {
         </>}
       </Section>
 
+      <Section title="Manager approval at the till" about="Risky till actions can need the manager PIN, or be recorded for the report (Sales → Approvals at the till). Off changes nothing at the till.">
+        <Row label="Approval" hint={GUARD_HINT[gd.level]}>
+          <Segmented label="Approval" value={gd.level} options={[['off', 'Off'], ['light', 'Light'], ['full', 'Full'], ['custom', 'Custom']] as const}
+            onChange={(v) => eg({ level: v, custom: v === 'custom' && !Object.keys(gd.custom).length ? gd.modes : gd.custom })} /></Row>
+        {gd.level === 'custom' && GUARD_ACTIONS.map(([a, label, hint]) => (
+          <Row key={a} label={label} hint={hint}>
+            <Segmented label={label} value={gd.custom[a] ?? 'free'} options={[['free', 'Free'], ['record', 'Record only'], ['pin', 'Needs PIN']] as const}
+              onChange={(v) => eg({ custom: { ...gd.custom, [a]: v } })} /></Row>
+        ))}
+        {gd.level !== 'off' && <>
+          <Row label="A discount is big from" hint="The cashier's extra discount over either amount (whichever comes first). Offers never count.">
+            <span className="row tight">
+              <input type="number" className="num" min={0} max={100} step="0.5" value={gd.discount_pct} aria-label="Percent" onChange={(e) => eg({ discount_pct: Number(e.target.value) })} />%
+              <span className="muted">or</span>
+              <input type="number" className="num" min={0} value={gd.discount_tk} aria-label="Amount" onChange={(e) => eg({ discount_tk: Number(e.target.value) })} />{cur()}
+            </span></Row>
+          <Row label="One PIN covers the bill" hint={gd.whole_bill ? 'After one approval, the rest of that bill needs no PIN.' : 'Every action asks again.'}>
+            <Segmented label="Whole bill" value={gd.whole_bill} options={ONOFF} onChange={(v) => eg({ whole_bill: v })} /></Row>
+        </>}
+      </Section>
+
       <p className="muted rules-foot">Batch and expiry tracking is switched on per product, in Products.</p>
 
       {(dirty || state || err) && (
@@ -242,3 +268,19 @@ export function Rules() {
     </div>
   );
 }
+
+const GUARD_HINT = {
+  off: 'Nothing is asked and nothing is recorded; the till works as it always has.',
+  light: 'PIN for cancelling a sale and a big discount. Removing items, clearing a bill and deleting a held bill are recorded.',
+  full: 'PIN for every risky action: removing items, clearing a bill, cancelling a sale, a big discount, deleting a held bill, credit over the limit, expired goods.',
+  custom: 'Choose for each action below.',
+} as const;
+const GUARD_ACTIONS = [
+  ['remove_item', 'Remove an item', 'Taking an item off the bill, or lowering its quantity'],
+  ['clear_bill', 'Clear the bill', 'Emptying a bill that has items'],
+  ['void_sale', 'Cancel a sale', 'Cancelling a finished bill (Sales → Bills)'],
+  ['discount', 'Big discount', "The cashier's extra discount over the limit below"],
+  ['delete_hold', 'Delete a held bill', ''],
+  ['credit_over', 'Credit over the limit', 'Only when the credit rule is Warn'],
+  ['expired', 'Sell expired goods', 'Only when the expired rule is Warn'],
+] as const;

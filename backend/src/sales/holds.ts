@@ -2,6 +2,7 @@
 // Table: database/migrations/007_held_bills.sql. Nothing here moves stock or money.
 import type { Express } from 'express';
 import { z } from 'zod';
+import { approval, guardRules, tillGuard } from './guard.js';
 import { pool, tx } from '../core/db.js';
 import { fail, id, money } from '../core/util.js';
 
@@ -28,7 +29,7 @@ export function registerHolds(app: Express) {
   app.get('/api/till', async (_req, res) => {
     const t = await mustTill(pool);
     const r = (await pool.query(`SELECT COALESCE(b.vat_percent, s.vat_percent)::float AS vat_percent, ${RULES} FROM shop_settings s, branches b WHERE b.id = $1`, [t.branch_id])).rows[0];
-    res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r });
+    res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r, guard: await guardRules(pool) });
   });
 
   app.get('/api/holds', async (req, res) => {
@@ -85,11 +86,15 @@ export function registerHolds(app: Express) {
 
   app.post('/api/holds/:id/delete', async (req, res) => {
     const hid = id.parse(req.params.id);
-    const b = z.object({ reason: z.string().trim().max(200).default('') }).parse(req.body);
+    const b = z.object({ reason: z.string().trim().max(200).default(''), approval }).parse(req.body);
     const t = await mustTill(pool);
-    const r = await pool.query(`UPDATE held_bills h SET deleted_at = now(), deleted_by = $3, delete_reason = $4 FROM shop_settings s
-      WHERE h.id = $5 AND ${OPEN} AND ${MINE}`, [t.branch_id, t.id, preparedBy(req), b.reason, hid]);
-    if (!r.rowCount) fail(409, 'That held bill is no longer waiting');
+    await tx(async (c) => {
+      const r = (await c.query(`UPDATE held_bills h SET deleted_at = now(), deleted_by = $3, delete_reason = $4 FROM shop_settings s
+        WHERE h.id = $5 AND ${OPEN} AND ${MINE} RETURNING h.hold_no, h.total`, [t.branch_id, t.id, preparedBy(req), b.reason, hid])).rows[0];
+      if (!r) fail(409, 'That held bill is no longer waiting');
+      await tillGuard(c, { action: 'delete_hold', value: Number(r.total), by: preparedBy(req), doc: { type: 'hold', id: hid, no: r.hold_no },
+        detail: b.reason, approval: b.approval });
+    });
     res.status(204).end();
   });
 

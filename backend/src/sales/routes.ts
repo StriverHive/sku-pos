@@ -11,6 +11,7 @@ import { priceCart } from '../offers/engine.js';
 import { checkVoidPoints, pointBalance, pointRules, pointsEarned, pointsOnReturn, usePoints } from '../customers/points.js';
 import { customerBalance } from '../accounting/engine.js';
 import { postDoc, voidDoc } from '../accounting/postings.js';
+import { approval, bigDiscount, guardRules, tillGuard, type Action } from './guard.js';
 import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
 const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive() })).min(1);
 const saleBody = z.object({
@@ -25,6 +26,7 @@ const saleBody = z.object({
   points_used: z.coerce.number().int().min(0).default(0), // loyalty points spent as money off
   kisti: kistiBody.optional(),                  // installments: on_credit is the part paid monthly
   promo_code: z.string().trim().max(30).optional(), // offers engine: shared or personal promo code
+  approval,                                     // manager PIN for a big discount, credit over the limit or expired goods
 });
 
 // creditCents: value of goods returned in an exchange, taken off what the customer must pay now.
@@ -48,6 +50,9 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   if (manual > 0 && offer.total > 0 && !(await c.query('SELECT manual_with_offers FROM shop_settings')).rows[0].manual_with_offers)
     fail(400, 'This bill already has an offer; a discount on top is not allowed (Setup → Rules → Offers)');
   const discount = offer.total + manual;
+  // Manager approval at the till (Setup → Rules): checked once the bill has its number, below.
+  const guards: { action: Action; value: number; detail: string }[] = [];
+  if (bigDiscount(await guardRules(c), manual, subtotal)) guards.push({ action: 'discount', value: manual / 100, detail: `${fmtMoney(manual / 100)} off ${fmtMoney(subtotal / 100)}` });
   if (discount > subtotal) fail(400, 'Discount is larger than the bill');
   // Each line's share of all discounts, so returns refund what the item really cost.
   const manualParts = (() => {
@@ -76,6 +81,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   if (short.length && !b.confirm_expired)
     fail(409, `Some of these are past their expiry date: ${short.map((s) => s.name).join(', ')}. Sell anyway?`, { expired: short, confirm: true });
   const expiredMode = short.length ? 'last' as const : 'block' as const;
+  if (short.length) guards.push({ action: 'expired', value: 0, detail: short.map((s) => s.name).join(', ') });
   const vat = Math.round((subtotal - discount) * vatPct / 100);
   const total = subtotal - discount + vat;
   const credit = Math.min(creditCents, total);
@@ -92,6 +98,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
       const msg = `${customer.name} owes ${fmtMoney(owes / 100)}; this makes it ${fmtMoney((owes + onCredit) / 100)}, over the limit of ${fmtMoney(limit / 100)}`;
       if (rule === 'block' || limit === 0) fail(409, limit === 0 ? `${customer.name} has no credit limit. Set one in Customers first` : `${msg}. Take payment first`);
       if (!b.confirm_credit) fail(409, `${msg}. Allow it?`, { credit_over: true, confirm: true });
+      guards.push({ action: 'credit_over', value: (owes + onCredit - limit) / 100, detail: `${customer.name}: ${msg.split('; ')[1]}` });
     }
   }
   const rules = await pointRules(c);
@@ -110,6 +117,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit, till_id, branch_id)
      VALUES ($9, $10, $1/100.0, $2/100.0, $7/100.0, $3/100.0, $8/100.0, $4, $5/100.0, $6/100.0, $11, $12/100.0, $13, $14) RETURNING *`,
     [subtotal, discount, total, b.payment_method, b.payment_method === 'Cash' ? cents(b.cash_received ?? 0) : null, change, vat, credit, no, by, customer?.id ?? null, onCredit, till.id, till.branch_id])).rows[0];
+  for (const g of guards) await tillGuard(c, { ...g, by, doc: { type: 'sale', id: s.id, no }, approval: b.approval });
   // Same variant on two lines (bottle + carton) is summed by sequential updates in one transaction.
   for (const [i, l] of priced.entries()) {
     const after = await moveStock(c, { variantId: l.u.variant_id, change: -l.base, reason: 'sale', doc: { type: 'sale', id: s.id, no }, by, expired: expiredMode });
@@ -272,12 +280,15 @@ export function registerSales(app: Express) {
   app.post('/api/sales/:id/void', async (req, res) => {
     const sid = id.parse(req.params.id);
     const by = preparedBy(req);
+    const ok = z.object({ approval }).parse(req.body ?? {});
     await tx(async (c) => {
       if ((await c.query('SELECT 1 FROM returns WHERE sale_id = $1 OR exchange_sale_id = $1', [sid])).rowCount)
         fail(409, 'This bill has a return or exchange; use Returns instead of cancelling');
       await checkVoidPoints(c, sid);
       const s = (await c.query('UPDATE sales SET voided_at = now() WHERE id = $1 AND voided_at IS NULL RETURNING id, invoice_no', [sid])).rows[0];
       if (!s) fail(409, 'Sale not found or already cancelled');
+      await tillGuard(c, { action: 'void_sale', value: Number((await c.query('SELECT total FROM sales WHERE id = $1', [sid])).rows[0].total), by,
+        doc: { type: 'sale', id: sid, no: s.invoice_no }, approval: ok.approval });
       await reverseDoc(c, { docType: 'sale', docId: sid, from: 'sale', reason: 'sale_void', no: s.invoice_no, by });
       await voidDoc(c, 'sale', sid, { by });
     });

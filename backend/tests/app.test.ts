@@ -1830,3 +1830,52 @@ test('branch time zone: a London sale at 11:30 pm counts on London\'s day, in re
     await rebuild();
   }
 });
+
+test('manager approval at the till: off asks nothing; light guards cancel and big discount; custom records; wrong PIN is kept', async () => {
+  if (!(await call('/foundation')).body.has_pin) await call('/foundation/pin', { new_pin: '4321' });
+  const water = await variant('XS-WTR-MUM-500ML');
+  const line = { variant_unit_id: water.units[0].id, quantity: 1 };
+  const sell = (extra: Record<string, unknown> = {}) => call('/sales', { payment_method: 'Card', lines: [line], ...extra });
+  const rules = (level: string, custom = {}) => call('/till-guard/rules', { level, custom, discount_pct: 5, discount_tk: 200, whole_bill: true });
+  const count = async (action: string, status: string) =>
+    Number((await pool.query('SELECT count(*) FROM approvals WHERE action = $1 AND status = $2', [action, status])).rows[0].count);
+  try {
+    // Off (the default): a big discount and a cancel go through as before.
+    assert.equal((await call('/till-guard/rules')).body.level, 'off');
+    const big = Math.round(water.units[0].selling_price * 20) / 100; // 20% off
+    const s0 = await sell({ discount: big });
+    assert.equal(s0.status, 201, JSON.stringify(s0.body));
+    assert.equal((await call(`/sales/${s0.body.id}/void`, {})).status, 204);
+
+    // Light: the big discount needs the PIN; a small one does not.
+    assert.equal((await rules('light')).status, 200);
+    const asked = await sell({ discount: big });
+    assert.equal(asked.status, 409); assert.equal(asked.body.approval, true);
+    const denied = await count('discount', 'denied');
+    assert.equal((await sell({ discount: big, approval: { pin: '0000' } })).status, 403);
+    assert.equal(await count('discount', 'denied'), denied + 1); // the wrong try is kept, though the bill was not saved
+    const ok = await sell({ discount: big, approval: { pin: '4321', reason: 'Old customer' } });
+    assert.equal(ok.status, 201);
+    assert.equal((await sell({ discount: 0.5 })).status, 201);
+    // Cancelling needs the PIN; removing an item is only recorded.
+    assert.equal((await call(`/sales/${ok.body.id}/void`, {})).status, 409);
+    assert.equal((await call(`/sales/${ok.body.id}/void`, { approval: { pin: '4321' } })).status, 204);
+    const recorded = await count('remove_item', 'recorded');
+    assert.equal((await call('/till-guard', { action: 'remove_item', value: 18, detail: 'Mum water' })).status, 204);
+    assert.equal(await count('remove_item', 'recorded'), recorded + 1);
+
+    // Custom: removing an item needs the PIN, a cancel is free.
+    await rules('custom', { remove_item: 'pin', void_sale: 'free' });
+    assert.equal((await call('/till-guard', { action: 'remove_item', value: 18 })).status, 409);
+    assert.equal((await call('/till-guard', { action: 'remove_item', value: 18, approval: { pin: '4321' } })).status, 204);
+    const s1 = await sell();
+    assert.equal((await call(`/sales/${s1.body.id}/void`, {})).status, 204);
+
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: (await call('/settings')).body.time_zone });
+    const rep = (await call(`/till-guard/report?from=${day}&to=${day}`)).body;
+    assert.ok(rep.rows.some((r: { action: string; status: string; reason: string }) => r.action === 'discount' && r.status === 'approved' && r.reason === 'Old customer'));
+    assert.ok(rep.totals.some((t: { action: string; status: string }) => t.action === 'discount' && t.status === 'denied'));
+  } finally {
+    await rules('off');
+  }
+});

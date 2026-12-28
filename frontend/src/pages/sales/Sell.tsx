@@ -1,4 +1,4 @@
-import { ask, askText } from '../../components/Dialog';
+import { ask, askText, withPin, type TillApproval } from '../../components/Dialog';
 import { HeldList, HoldSlip, type Hold, type TillInfo } from './Holds';
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -155,8 +155,19 @@ export function Sell() {
     }
   };
 
-  const setQty = (i: number, qty: number) => {
+  // Manager approval at the till (Setup → Rules): taking something off the bill may be recorded or need the PIN.
+  const pinKeep = useRef<TillApproval | null>(null);
+  const keep = () => (till?.guard?.whole_bill ? pinKeep : undefined);
+  const guardCut = async (action: "remove_item" | "clear_bill", value: number, detail: string) => {
+    if ((till?.guard?.modes[action] ?? "free") === "free" || value <= 0) return true;
+    try { return (await withPin((approval) => api("/till-guard", { action, value, detail, approval }), keep())) !== null; }
+    catch (e) { setErr((e as Error).message); return false; }
+  };
+
+  const setQty = async (i: number, qty: number) => {
     const l = cart[i];
+    if (qty < l.qty && !(await guardCut("remove_item", unitOf(l).selling_price * (l.qty - Math.max(qty, 0)),
+      `${l.v.product_name}${l.v.options ? ` ${l.v.options}` : ""}: ${l.qty} → ${Math.max(qty, 0)} ${unitOf(l).unit}`))) return;
     const max = Math.floor(
       (l.v.stock_quantity - inCart(l.v.id, i)) / unitOf(l).quantity,
     );
@@ -214,7 +225,7 @@ export function Sell() {
   ].filter((x) => x > 0);
 
   const pay = async (
-    flags: { confirm_expired?: boolean; confirm_credit?: boolean } = {},
+    flags: { confirm_expired?: boolean; confirm_credit?: boolean; approval?: TillApproval } = {},
   ): Promise<void> => {
     setErr("");
     try {
@@ -227,6 +238,7 @@ export function Sell() {
         promo_code: promo || undefined,
         payment_method: method === "Credit" ? "Cash" : kisti ? kisti.downMethod : method,
         ...flags,
+        approval: flags.approval ?? pinKeep.current ?? undefined,
         customer_id: customer?.id,
         cash_received:
           method === "Credit"
@@ -273,6 +285,14 @@ export function Sell() {
         if (await ask(e.message)) return pay({ ...flags, confirm_credit: true });
         return;
       }
+      // Manager approval at the till: a big discount, credit over the limit or expired goods may need the PIN.
+      if (e instanceof ApiError && e.data.approval) {
+        const pin = await askText(e.message, "", { ok: "Approve", secret: true, placeholder: "Manager PIN" });
+        if (!pin) return;
+        const approval = { pin, reason: "" };
+        if (till?.guard?.whole_bill) pinKeep.current = approval;
+        return pay({ ...flags, approval });
+      }
       if (
         e instanceof ApiError &&
         e.status === 409 &&
@@ -286,6 +306,7 @@ export function Sell() {
   };
 
   const clearBill = () => {
+    pinKeep.current = null;
     setCart([]);
     setDiscount("");
     setPromo(""); setPromoIn(""); setOffer(null);
@@ -476,7 +497,9 @@ export function Sell() {
             {held > 0 && <button onClick={() => setShowHeld(true)}>Held ({held})</button>}
             {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer">Hold (F8)</button>}
             {cart.length > 0 && (
-              <button className="link" onClick={() => setCart([])}>
+              <button className="link" onClick={async () => {
+                if (await guardCut("clear_bill", subtotal, `${cart.length} item${cart.length > 1 ? "s" : ""}`)) setCart([]);
+              }}>
                 Clear
               </button>
             )}
@@ -520,15 +543,13 @@ export function Sell() {
                   {l.v.units.length > 1 && (
                     <select
                       value={l.unitId}
-                      onChange={(e) =>
-                        setCart((c) =>
-                          c.map((x, j) =>
-                            j === i
-                              ? { ...x, unitId: Number(e.target.value), qty: 1 }
-                              : x,
-                          ),
-                        )
-                      }
+                      onChange={async (e) => {
+                        const unitId = Number(e.target.value);
+                        const to = l.v.units.find((x) => x.id === unitId)!;
+                        const cut = u.selling_price * l.qty - to.selling_price;
+                        if (cut > 0 && !(await guardCut("remove_item", cut, `${l.v.product_name}: ${l.qty} ${u.unit} → 1 ${to.unit}`))) return;
+                        setCart((c) => c.map((x, j) => (j === i ? { ...x, unitId, qty: 1 } : x)));
+                      }}
                     >
                       {l.v.units.map((x) => (
                         <option key={x.id} value={x.id}>
