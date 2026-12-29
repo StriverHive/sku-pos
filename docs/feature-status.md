@@ -2,12 +2,13 @@
 
 What the system has, what it is missing, and how far each part is. Updated after every piece of work.
 
-**Last updated:** 28 Dec 2026
+**Last updated:** 29 Dec 2026
 
 **Status marks**
 - ✅ **built** — working and tested
 - 🟡 **partly built** — the basics work, something is still missing
 - ❌ **missing** — not built yet
+- ⏸ **on hold** — planned and agreed, paused by choice
 
 **Labels on missing features**
 - **Next** — worth building soon for a Bangladesh superstore
@@ -70,7 +71,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |
 | Shift handover (cashier changes mid-day) | ❌ | Next |
 | Scan as you shop: shop scanners or customers' own phones (web page from the entrance poster, camera or typed code, English/Bangla/Arabic), basket opened at the till by its barcode, number or phone; spot or full check decided by trust level (New, Normal, Trusted, Watch); mismatches recorded in Approvals; category marks counter only / security tag / high theft; Scan & go report | ✅ | Setup → Features, off by default; needs Approved devices |
-| Self-checkout kiosk | ❌ | Next (stage 7) |
+| Self-checkout kiosk (customer scans and pays at a kiosk; an attendant answers calls for age checks, removals, unknown items and payments) | ⏸ | On hold by your choice (2026-12-29); full plan agreed in chat: kiosk counter and device, Attendant page, payment connectors (attendant confirm first), optional bag scale, Kiosks report |
 
 ## 2. Returns and exchanges — 85%
 
@@ -276,10 +277,10 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 2. ~~Split payment~~ ✅
 2b. ~~Setup → Features and customer payments by method~~ ✅ (stages 0 and 1)
 2c. ~~Unpaid bills at drawer closing~~ ✅ (stage 2)
-2d. Age check, customer display, weighing scale, scan as you shop (stages 2–8)
+2d. ~~Age check, customer display, weighing scale, scan as you shop~~ ✅ (stages 3–6); kiosk (stage 7) on hold; exit check and Unpaid & abandoned report (stage 8) next
 3. Size and colour grid
 4. IMEI and serial numbers
-5. Weighing scale and scale barcodes
+5. ~~Weighing scale and scale barcodes~~ ✅
 6. Barcode and price label printing
 7. Automatic re-order suggestions
 8. Best sellers and slow stock report
