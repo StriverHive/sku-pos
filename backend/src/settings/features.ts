@@ -13,7 +13,7 @@ export const FEATURES = {
   unpaid_bills: { name: 'Unpaid bill control', branch: false, built: true },
   restricted_items: { name: 'Restricted items', branch: true, built: true },
   customer_display: { name: 'Customer display', branch: true, built: true },
-  weighing_scale: { name: 'Weighing scale', branch: true, built: false },
+  weighing_scale: { name: 'Weighing scale', branch: true, built: true },
   scan_shop: { name: 'Scan as you shop', branch: true, built: false },
 } as const;
 export type Feature = keyof typeof FEATURES;
@@ -52,11 +52,34 @@ const RULES = {
     clock: z.boolean().default(true),
     thanks_seconds: z.coerce.number().int().min(3).max(60).default(10),
   }),
+  weighing_scale: z.object({
+    ways: z.object({ hand: z.boolean().default(true), sticker: z.boolean().default(true), live: z.boolean().default(false), station: z.boolean().default(false) }).default({}),
+    hand_written: z.enum(['allow', 'pin', 'off']).default('allow'),        // weight written by hand at the till
+    prefix: z.string().regex(/^2[0-9]?$/).default('2'),                   // sticker barcodes start with this (EAN-13 in-store range)
+    code_len: z.coerce.number().int().min(4).max(6).default(5),           // digits of the item's scale code
+    carries: z.enum(['weight', 'price']).default('weight'),               // the sticker's number: weight in g, or price in paisa
+    price_wins: z.enum(['today', 'sticker', 'ask']).default('today'),     // our own sticker printed at an older price
+    sticker_hours: z.coerce.number().int().min(0).max(168).default(24),    // our own sticker can be sold for this long (0 = no limit)
+    twice: z.enum(['warn', 'block']).default('block'),                     // the same scale sticker twice on one bill
+    own_barcode: z.enum(['code128', 'ean13']).default('code128'),          // our stickers: numbered (sell once) or the scale layout
+    label_size: z.enum(['40x30', '50x30', '58x40', '60x40']).default('50x30'),
+    label_lines: z.array(z.enum(['shop', 'item', 'weight', 'price', 'total', 'packed', 'use_by', 'staff', 'note'])).default(['shop', 'item', 'weight', 'price', 'total', 'packed', 'use_by']),
+    label_note: z.string().trim().max(40).default(''),
+    label_big: z.enum(['name', 'total', 'both']).default('total'),
+    rounding: z.coerce.number().int().refine((n) => [1, 50, 100].includes(n)).default(1),  // paisa: 0.01, 0.50 or 1 Tk
+    baud: z.coerce.number().int().refine((n) => [1200, 2400, 4800, 9600, 19200, 38400, 115200].includes(n)).default(9600),
+    request: z.enum(['none', 'W', 'P', 'ENQ']).default('none'),            // what the till sends to ask the scale for a reading
+    stable_ms: z.coerce.number().int().min(0).max(3000).default(600),      // the same reading this long counts as steady
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
   flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
   confirm: 'Confirm by', once_per_bill: 'Ask once per bill', qty_per_day: 'Count the whole day', on_close: 'At drawer closing', reason_required: 'Reason needed', record_always: 'Record cancelled bills',
   lines: 'Show item lines', savings: 'Show money saved', name_points: 'Show name and points', welcome: 'Welcome line', offers: "Show today's offers",
+  ways: 'Ways of weighing', hand_written: 'Hand-written weight', prefix: 'Sticker starts with', code_len: 'Scale code digits', carries: 'Sticker carries',
+  price_wins: 'Price on old stickers', sticker_hours: 'Sticker valid (hours)', twice: 'Same sticker twice', own_barcode: 'Our sticker barcode', label_size: 'Label size',
+  label_lines: 'Label lines', label_note: 'Label note', label_big: 'Large text on label', rounding: 'Round weighed lines to', baud: 'Scale speed (baud)', request: 'Ask the scale with',
+  stable_ms: 'Steady reading (ms)',
   offer_seconds: 'Seconds per offer', offer_count: 'Offers shown', clock: 'Show the clock', thanks_seconds: 'Thank-you screen (s)' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
@@ -100,6 +123,10 @@ async function impact(c: Db, key: Feature): Promise<string> {
   if (key === 'unpaid_bills') return 'Held bills are no longer flagged or checked at drawer closing, and cleared bills are recorded only when manager approval asks. Records already made stay in Approvals at the till.';
   if (key === 'restricted_items') return 'The till stops asking. The marks on categories and products are kept, so turning it back on works at once. Checks already recorded stay in Approvals at the till.';
   if (key === 'customer_display') return 'The Customer screen button goes away and open customer screens show that it is off. Nothing recorded changes; the payment QR pictures are kept.';
+  if (key === 'weighing_scale') {
+    const n = Number((await c.query('SELECT count(*) AS n FROM products WHERE measure_unit_id IS NOT NULL')).rows[0].n);
+    return `Stickers stop being read and the Weigh & label counter closes. ${n} item${n === 1 ? '' : 's'} sold by measure can still be sold with a hand-written weight. Bills and stickers already made stay as they are.`;
+  }
   return 'Nothing has been recorded with it yet.';
 }
 

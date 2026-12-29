@@ -3,7 +3,10 @@ export type Category = { id: number; parent_id: number | null; level: number; na
 export type Restriction = { age?: number; rx?: true; buyer?: true; qty?: number; hours?: { from: string; to: string }; note?: string };
 export type AttrValue = { id: number; attribute_id: number; value: string; code: string; used?: number };
 export type Attribute = { id: number; name: string; position: number; values: AttrValue[] };
-export type Unit = { id: number; name: string; code: string; used?: number };
+export type MeasureKind = 'count' | 'weight' | 'length' | 'volume';
+export type Unit = { id: number; name: string; code: string; used?: number; measure: MeasureKind; size: number | string };
+/** The unit an item sold by measure is priced in (e.g. kg); its amounts are in the smallest unit (g). */
+export type Measure = { unit_id: number; name: string; code: string; measure: MeasureKind; size: number };
 export type VUnit = { id: number; unit_id: number; unit: string; unit_code: string; quantity: number; selling_price: number; barcode: string | null };
 export type Variant = {
   id: number; sku: string; cost_price: number; stock_quantity: number; reorder_level: number; is_active: boolean; product_active: boolean;
@@ -12,7 +15,25 @@ export type Variant = {
   batches?: { id: number; batch_no: string; expiry_date: string | null; quantity: number; expired: boolean; warehouse_id: number }[] | null;
   stores?: { warehouse_id: number; name: string; quantity: number }[] | null; // stock per store, only where there is some
   restrict?: Restriction | null; own_restrict?: Restriction | null; // in force (own or from category) / the product's own (null = as category)
+  measure?: Measure | null; scale_code?: string | null; tare?: number; min_qty?: number; confirm_qty?: number | null; quick_qty?: number[]; shelf_hours?: number | null;
 };
+
+/** Setup → Features → Weighing scale, as the till and the Weigh & label counter use them. */
+export type ScaleRules = { ways: { hand: boolean; sticker: boolean; live: boolean; station: boolean }; hand_written: 'allow' | 'pin' | 'off';
+  prefix: string; code_len: number; carries: 'weight' | 'price'; price_wins: 'today' | 'sticker' | 'ask'; sticker_hours: number; twice: 'warn' | 'block';
+  own_barcode: 'code128' | 'ean13'; label_size: '40x30' | '50x30' | '58x40' | '60x40'; label_lines: LabelLine[]; label_note: string; label_big: 'name' | 'total' | 'both';
+  rounding: number; baud: number; request: 'none' | 'W' | 'P' | 'ENQ'; stable_ms: number };
+export type LabelLine = 'shop' | 'item' | 'weight' | 'price' | 'total' | 'packed' | 'use_by' | 'staff' | 'note';
+/** A scale sticker as the server reads it. Amounts in paisa. */
+export type Sticker = { code: string; kind: 'ours' | 'scale'; variant_unit_id: number; variant_id: number; quantity: number; amount: number; today: number; printed: number | null; label_id: number | null; text: string };
+
+/** 1235 with kg → "1.235 kg"; plain count when the item is not sold by measure. */
+export const qtyText = (n: number, m?: Measure | null) =>
+  !m ? String(n) : `${(n / m.size).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${m.code.toLowerCase()}`;
+/** The base unit of an item sold by measure (price per kg, quantity in g). */
+export const measured = (v: Pick<Variant, 'measure'>, unitQty: number) => !!v.measure && unitQty === 1;
+/** Line price in taka: per kg × g ÷ 1000 for a measured base unit, else price × quantity. */
+export const lineTk = (price: number, qty: number, per = 1) => Math.round(Math.round(price * 100) * qty / per) / 100;
 export type Settings = { name: string; address: string; phone: string; vat_percent: number; receipt_footer: string; over_receipt_rule: 'block' | 'warn' | 'limit'; over_receipt_limit_pct: number;
   expired_sale_rule: 'block' | 'warn'; min_margin_pct: number;
   hold_enabled: boolean; hold_limit: number; hold_hours: number | null; hold_recall: 'till' | 'branch'; hold_slip: boolean; hold_on_close: 'ask' | 'delete';
@@ -33,7 +54,8 @@ export type Sale = {
   kisti_charge?: number; kisti?: { plan_no: string; months: number; charge: number; imei: string; parts: { n: number; due_date: string; amount: number }[] } | null;
   points_earned?: number; points_used?: number; points_paid?: number; points_balance?: number | null;
   offer_discount?: number; offers?: { label: string; code: string | null; amount: number }[] | null;
-  lines: { id: number; returned: number; sku: string; name: string; options: string; unit: string; quantity: number; unit_price: number; line_total: number; discount?: number; offer_label?: string | null }[];
+  lines: { id: number; returned: number; sku: string; name: string; options: string; unit: string; quantity: number; unit_price: number; line_total: number; discount?: number; offer_label?: string | null;
+    hand_written?: boolean; measure?: { code: string; size: number } | null }[];
 };
 
 // Name typed in the sidebar; the server writes it on every document as "prepared by".

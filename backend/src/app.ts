@@ -25,6 +25,7 @@ import { registerFeatures } from './settings/features.js';
 import { registerCustomerPayments } from './customers/receipts.js';
 import { registerRestricted } from './sales/restricted.js';
 import { registerDisplay } from './sales/display.js';
+import { registerScale } from './sales/scale.js';
 import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
@@ -47,6 +48,7 @@ registerFeatures(app);
 registerCustomerPayments(app);
 registerRestricted(app);
 registerDisplay(app);
+registerScale(app);
 registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);

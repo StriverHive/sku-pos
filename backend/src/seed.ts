@@ -35,6 +35,7 @@ const CATS: [string, string, string | null][] = [ // name, code, parent code
   ['Fashion', 'FSH', null], ['Men', 'MEN', 'FSH'], ['T-Shirts', 'TSH', 'MEN'], ['Panjabi', 'PNJ', 'MEN'],
   ['Women', 'WMN', 'FSH'], ['Kurti', 'KRT', 'WMN'],
   ['Footwear', 'FTW', null], ['Men\'s Shoes', 'MSH', 'FTW'], ['Sneakers', 'SNKR', 'MSH'], ['Formal Shoes', 'FRM', 'MSH'],
+  ['Fresh Food', 'FRS', 'GRC'],
 ];
 
 const ATTRS: [string, string[]][] = [
@@ -334,6 +335,24 @@ export async function seed() {
     const oil = all.find((v) => v.product_name === 'Teer Soybean Oil' && stock.get(v.id)! >= 2) ?? all.find((v) => v.units[0].barcode && stock.get(v.id)! >= 2);
     if (oil) await post('/supplier-returns', { supplier_id: oil.supplier_id, reason: 'Damaged / leaking', note: 'Found on the shelf',
       lines: [{ variant_unit_id: oil.units[0].id, quantity: 2, unit_price: +oil.cost_price.toFixed(2) }] });
+
+    // Sold by weight (weighing scale): loose rice by the kg, fish with a tray, sweets by the kg or by the piece.
+    const unitList = (await (await fetch(`${base}/units`)).json()) as any[];
+    const U = (code: string) => unitList.find((u) => u.code === code)!.id;
+    const loose = [
+      { name: 'Loose Chinigura Rice', model: 'LCHINI', code: '101', cost: 0.13, price: 160, extra: { min_qty: 50, quick_qty: [250, 500, 1000], confirm_qty: 25000 }, sack: [25000, 3300] },
+      { name: 'Rui Fish', model: 'RUI', code: '201', cost: 0.30, price: 380, extra: { tare: 20, min_qty: 200, confirm_qty: 8000, shelf_hours: 12 }, sack: [10000, 3000] },
+      { name: 'Rasgulla', model: 'RASG', code: '301', cost: 0.2, price: 320, extra: { min_qty: 100, quick_qty: [500, 1000], shelf_hours: 48 }, sack: [5000, 1000], piece: [40, 15] },
+    ];
+    for (const l of loose) {
+      const p = await post('/products', { category_id: cat.FRS, name: l.name, model_code: l.model, supplier_id: sup[0], measure_unit_id: U('KG'), ...l.extra,
+        variants: [{ cost_price: l.cost, scale_code: l.code, units: [{ unit_id: U('G'), quantity: 1, selling_price: l.price },
+          { unit_id: unit.Bag, quantity: l.sack[0], selling_price: l.price * l.sack[0] / 1000 },
+          ...(l.piece ? [{ unit_id: unit.Piece, quantity: l.piece[0], selling_price: l.piece[1] }] : [])] }] });
+      const v = ((await (await fetch(`${base}/variants?all=1&q=${encodeURIComponent(l.name)}`)).json()) as any[]).find((x) => x.product_id === p.id);
+      all.push(v);
+      await orderAndReceive(0, [{ variant_unit_id: v.units.find((u: any) => u.quantity === l.sack[0]).id, quantity: 2, unit_price: l.sack[1] }], 3, true);
+    }
 
     // Expiry examples. Chanachur switches tracking on today: its shelf stock becomes "expiry unknown".
     const ruchi = all.find((v) => v.product_name === 'Ruchi Chanachur');

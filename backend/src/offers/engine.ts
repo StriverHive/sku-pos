@@ -7,7 +7,8 @@ import { fmtMoney } from '../core/util.js';
 // ("works with other offers") or competes — the customer gets whichever saves more.
 import type { Db } from '../inventory/stock.js';
 
-export type CartLine = { variant_id: number; line: number; base: number }; // line = price × quantity in paisa; base = pieces
+// line = price × quantity in paisa; base = pieces (or g, mm, ml); per = smallest units in one priced unit (1000 for per kg), 1 for pieces
+export type CartLine = { variant_id: number; line: number; base: number; per?: number };
 export type Applied = { offer_id: number | null; label: string; code: string | null; amount: number; pieces: number };
 export type Priced = {
   lines: { discount: number; label: string }[];   // per line, paisa: item offers plus its share of bill offers
@@ -81,7 +82,7 @@ function itemOffer(o: Offer, cart: CartLine[], hit: boolean[]) {
   if (o.kind === 'bxgy') {
     // Pieces of all matching lines count together; the cheapest pieces are the free (or cheaper) ones.
     // The saving is then spread over those lines by value, so a return refunds what each piece really cost.
-    const idx = cart.map((_, i) => i).filter((i) => hit[i]);
+    const idx = cart.map((_, i) => i).filter((i) => hit[i] && (cart[i].per ?? 1) === 1); // "buy 2 get 1" never counts grams
     const pieces = idx.reduce((t, i) => t + cart[i].base, 0);
     const group = o.buy_qty + o.get_qty;
     if (!group || !o.get_qty) return { out, pieces: 0 };
@@ -99,8 +100,9 @@ function itemOffer(o: Offer, cart: CartLine[], hit: boolean[]) {
   let used = 0;
   cart.forEach((l, i) => {
     if (!hit[i] || left <= 0) return;
-    const n = Math.min(l.base, left);
-    const each = l.line / l.base;
+    const q = l.base / (l.per ?? 1); // pieces, or kg (m, L) of an item sold by measure
+    const n = Math.min(q, left);
+    const each = l.line / q;
     const d = o.kind === 'pct' ? each * n * o.value / 100 : o.kind === 'amount' ? P(o.value) * n : Math.max(0, each - P(o.value)) * n;
     out[i] = Math.min(l.line, Math.round(d));
     if (out[i] > 0) { left -= n; used += n; }

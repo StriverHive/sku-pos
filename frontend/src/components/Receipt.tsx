@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, payLabel, tk, type Sale, type Settings } from '../app/api';
+import { api, payLabel, qtyText, tk, type Sale, type Settings } from '../app/api';
 
 const pad = (a: string, b: string) => <div className="spread"><span>{a}</span><span>{b}</span></div>;
 
@@ -12,7 +12,7 @@ export function ReceiptModal({ sale, refunded = 0, onClose }: { sale: Sale; refu
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
   }, [onClose]);
   if (!shop) return null;
-  const items = sale.lines.reduce((s, l) => s + l.quantity, 0);
+  const items = sale.lines.reduce((s, l) => s + (l.measure ? 1 : l.quantity), 0);
   // The branch's own header, footer and clock where set; else the shop's.
   const b = sale.branch;
   const head = { name: b?.receipt_name || shop.name, address: b?.address || shop.address, phone: b?.phone || shop.phone, footer: b?.receipt_footer || shop.receipt_footer };
@@ -37,7 +37,7 @@ export function ReceiptModal({ sale, refunded = 0, onClose }: { sale: Sale; refu
             {sale.lines.map((l, i) => (
               <tr key={i}><td>
                 {l.name}{l.options && ` ${l.options}`}<br />
-                <span>&nbsp;&nbsp;{l.quantity} {l.unit} × {l.unit_price.toFixed(2)}</span>
+                <span>&nbsp;&nbsp;{l.measure ? `${qtyText(l.quantity, { ...l.measure, unit_id: 0, name: '', measure: 'weight' })}${l.hand_written ? ' (hand-written)' : ''} × ${l.unit_price.toFixed(2)}/${l.measure.code.toLowerCase()}` : `${l.quantity} ${l.unit} × ${l.unit_price.toFixed(2)}`}</span>
               </td><td style={{ textAlign: 'right', verticalAlign: 'bottom' }}>{l.line_total.toFixed(2)}</td></tr>
             ))}
             {(sale.offers ?? []).map((o, i) => (

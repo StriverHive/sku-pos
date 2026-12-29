@@ -178,13 +178,21 @@ async function moveBatches(c: Db, o: Parameters<typeof moveStock>[1], wh: number
   return out;
 }
 
-export type UnitInfo = { variant_id: number; quantity: number; selling_price: number; cost_price: number };
+// per: an item sold by measure has its price per kg (or m, L…) while its quantity is in g (mm, ml): per = 1000 then.
+export type UnitInfo = { variant_id: number; quantity: number; selling_price: number; cost_price: number; per: number; min_qty: number; name: string; unit: string };
 export async function loadUnits(c: Db, ids: number[]) {
   const rows = (await c.query(
-    'SELECT vu.id, vu.variant_id, vu.quantity, vu.selling_price, v.cost_price FROM variant_units vu JOIN variants v ON v.id = vu.variant_id WHERE vu.id = ANY($1)',
+    `SELECT vu.id, vu.variant_id, vu.quantity, vu.selling_price, v.cost_price, p.min_qty, p.name, COALESCE(mu.code, u.name) AS unit,
+       CASE WHEN vu.quantity = 1 AND mu.id IS NOT NULL THEN mu.size::float ELSE 1 END AS per
+     FROM variant_units vu JOIN variants v ON v.id = vu.variant_id JOIN products p ON p.id = v.product_id JOIN units u ON u.id = vu.unit_id
+     LEFT JOIN units mu ON mu.id = p.measure_unit_id WHERE vu.id = ANY($1)`,
     [ids])).rows;
   return new Map<number, UnitInfo>(rows.map((r) => [r.id, r]));
 }
+
+/** A line's price in paisa: price × quantity, or price per kg × grams ÷ 1000 for an item sold by measure. */
+export const linePaisa = (u: { selling_price: number | string; per: number }, quantity: number) =>
+  Math.round(Math.round(Number(u.selling_price) * 100) * quantity / u.per);
 
 // Undo a document's stock: every history row it wrote is mirrored, batch by batch, at the same unit cost.
 export async function reverseDoc(c: Db, o: { docType: string; docId: number; from: Reason; reason: Reason; no: string; by: string }) {

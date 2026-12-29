@@ -15,8 +15,11 @@ import { methodOf, methods, paymentsBody, refsUnused, splitPay } from './payment
 import { paymentRules } from '../settings/features.js';
 import { checkRestricted, checksBody } from './restricted.js';
 import { approval, bigDiscount, guardRules, tillGuard, type Action } from './guard.js';
+import { checkScaleLines, sellLabels } from './scale.js';
 import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
-const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive() })).min(1);
+// hand_written / label: items sold by measure (weighing scale); label = the scanned scale sticker.
+const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive(),
+  hand_written: z.boolean().optional(), label: z.string().trim().max(30).optional(), sticker_price: z.boolean().optional() })).min(1);
 const saleBody = z.object({
   lines,
   discount: money.default(0),
@@ -38,11 +41,12 @@ const saleBody = z.object({
 async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, creditCents = 0) {
   const units = await loadUnits(c, b.lines.map((l) => l.variant_unit_id));
   let subtotal = 0;
-  const priced = b.lines.map((l) => {
-    const u = units.get(l.variant_unit_id) ?? fail(400, `Unknown unit ${l.variant_unit_id}`);
-    const line = cents(u.selling_price) * l.quantity;
-    subtotal += line;
-    return { ...l, u, base: l.quantity * u.quantity, line };
+  const scale = await checkScaleLines(c, b.lines, units); // weighed items: stickers read again, hand-written weights checked
+  const priced = b.lines.map((l0, i) => {
+    const u = units.get(l0.variant_unit_id) ?? fail(400, `Unknown unit ${l0.variant_unit_id}`);
+    const sc = scale.lines[i], l = { ...l0, quantity: sc.quantity };
+    subtotal += sc.line;
+    return { ...l, u, base: l.quantity * u.quantity, line: sc.line, hand: sc.hand, label: sc.label };
   });
   // Offers (item offers, bill offers, personal discount, promo code), then the cashier's own discount.
   // Offer limits (pieces in total, code uses, per customer) count earlier bills, so bills that may use offers take turns:
@@ -50,7 +54,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   // ponytail: one shop-wide lock, per-offer locks if many tills queue up at once.
   if ((await c.query('SELECT 1 FROM offers WHERE stopped_at IS NULL AND current_date BETWEEN starts_on AND ends_on LIMIT 1')).rowCount)
     await c.query("SELECT pg_advisory_xact_lock(hashtext('sku-pos:offers'))");
-  const offer = await priceCart(c, priced.map((l) => ({ variant_id: l.u.variant_id, line: l.line, base: l.base })), { customerId: b.customer_id ?? null, code: b.promo_code });
+  const offer = await priceCart(c, priced.map((l) => ({ variant_id: l.u.variant_id, line: l.line, base: l.base, per: l.u.per })), { customerId: b.customer_id ?? null, code: b.promo_code });
   const manual = cents(b.discount);
   if (manual > 0 && offer.total > 0 && !(await c.query('SELECT manual_with_offers FROM shop_settings')).rows[0].manual_with_offers)
     fail(400, 'This bill already has an offer; a discount on top is not allowed (Setup → Rules → Offers)');
@@ -87,6 +91,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     fail(409, `Some of these are past their expiry date: ${short.map((s) => s.name).join(', ')}. Sell anyway?`, { expired: short, confirm: true });
   const expiredMode = short.length ? 'last' as const : 'block' as const;
   if (short.length) guards.push({ action: 'expired', value: 0, detail: short.map((s) => s.name).join(', ') });
+  guards.push(...scale.guards);
   const vat = Math.round((subtotal - discount) * vatPct / 100);
   const total = subtotal - discount + vat;
   const credit = Math.min(creditCents, total);
@@ -130,9 +135,10 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   for (const [i, l] of priced.entries()) {
     const after = await moveStock(c, { variantId: l.u.variant_id, change: -l.base, reason: 'sale', doc: { type: 'sale', id: s.id, no }, by, expired: expiredMode });
     const line = (await c.query(
-      `INSERT INTO sale_lines (sale_id, variant_unit_id, variant_id, quantity, base_quantity, unit_price, line_total, cost_price, discount, offer_label)
-       VALUES ($1, $2, $3, $4, $5, $6, $7/100.0, $8, $9/100.0, $10) RETURNING id`,
-      [s.id, l.variant_unit_id, l.u.variant_id, l.quantity, l.base, l.u.selling_price, l.line, after.cost_price, offer.lines[i].discount + manualParts[i], offer.lines[i].label])).rows[0];
+      `INSERT INTO sale_lines (sale_id, variant_unit_id, variant_id, quantity, base_quantity, unit_price, line_total, cost_price, discount, offer_label, hand_written, label_code)
+       VALUES ($1, $2, $3, $4, $5, $6, $7/100.0, $8, $9/100.0, $10, $11, $12) RETURNING id`,
+      [s.id, l.variant_unit_id, l.u.variant_id, l.quantity, l.base, l.u.selling_price, l.line, after.cost_price, offer.lines[i].discount + manualParts[i], offer.lines[i].label,
+        l.hand, l.label])).rows[0];
     for (const p of after.parts) if (p.batch_id)
       await c.query('INSERT INTO sale_line_batches (sale_line_id, batch_id, quantity) VALUES ($1, $2, $3)', [line.id, p.batch_id, -p.change]);
   }
@@ -148,6 +154,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   }
   if (earned || pointsPaid) await c.query('UPDATE sales SET points_earned = $2, points_used = $3, points_paid = $4 / 100.0, point_value = $5 WHERE id = $1',
     [s.id, earned, b.points_used, pointsPaid, rules.value]);
+  await sellLabels(c, s.id, scale.lines.flatMap((x) => x.label_id ? [x.label_id] : []));
   await postDoc(c, 'sale', s.id, { by });
   return { sale: s, leftover: creditCents - credit };
 }
@@ -162,7 +169,8 @@ const salesSelect = `
            COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
              JOIN attribute_values av ON av.id = vv.attribute_value_id JOIN attributes a ON a.id = vv.attribute_id
              WHERE vv.variant_id = v.id), ''),
-           'id', l.id, 'unit', u.name, 'quantity', l.quantity, 'unit_price', l.unit_price, 'line_total', l.line_total,
+           'id', l.id, 'unit', u.name, 'quantity', l.quantity, 'unit_price', l.unit_price, 'line_total', l.line_total, 'hand_written', l.hand_written,
+           'measure', (SELECT json_build_object('code', mu.code, 'size', mu.size::float) FROM units mu WHERE mu.id = p.measure_unit_id AND l.base_quantity = l.quantity),
            'returned', COALESCE((SELECT sum(r.quantity) FROM return_lines r WHERE r.sale_line_id = l.id), 0),
            'discount', l.discount, 'offer_label', l.offer_label) ORDER BY l.id) AS lines,
          (SELECT json_agg(json_build_object('label', so.label, 'code', so.code, 'amount', so.amount)) FROM sale_offers so WHERE so.sale_id = s.id) AS offers,

@@ -1,7 +1,8 @@
 // Setup → Features: optional parts of the system. Each one is switched on or off for the shop (and, where it makes
 // sense, per branch), with its own rules. Turning one off only stops new use; nothing recorded is changed.
 import { useEffect, useState } from 'react';
-import { api } from '../../app/api';
+import { api, tk, type LabelLine, type ScaleRules, type Sticker } from '../../app/api';
+import { labelHtml, ScaleButton, useScale } from '../sales/Weigh';
 import { ask } from '../../components/Dialog';
 import { Row, Section, Segmented } from './Rules';
 import { openCustomerScreen } from '../sales/CustomerScreen';
@@ -12,7 +13,7 @@ type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_re
 type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
 type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
 type DisplayRules = { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; offer_count: number; clock: boolean; thanks_seconds: number };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
@@ -24,7 +25,8 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'The till asks for marked items', off: 'The till never asks; marks on items are kept' },
   customer_display: { about: 'A second screen facing the customer shows each item as it is scanned, the money saved, the total, a QR to pay by bKash and the change. While nobody is buying it shows your shop name, a welcome line and today\'s offers.',
     on: 'The till has a Customer screen button', off: 'No customer screen' },
-  weighing_scale: { about: 'Sell loose rice, vegetables and fish by weight with labels printed by a scale.', on: 'Scale labels scan at the till', off: 'Labels are not read' },
+  weighing_scale: { about: 'Sell loose rice, vegetables, fish, sweets, cloth or oil by weight, length or volume. Works with a plain scale (weight written by hand), stickers from any label scale, a scale on a cable, or our own Weigh & label counter that prints stickers. Items get "Sold by: per kg" in Products; units come from Setup → Units.',
+    on: 'The till weighs and reads scale stickers', off: 'Stickers are not read; weighed items take a hand-written weight' },
   scan_shop: { about: "Customers scan items on their own phone and pay at the till; later, self-checkout kiosks.", on: 'Customers can use their phone', off: 'Only the till sells' },
 };
 const TYPES: [keyof Types, string, string][] = [
@@ -63,6 +65,8 @@ export function Features() {
   const setRes = (p: Partial<RestrictRules>) => run(() => api('/features/rules', { key: 'restricted_items', rules: { ...rr, ...p } }));
   const dr = d.rules.customer_display;
   const setDisplay = (p: Partial<DisplayRules>) => run(() => api('/features/rules', { key: 'customer_display', rules: { ...dr, ...p } }));
+  const sr = d.rules.weighing_scale;
+  const setScale = (p: Partial<ScaleRules>) => run(() => api('/features/rules', { key: 'weighing_scale', rules: { ...sr, ...p } }));
   const setPay = (p: Partial<PayRules>) => run(() => api('/features/rules', { key: 'customer_payments', rules: { ...pr, ...p } }));
 
   return (
@@ -126,6 +130,7 @@ export function Features() {
             </Row>
           </>}
           {f.key === 'customer_display' && f.on && <DisplayCard r={dr} set={setDisplay} />}
+          {f.key === 'weighing_scale' && f.on && <ScaleCard r={sr} set={setScale} />}
           {f.key === 'restricted_items' && f.on && <>
             <Row label="Start from" hint="Sets the checks below; change any of them after">
               <span className="row tight">{PRESETS.map(([n, tip, t]) => <span key={n} data-tip={tip}>
@@ -219,5 +224,125 @@ function DisplayCard({ r, set }: { r: DisplayRules; set: (p: Partial<DisplayRule
     <Row label="QR pictures" hint="Each payment method keeps its own merchant QR">
       <a href="#payment-methods">Set them in Setup → Payment methods</a>
     </Row>
+  </>;
+}
+
+const WAYS: [keyof ScaleRules['ways'], string, string][] = [
+  ['hand', 'Hand-written weight', 'A plain scale: the cashier reads it and writes the weight'],
+  ['sticker', 'Scan scale stickers', 'Stickers from a label scale (Digi, CAS, Rongta…) or from our counter'],
+  ['live', 'Scale on a cable', 'A scale plugged into this computer by USB or serial; Chrome or Edge'],
+  ['station', 'Weigh & label counter', 'Staff weigh at the fresh counter and print stickers here (Sales → Weigh & label)']];
+const LINES: [LabelLine, string][] = [['shop', 'Shop name'], ['item', 'Item name'], ['weight', 'Weight'], ['price', 'Price per kg'], ['total', 'Total'],
+  ['packed', 'Packed date and time'], ['use_by', 'Use by'], ['staff', 'Packed by'], ['note', 'Note line']];
+
+function ScaleCard({ r, set }: { r: ScaleRules; set: (p: Partial<ScaleRules>) => void }) {
+  const [code, setCode] = useState('');
+  const [read, setRead] = useState<{ ok: boolean; text: string } | null>(null);
+  const [note, setNote] = useState(r.label_note);
+  const scale = useScale(r);
+  const vlen = 12 - r.prefix.length - r.code_len;
+  const sample = r.prefix + '0'.repeat(r.code_len - 3) + '101' + (r.carries === 'weight' ? '1235' : '19760').padStart(vlen, '0');
+  const test = async () => {
+    try { const s = await api<Sticker>(`/scale/read?code=${encodeURIComponent(code.trim())}`); setRead({ ok: true, text: s.text + (s.printed !== null && s.printed !== s.today ? ` (sticker ${tk(s.printed / 100)}, today ${tk(s.today / 100)})` : '') }); }
+    catch (e) { setRead({ ok: false, text: (e as Error).message }); }
+  };
+  const move = (k: LabelLine, d: number) => { const l = [...r.label_lines], i = l.indexOf(k), j = i + d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; set({ label_lines: l }); };
+  const preview = labelHtml({ id: 1, barcode: r.own_barcode === 'ean13' ? sample + '0' : 'W1024', name: 'Chinigura rice', options: '', weight: '1.235 kg', price_text: 'Tk 160.00/kg',
+    amount: 197.6, printed_at: new Date().toISOString(), expires_at: null, printed_by: 'Sumi', shelf_hours: 24 }, r, 'Your shop');
+  const [w, h] = r.label_size.split('x').map(Number);
+  return <>
+    {WAYS.map(([k, n, tip]) => <Row key={k} label={n} hint={tip}>
+      <Segmented label={n} value={r.ways[k]} options={ONOFF} onChange={(v) => set({ ways: { ...r.ways, [k]: v } })} />
+    </Row>)}
+    {r.ways.hand && <Row label="Hand-written weight" hint="Every hand-written weight is marked on the bill and in Reports → Weighing" rec="Allowed">
+      <Segmented label="Hand-written weight" value={r.hand_written} options={[['allow', 'Allowed'], ['pin', 'Manager PIN'], ['off', 'Not allowed']]} onChange={(v) => set({ hand_written: v })}
+        tips={{ allow: 'Recorded with the cashier', pin: 'A manager approves each one', off: 'Only the scale or a sticker' }} />
+    </Row>}
+    <Row label="Round weighed lines to" hint="The amount of each weighed line" rec="0.01">
+      <Segmented label="Round weighed lines" value={r.rounding} options={[[1, '0.01'], [50, '0.50'], [100, '1']]} onChange={(v) => set({ rounding: v })} />
+    </Row>
+
+    {(r.ways.sticker || r.ways.station) && <>
+      <h3 className="rule-sub">Sticker barcode</h3>
+      <Row label="Starts with" hint="The in-store range of 13-digit barcodes, as set on your label scale" rec="2">
+        <Segmented label="Starts with" value={r.prefix} options={[['2', '2'], ['20', '20'], ['21', '21'], ['22', '22'], ['28', '28'], ['29', '29']]} onChange={(v) => set({ prefix: v })} />
+      </Row>
+      <Row label="Scale code digits" hint="The item code (PLU) after the start" rec="5">
+        <Segmented label="Scale code digits" value={r.code_len} options={[[4, '4'], [5, '5'], [6, '6']]} onChange={(v) => set({ code_len: v })} />
+      </Row>
+      <Row label="Sticker carries" hint={`The last ${vlen} digits before the check digit`} rec="Weight">
+        <Segmented label="Sticker carries" value={r.carries} options={[['weight', 'Weight in g'], ['price', 'Price in paisa']]} onChange={(v) => set({ carries: v })} />
+      </Row>
+      <Row label="Layout" hint="How a sticker barcode is read">
+        <span className="mono sticker-layout"><b>{r.prefix}</b> <i>{'C'.repeat(r.code_len)}</i> <u>{(r.carries === 'weight' ? 'W' : 'P').repeat(vlen)}</u> K
+          <small className="muted"> start · code · {r.carries} · check</small></span>
+      </Row>
+      <Row label="Same sticker twice" hint="On one bill. Our own stickers can never sell twice" rec="Block">
+        <Segmented label="Same sticker twice" value={r.twice} options={[['warn', 'Warn'], ['block', 'Block']]} onChange={(v) => set({ twice: v })}
+          tips={{ warn: 'Two bags can weigh the same', block: 'Stops a reused sticker' }} />
+      </Row>
+      <Row label="Test a sticker" hint="Scan or type any sticker: it says what it means">
+        <span className="stack" style={{ alignItems: 'flex-end' }}>
+          <span className="row tight"><input className="mono" style={{ width: 170 }} value={code} placeholder={sample + 'K'} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && code && test()} />
+            <button disabled={!code.trim()} onClick={test}>Check</button></span>
+          {read && <span className={read.ok ? 'ok' : 'err'} role="status">{read.text}</span>}
+        </span>
+      </Row>
+    </>}
+
+    {r.ways.station && <>
+      <h3 className="rule-sub">Weigh &amp; label stickers</h3>
+      <Row label="Our sticker barcode" hint="Numbered stickers sell once and run out; the scale layout works with any till" rec="Numbered">
+        <Segmented label="Our sticker barcode" value={r.own_barcode} options={[['code128', 'Numbered (W1024)'], ['ean13', 'Scale layout']]} onChange={(v) => set({ own_barcode: v })} />
+      </Row>
+      {r.own_barcode === 'code128' && <Row label="Sticker can be sold for" hint="After this it must be weighed again. Each item's own use-by is kept if shorter" rec="24 hours">
+        <Segmented label="Sticker valid" value={r.sticker_hours} options={[[4, '4 h'], [12, '12 h'], [24, '24 h'], [72, '3 days'], [0, 'No limit']]} onChange={(v) => set({ sticker_hours: v })} />
+      </Row>}
+      {r.own_barcode === 'code128' && <Row label="Price changed after printing" hint="Which price a sticker charges" rec="Today's price">
+        <Segmented label="Price on old stickers" value={r.price_wins} options={[['today', "Today's price"], ['sticker', 'Sticker price'], ['ask', 'Ask']]} onChange={(v) => set({ price_wins: v })} />
+      </Row>}
+      <Row label="Label size" hint="Of the label printer's stickers, in mm" rec="50 × 30">
+        <Segmented label="Label size" value={r.label_size} options={[['40x30', '40 × 30'], ['50x30', '50 × 30'], ['58x40', '58 × 40'], ['60x40', '60 × 40']]} onChange={(v) => set({ label_size: v })} />
+      </Row>
+      <Row label="Large text" hint="What stands out on the sticker" rec="Total">
+        <Segmented label="Large text" value={r.label_big} options={[['name', 'Item name'], ['total', 'Total'], ['both', 'Both']]} onChange={(v) => set({ label_big: v })} />
+      </Row>
+      <Row label="Lines on the label" hint="Tick to show, arrows to reorder. The barcode is always at the bottom">
+        <div className="label-design">
+          <ul className="label-lines">{[...r.label_lines, ...LINES.map(([k]) => k).filter((k) => !r.label_lines.includes(k))].map((k) => {
+            const on = r.label_lines.includes(k);
+            return <li key={k} className={on ? '' : 'muted'}>
+              <label className="row tight"><input type="checkbox" checked={on} onChange={(e) => set({ label_lines: e.target.checked ? [...r.label_lines, k] : r.label_lines.filter((x) => x !== k) })} /> {LINES.find((x) => x[0] === k)![1]}</label>
+              {on && <span className="row tight"><button className="link" aria-label="Up" onClick={() => move(k, -1)}>↑</button><button className="link" aria-label="Down" onClick={() => move(k, 1)}>↓</button></span>}
+            </li>;
+          })}</ul>
+          <iframe title="Label preview" className="label-preview" srcDoc={preview} style={{ width: `${w}mm`, height: `${h}mm` }} />
+        </div>
+      </Row>
+      {r.label_lines.includes('note') && <Row label="Note line" hint="e.g. Keep refrigerated">
+        <span className="row tight"><input value={note} maxLength={40} onChange={(e) => setNote(e.target.value)} />
+          <button disabled={note.trim() === r.label_note} onClick={() => set({ label_note: note.trim() })}>Save</button></span>
+      </Row>}
+      <Row label="Open the counter" hint="On the computer at the fresh counter. Pick the label printer in the print window once">
+        <button onClick={() => { location.hash = 'weigh-label'; }}>Open Weigh &amp; label</button>
+      </Row>
+    </>}
+
+    {r.ways.live && <>
+      <h3 className="rule-sub">Scale on a cable</h3>
+      <Row label="Speed (baud)" hint="As set in the scale's own menu" rec="9600">
+        <Segmented label="Speed" value={r.baud} options={[[2400, '2400'], [4800, '4800'], [9600, '9600'], [19200, '19200'], [115200, '115200']]} onChange={(v) => set({ baud: v })} />
+      </Row>
+      <Row label="Ask the scale with" hint="Most scales send the weight all the time. Some wait for a letter" rec="Nothing">
+        <Segmented label="Ask the scale" value={r.request} options={[['none', 'Nothing'], ['W', 'W'], ['P', 'P'], ['ENQ', 'ENQ']]} onChange={(v) => set({ request: v })} />
+      </Row>
+      <Row label="Steady reading" hint="The same weight this long counts as steady, when the scale doesn't say" rec="0.6 s">
+        <Segmented label="Steady reading" value={r.stable_ms} options={[[300, '0.3 s'], [600, '0.6 s'], [1000, '1 s'], [2000, '2 s']]} onChange={(v) => set({ stable_ms: v })} />
+      </Row>
+      <Row label="Test the scale" hint="Put a known weight on it (e.g. a 1 kg weight). Check it like this every month">
+        <span className="row tight"><ScaleButton scale={scale} />
+          {scale.reading && <b className="mono">{(scale.reading.q / 1000).toFixed(3)} kg {scale.reading.steady ? 'steady' : '…'}</b>}</span>
+      </Row>
+    </>}
   </>;
 }

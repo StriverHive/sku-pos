@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   apiAll,
+  qtyText,
+  type Sticker,
   ApiError,
   exchange,
   packs,
@@ -27,9 +29,21 @@ import { TakePayment } from "./TakePayment";
 import { openCustomerScreen, useCustomerScreen, type DisplayState } from "./CustomerScreen";
 import { needsOf, RestrictedDialog, type Check, type Need } from "./Restricted";
 import { KistiPanel, kistiProblem, newKisti, type KistiForm, type KistiRules } from "./Installments";
+import { askWeight, checkSticker, ScaleButton, useScale, WeightPad } from "./Weigh";
 
-type Line = { v: Variant; unitId: number; qty: number };
+// Items sold by measure (weighing scale): qty is in the smallest unit (g) and the price per kg; hand = weight written
+// by hand; label = the scale sticker it came from (its weight and price win); amt = the sticker's price in paisa.
+type Line = { v: Variant; unitId: number; qty: number; hand?: boolean; label?: string; amt?: number; stickerPrice?: boolean };
 const unitOf = (l: Line) => l.v.units.find((u) => u.id === l.unitId)!;
+const isMeasured = (l: Line) => !!l.v.measure && unitOf(l).quantity === 1;
+/** A line in paisa, the same way the server works it out (weighed lines rounded by the scale rule). */
+const linePaisa = (l: Line, step = 1) => {
+  if (l.amt !== undefined) return l.amt;
+  const p = Math.round(unitOf(l).selling_price * 100);
+  if (!isMeasured(l)) return p * l.qty;
+  const x = Math.round(p * l.qty / l.v.measure!.size);
+  return step > 1 ? Math.round(x / step) * step : x;
+};
 
 // Cheapest way to make `n` pieces from the variant's packs (largest pack first).
 function cheaper(n: number, units: VUnit[]) {
@@ -154,6 +168,16 @@ export function Sell() {
 
   const add = async (v: Variant, unitId: number) => {
     const u = v.units.find((x) => x.id === unitId)!;
+    // Sold by measure: how much, from the scale or written by hand. Each weighing is its own line.
+    if (v.measure && u.quantity === 1) {
+      const w = await askWeight(v);
+      if (!w) return;
+      if (inCart(v.id) + w.qty > v.stock_quantity) return setErr(`Only ${qtyText(v.stock_quantity, v.measure)} of ${v.product_name} in stock`);
+      if (!(await restrictedOk(v, w.qty))) return;
+      setErr("");
+      setCart((c) => [...c, { v, unitId, qty: w.qty, hand: w.hand }]);
+      return;
+    }
     if (inCart(v.id) + u.quantity > v.stock_quantity)
       return setErr(
         `Only ${packs(v.stock_quantity, v.units)} of ${v.product_name} ${v.options} in stock`,
@@ -182,15 +206,45 @@ export function Sell() {
       return;
     }
     try {
-      const r = await api<{ variant: Variant; variant_unit_id: number }>(
+      const r = await api<{ variant: Variant; variant_unit_id: number; sticker?: Sticker }>(
         `/lookup/${encodeURIComponent(q.trim())}`,
       );
-      add(r.variant, r.variant_unit_id);
       setQ("");
+      if (r.sticker) return addSticker(r.variant, r.sticker);
+      add(r.variant, r.variant_unit_id);
     } catch (e) {
       if (!shown.length) setErr((e as Error).message);
     }
   };
+
+  // A scale sticker: the item, weight and price come from the code. The same sticker twice warns or is refused.
+  const addSticker = async (v: Variant, st: Sticker) => {
+    const R = till?.scale;
+    if (cart.some((l) => l.label === st.code)) {
+      if (st.kind === "ours" || R?.twice !== "warn") return setErr(`Sticker ${st.code} is already on this bill`);
+      if (!(await ask(`Sticker ${st.code} is already on this bill. Add it again (two bags of the same weight)?`, { ok: "Add again" }))) return;
+    }
+    if (inCart(v.id) + st.quantity > v.stock_quantity) return setErr(`Only ${qtyText(v.stock_quantity, v.measure)} of ${v.product_name} in stock`);
+    let stickerPrice = false;
+    if (R?.price_wins === "ask" && st.printed !== null && st.printed !== st.today)
+      stickerPrice = await ask(`${v.product_name}: the sticker says ${tk(st.printed / 100)}, today's price makes it ${tk(st.today / 100)}. Charge the sticker price?`, { ok: "Sticker price" });
+    if (!(await restrictedOk(v, st.quantity))) return;
+    setErr("");
+    setCart((c) => [...c, { v, unitId: st.variant_unit_id, qty: st.quantity, label: st.code, amt: stickerPrice ? st.printed! : st.amount, stickerPrice }]);
+  };
+  const scale = useScale(till?.scale);
+  // A weighed line: weigh again (the old amount is taken off like a removed item).
+  const reweigh = async (i: number) => {
+    const l = cart[i];
+    if (l.label) return setErr("A sticker line keeps the sticker's weight. Remove it to weigh again");
+    const w = await askWeight(l.v, l.qty);
+    if (!w || w.qty === l.qty) return;
+    const was = linePaisa(l, step) / 100, now = linePaisa({ ...l, qty: w.qty }, step) / 100;
+    if (now < was && !(await guardCut("remove_item", was - now, `${l.v.product_name}: ${qtyText(l.qty, l.v.measure)} → ${qtyText(w.qty, l.v.measure)}`))) return;
+    if (inCart(l.v.id, i) + w.qty > l.v.stock_quantity) return setErr(`Only ${qtyText(l.v.stock_quantity, l.v.measure)} in stock`);
+    setCart((c) => c.map((x, j) => (j === i ? { ...x, qty: w.qty, hand: w.hand } : x)));
+  };
+  const step = till?.scale?.rounding ?? 1;
 
   // Manager approval at the till (Setup → Rules): taking something off the bill may be recorded or need the PIN.
   const pinKeep = useRef<TillApproval | null>(null);
@@ -210,6 +264,11 @@ export function Sell() {
 
   const setQty = async (i: number, qty: number) => {
     const l = cart[i];
+    if (isMeasured(l) && qty > 0) return reweigh(i);
+    if (isMeasured(l)) { // removing a weighed line
+      if (!(await guardCut("remove_item", linePaisa(l, step) / 100, `${l.v.product_name}: ${qtyText(l.qty, l.v.measure)}`))) return;
+      return setCart((c) => c.filter((_, j) => j !== i));
+    }
     if (qty < l.qty && !(await guardCut("remove_item", unitOf(l).selling_price * (l.qty - Math.max(qty, 0)),
       `${l.v.product_name}${l.v.options ? ` ${l.v.options}` : ""}: ${l.qty} → ${Math.max(qty, 0)} ${unitOf(l).unit}`))) return;
     const max = Math.floor(
@@ -243,7 +302,7 @@ export function Sell() {
 
   // Same whole-cent steps as the server's createSale, so the screen, the receipt and the books always agree.
   const c = (n: number) => Math.round(n * 100);
-  const subC = cart.reduce((s, l) => s + c(unitOf(l).selling_price) * l.qty, 0);
+  const subC = cart.reduce((s, l) => s + linePaisa(l, step), 0);
   const discC = Math.min(c(offerOff) + (manualLocked ? 0 : c(Number(discount) || 0)), subC);
   const vatC = Math.round((subC - discC) * vatPct / 100);
   const subtotal = subC / 100, disc = discC / 100, vat = vatC / 100, total = (subC - discC + vatC) / 100;
@@ -293,7 +352,7 @@ export function Sell() {
   const shown2: DisplayState = moment && !cart.length ? { lines: [], saved: 0, total: 0, credit: 0, due: 0, mode: "idle", ...moment }
     : {
       mode: cart.length ? "bill" : "idle", saved: disc, total, credit, due, subtotal, vat, vat_pct: vatPct,
-      lines: cart.map((l, i) => ({ name: l.v.product_name, options: l.v.options, cat: l.v.category_name, qty: l.qty, unit: unitOf(l).unit, amount: unitOf(l).selling_price * l.qty,
+      lines: cart.map((l, i) => ({ name: l.v.product_name, options: l.v.options, cat: l.v.category_name, qty: isMeasured(l) ? Number((l.qty / l.v.measure!.size).toFixed(3)) : l.qty, unit: isMeasured(l) ? l.v.measure!.code.toLowerCase() : unitOf(l).unit, amount: linePaisa(l, step) / 100,
         offer: offer?.lines[i]?.discount ? { label: offer.lines[i].label ?? "Offer", off: offer.lines[i].discount } : undefined })),
       customer: customer ? { first: customer.name.split(" ")[0], points: pts?.points ?? null, worth: pts?.rules.on ? Math.floor((pts.points ?? 0) * pts.rules.value) : undefined } : undefined,
       method: method === "Kisti" ? "Installments" : method, method_id: pm?.id,
@@ -307,16 +366,15 @@ export function Sell() {
     };
   const screenLive = useCustomerScreen(screenOn, shown2);
 
+  const lineBody = (l: Line) => ({ variant_unit_id: l.unitId, quantity: l.qty,
+    ...(isMeasured(l) ? (l.label ? { label: l.label, sticker_price: l.stickerPrice || undefined } : { hand_written: l.hand !== false }) : {}) });
   const pay = async (
     flags: { confirm_expired?: boolean; confirm_credit?: boolean; approval?: TillApproval } = {},
   ): Promise<void> => {
     setErr("");
     try {
       const bill = {
-        lines: cart.map((l) => ({
-          variant_unit_id: l.unitId,
-          quantity: l.qty,
-        })),
+        lines: cart.map(lineBody),
         discount: manualLocked ? 0 : Number(discount) || 0,
         promo_code: promo || undefined,
         payment_method: method === "Credit" || method === "Split" ? "Cash" : kisti ? kisti.downMethod : method,
@@ -421,7 +479,7 @@ export function Sell() {
     if (label === null) return;
     try {
       const h = await api<Hold>("/holds", {
-        label, customer_id: customer?.id, lines: cart.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty })),
+        label, customer_id: customer?.id, lines: cart.map(lineBody),
         discount: manualLocked ? 0 : Number(discount) || 0, promo_code: promo, total, checks: checksRef.current,
       });
       setMoment({ mode: "held", at: Date.now() });
@@ -452,7 +510,8 @@ export function Sell() {
         if (qty < l.quantity) problems.push(`${v.product_name} ${v.options}: ${qty ? `only ${qty} left` : "sold out"}`.trim());
         if (qty < 1) continue;
         const i = next.findIndex((x) => x.unitId === u.id);
-        if (i < 0) next.push({ v, unitId: u.id, qty }); else next[i] = { ...next[i], qty: next[i].qty + qty };
+        if (v.measure && u.quantity === 1) next.push({ v, unitId: u.id, qty, hand: l.hand_written, label: l.label, stickerPrice: l.sticker_price }); // weighed: its own line (sticker priced again)
+        else if (i < 0) next.push({ v, unitId: u.id, qty }); else next[i] = { ...next[i], qty: next[i].qty + qty };
       }
       setCart(next);
       checksRef.current = [...checksRef.current, ...(h.checks ?? [])]; // answers given before it was held still count
@@ -494,7 +553,8 @@ export function Sell() {
   const billLine = (i: number, lvl: number) => {
     const l = cart[i];
     const u = unitOf(l);
-    const best = cheaper(l.qty * u.quantity, l.v.units);
+    const meas = isMeasured(l);
+    const best = meas ? { mix: [], cost: 0 } : cheaper(l.qty * u.quantity, l.v.units);
     const r = till?.restricted && l.v.restrict ? l.v.restrict : null, t = till?.restricted;
     const tags: string[] = [];
     if (r && t) {
@@ -509,15 +569,19 @@ export function Sell() {
       <div key={i} className={"line" + (i === cart.length - 1 ? " new" : "")}>
         <div className="line-main">
           <span className="line-name" title={name}><b>{l.v.product_name}</b>{l.v.options && <span className="muted"> {l.v.options}</span>}</span>
-          <span className="qty">
+          {meas ? <button className="qty-weight" onClick={() => reweigh(i)} aria-label={`Weight of ${name}`}
+              data-tip={l.label ? `From sticker ${l.label}` : l.hand ? "Hand-written weight. Click to weigh again" : "From the scale. Click to weigh again"}>
+              {qtyText(l.qty, l.v.measure)}{l.hand && <span className="hand-tag">Hand-written</span>}{l.label && <span className="hand-tag">Sticker</span>}</button>
+            : <span className="qty">
             <button aria-label={`One less ${name}`} onClick={() => setQty(i, l.qty - 1)}>−</button>
             <input aria-label={`Quantity of ${name}`} value={l.qty} onChange={(e) => setQty(i, Number(e.target.value.replace(/\D/g, "")) || 1)} />
             <button aria-label={`One more ${name}`} onClick={() => setQty(i, l.qty + 1)}>+</button>
-          </span>
-          <b className="line-amt">{tk(u.selling_price * l.qty)}</b>
+          </span>}
+          <b className="line-amt">{tk(linePaisa(l, step) / 100)}</b>
           <button className="line-x" aria-label={`Remove ${name}`} data-tip="Remove" onClick={() => setQty(i, 0)}>×</button>
         </div>
-        {lvl === 0 && (l.qty > 1 || l.v.units.length > 1 || off || tags.length > 0) && (
+        {lvl === 0 && meas && <div className="line-sub muted"><span>{tk(u.selling_price)}/{l.v.measure!.code.toLowerCase()}</span>{off && <span className="offer-tag">{off.label} − {tk(off.discount)}</span>}</div>}
+        {lvl === 0 && !meas && (l.qty > 1 || l.v.units.length > 1 || off || tags.length > 0) && (
           <div className="line-sub muted">
             {l.v.units.length > 1 ? (
               <select aria-label={`Unit of ${name}`} value={l.unitId} onChange={async (e) => {
@@ -549,6 +613,7 @@ export function Sell() {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "F6" && cart.length) { e.preventDefault(); setAllOpen((o) => !o); }
+      if (e.key === "F7" && till?.scale) { e.preventDefault(); askText("Scan or type the sticker barcode", "", { ok: "Check", placeholder: "Sticker barcode" }).then((c) => { if (c) checkSticker(c.trim()); }); }
       if (e.key === "Escape" && allOpen) setAllOpen(false);
       if (e.key === "F2") {
         e.preventDefault();
@@ -581,6 +646,10 @@ export function Sell() {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && scan()}
           />
+          {till?.scale && <>
+            <ScaleButton scale={scale} />
+            <button data-tip="What a scale sticker says, without adding it (F7)" onClick={async () => { const c = await askText("Scan or type the sticker barcode", "", { ok: "Check", placeholder: "Sticker barcode" }); if (c) checkSticker(c.trim()); }}>Check sticker</button>
+          </>}
         </div>
         <div style={{ marginBottom: 8 }}>
           <span
@@ -604,7 +673,7 @@ export function Sell() {
         {allOpen ? (
           <div className="tiles bill-all">
             <div className="spread bill-all-head">
-              <h2>Whole bill · {cart.length} items, {cart.reduce((t, l) => t + l.qty, 0)} pcs <span className="muted">{tk(subtotal)}</span></h2>
+              <h2>Whole bill · {cart.length} items, {cart.reduce((t, l) => t + (isMeasured(l) ? 1 : l.qty), 0)} pcs <span className="muted">{tk(subtotal)}</span></h2>
               <button onClick={() => setAllOpen(false)}>Back to products (Esc)</button>
             </div>
             <div className="bill-all-grid">{cart.map((_, i) => cart.length - 1 - i).map((i) => billLine(i, 1))}</div>
@@ -628,7 +697,7 @@ export function Sell() {
                       (left < 1 ? "out" : left <= v.reorder_level ? "low" : "")
                     }
                   >
-                    {left < 1 ? "Out of stock" : `${left} ${base.unit}`}
+                    {left < 1 ? "Out of stock" : v.measure ? qtyText(left, v.measure) : `${left} ${base.unit}`}
                   </span>
                   {!!v.expired_qty && (
                     <>
@@ -639,7 +708,7 @@ export function Sell() {
                     </>
                   )}
                 </span>
-                <span className="price">{tk(base.selling_price)}</span>
+                <span className="price">{tk(base.selling_price)}{v.measure && <small className="muted">/{v.measure.code.toLowerCase()}</small>}</span>
                 {v.units.slice(1).map((u) => (
                   <button
                     key={u.id}
@@ -650,7 +719,7 @@ export function Sell() {
                       add(v, u.id);
                     }}
                   >
-                    + {u.unit} of {u.quantity} · {tk(u.selling_price)}
+                    + {u.unit} of {v.measure ? qtyText(u.quantity, v.measure) : u.quantity} · {tk(u.selling_price)}
                   </button>
                 ))}
               </div>
@@ -691,7 +760,7 @@ export function Sell() {
           if (d) api<{ customer: Customer }>(`/customers/${customer.id}/statement`).then((s) => setCustomer({ ...customer, owes: s.customer.owes })).catch(() => {});
         }} />}
         <div className="spread bill-head">
-          <h2>Current bill{cart.length > 0 && <small className="muted bill-count"> · {cart.length} item{cart.length > 1 ? "s" : ""}, {cart.reduce((t, l) => t + l.qty, 0)} pcs</small>}</h2>
+          <h2>Current bill{cart.length > 0 && <small className="muted bill-count"> · {cart.length} item{cart.length > 1 ? "s" : ""}, {cart.reduce((t, l) => t + (isMeasured(l) ? 1 : l.qty), 0)} pcs</small>}</h2>
           <div className="row tight">
             {screenOn && <button onClick={openCustomerScreen} className={screenLive ? "screen-on" : ""}
               data-tip={screenLive ? "The customer screen is showing this bill" : "Opens the screen facing the customer; drag it to that monitor and press F11"}>
@@ -716,7 +785,7 @@ export function Sell() {
           {cart.map((_, i) => cart.length - 1 - i).filter((i) => i >= fit.fold).map((i) => billLine(i, fit.lvl))}
           {fit.fold > 0 && (
             <button className="fold-row" onClick={() => setAllOpen(true)} data-tip="Shows the whole bill over the products (F6)">
-              <span className="grow">{fit.fold} earlier item{fit.fold > 1 ? "s" : ""} · {cart.slice(0, fit.fold).reduce((t, l) => t + l.qty, 0)} pcs</span>
+              <span className="grow">{fit.fold} earlier item{fit.fold > 1 ? "s" : ""} · {cart.slice(0, fit.fold).reduce((t, l) => t + (isMeasured(l) ? 1 : l.qty), 0)} pcs</span>
               <b>{tk(cart.slice(0, fit.fold).reduce((t, l) => t + unitOf(l).selling_price * l.qty, 0))}</b>
               <span className="link">View all</span>
             </button>
@@ -927,6 +996,7 @@ export function Sell() {
         </div>
       </div>
 
+      <WeightPad till={till} scale={scale} />
       {rq && <RestrictedDialog v={rq.v} need={rq.need} age={rq.age} customer={customer} pin={till?.restricted?.confirm === "pin"} onDone={rq.done} />}
       {showHeld && <HeldList flagMin={till?.unpaid?.flag_minutes} onRecall={(h) => recall({ id: h.id })} onClose={() => setShowHeld(false)} />}
       {slip && <HoldSlip h={slip} onClose={() => { setSlip(null); search.current?.focus(); }} />}

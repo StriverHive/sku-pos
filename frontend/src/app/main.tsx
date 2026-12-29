@@ -32,6 +32,7 @@ import { SupplierBills, SupplierReturns, Suppliers } from '../pages/purchasing/P
 import { Accounts, Expenses, Opening, Owner, ProfitLoss, CounterReport } from '../pages/accounts/Money';
 import { Drawer, DrawerPill, TillPicker } from '../pages/accounts/Drawer';
 import { HeldReport } from '../pages/sales/Holds';
+import { WeighingReport, WeighLabel } from '../pages/sales/Weigh';
 import { ApprovalsReport } from '../pages/sales/Approvals';
 import { BranchMoney } from '../pages/accounts/BranchMoney';
 import { Customers } from '../pages/sales/Customers';
@@ -69,6 +70,7 @@ const NAV: Group[] = [
   { key: 'sales', label: 'Sales', items: [
     { key: 'sales', label: 'Bills', page: Sales },
     { key: 'held-bills', label: 'Held bills', page: HeldReport },
+    { key: 'weigh-label', label: 'Weigh & label', page: WeighLabel },
     { key: 'till-approvals', label: 'Approvals at the till', page: ApprovalsReport },
     { key: 'customers', label: 'Customers', page: Customers },
     { key: 'installments', label: 'Installments', page: KistiPage },
@@ -105,6 +107,7 @@ const NAV: Group[] = [
     { key: 'counter-report', label: 'Branches & counters', page: CounterReport },
     { key: 'customer-report', label: 'Customers', page: CustomerReport },
     { key: 'offer-report', label: 'Offers', page: OfferReport },
+    { key: 'weighing', label: 'Weighing', page: WeighingReport },
     { key: 'vat', label: 'VAT', page: Vat },
     { key: 'cash-flow', label: 'Cash flow', page: CashFlow },
     { key: 'balance-sheet', label: 'Balance sheet', page: BalanceSheet },

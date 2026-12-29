@@ -1,7 +1,7 @@
 // Setup → Product structure: the Attributes and Units cards.
 import { ask } from '../../components/Dialog';
-import { useState } from 'react';
-import { api, type AttrValue, type Attribute, type Unit } from '../../app/api';
+import { Fragment, useState } from 'react';
+import { api, type AttrValue, type Attribute, type MeasureKind, type Unit } from '../../app/api';
 
 // "Navy Blue" → "NB", "Black" → "BLK", "128 GB" → "128GB": short code for SKUs, editable.
 export const codeFrom = (s: string) => {
@@ -135,35 +135,62 @@ function ValueEdit({ v, onDone }: { v: AttrValue; onDone: () => Promise<unknown>
   );
 }
 
+const MEASURES: [MeasureKind, string, string][] = [['count', 'Counting', ''], ['weight', 'Weight', 'g'], ['length', 'Length', 'mm'], ['volume', 'Volume', 'ml']];
+const smallest = (m: MeasureKind) => MEASURES.find((x) => x[0] === m)![2];
+
+// Units come from here for the whole system: counting units (Piece, Box…) and units of weight, length and volume.
+// Stock of a weighed item is kept in the smallest unit (g, mm, ml); a unit's size says how many of those it holds.
 export function Units({ units, onChange }: { units: Unit[]; onChange: () => Promise<unknown> }) {
   const [adding, setAdding] = useState(false);
-  const [edit, setEdit] = useState<number | null>(null);
+  const [measure, setMeasure] = useState<MeasureKind>('count');
+  const [size, setSize] = useState('1');
+  const [edit, setEdit] = useState<Unit | null>(null);
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const run = async (p: Promise<unknown>) => { setErr(''); try { await p; setEdit(null); await onChange(); } catch (e) { setErr((e as Error).message); } };
+  const sizeOk = (m: MeasureKind, s: string) => m === 'count' || Number(s) > 0;
   return (
     <div className="card">
-      <div className="spread"><h2 style={{ margin: 0 }}>Units</h2>{!adding && <button onClick={() => setAdding(true)}>+ New unit</button>}</div>
-      <p className="muted">The names items are counted and sold in. How many fit in a pack is set on each product: a carton of 250 ml Coke holds 24, a carton of 1 L holds 12.</p>
-      {adding && <NameCode label="Unit name" placeholder="Dozen" taken={(c) => units.some((u) => u.code === c)} onCancel={() => setAdding(false)}
-        onAdd={async (n, code) => { await api('/units', { name: n, code }); setAdding(false); await onChange(); }} />}
+      <div className="spread"><h2 style={{ margin: 0 }}>Units</h2>{!adding && <button onClick={() => { setAdding(true); setMeasure('count'); setSize('1'); }}>+ New unit</button>}</div>
+      <p className="muted">Every unit in the system comes from this list. Counting units are for pieces and packs: how many fit in a pack is set on each product.
+        Weight, length and volume units are for items sold by measure (rice by the kg, cloth by the yard). Their size is in g, mm or ml.</p>
+      {adding && <div className="val-edit">
+        <div className="row tight">
+          <label className="stack">Measure<select value={measure} onChange={(e) => { setMeasure(e.target.value as MeasureKind); setSize(e.target.value === 'count' ? '1' : ''); }}>
+            {MEASURES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          {measure !== 'count' && <label className="stack" data-tip={`How many ${smallest(measure)} in one. A seer is 933 g, a yard is 914.4 mm`}>Size in {smallest(measure)}
+            <input className="num" inputMode="decimal" style={{ width: 110 }} value={size} onChange={(e) => setSize(e.target.value)} placeholder="933" /></label>}
+        </div>
+        <NameCode label="Unit name" placeholder={measure === 'count' ? 'Dozen' : measure === 'weight' ? 'Seer' : measure === 'length' ? 'Gaj' : 'Pint'}
+          taken={(c) => units.some((u) => u.code === c)} onCancel={() => setAdding(false)}
+          onAdd={async (n, code) => { if (!sizeOk(measure, size)) throw new Error('Enter the size'); await api('/units', { name: n, code, measure, size: Number(size) || 1 }); setAdding(false); await onChange(); }} />
+      </div>}
       {err && <div className="err">{err}</div>}
-      <ul className="unit-list">{units.map((u) => (
-        <li key={u.id}>
-          {edit === u.id ? (
-            <form className="nc-row" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); run(api(`/units/${u.id}`, { name })); }}>
-              <input autoFocus aria-label="Unit name" value={name} maxLength={30} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
-              <button className="primary" disabled={!name.trim()}>Save</button><button type="button" onClick={() => setEdit(null)}>Cancel</button>
-            </form>
-          ) : <>
-            <span>{u.name} <span className="mono muted">{u.code}</span></span>
-            <span className="row tight">
-              <span className="muted unit-used">{u.used ? `${u.used} item${u.used === 1 ? '' : 's'}` : 'not used'}</span>
-              <button className="link" onClick={() => { setEdit(u.id); setName(u.name); }}>Rename</button>
-              {!u.used && <button className="link danger-link" onClick={async () => await ask(`Delete the unit "${u.name}"?`) && run(api(`/units/${u.id}/delete`, {}))}>Delete</button>}
-            </span>
-          </>}
-        </li>))}</ul>
+      {MEASURES.map(([m, label, small]) => {
+        const list = units.filter((u) => (u.measure ?? 'count') === m);
+        if (!list.length) return null;
+        return <Fragment key={m}>
+          <h3 className="unit-head">{label}</h3>
+          <ul className="unit-list">{list.map((u) => (
+            <li key={u.id}>
+              {edit?.id === u.id ? (
+                <form className="nc-row" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); run(api(`/units/${u.id}`, { name, measure: edit.measure, size: Number(edit.size) || 1 })); }}>
+                  <input autoFocus aria-label="Unit name" value={name} maxLength={30} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+                  {m !== 'count' && <input className="num" aria-label={`Size in ${small}`} style={{ width: 100 }} disabled={!!u.used} value={edit.size}
+                    title={u.used ? 'Items use this unit, so its size stays' : `Size in ${small}`} onChange={(e) => setEdit({ ...edit, size: e.target.value })} />}
+                  <button className="primary" disabled={!name.trim()}>Save</button><button type="button" onClick={() => setEdit(null)}>Cancel</button>
+                </form>
+              ) : <>
+                <span>{u.name} <span className="mono muted">{u.code}</span>{m !== 'count' && <span className="muted"> · {Number(u.size) === 1 ? 'smallest unit, stock is kept in it' : `= ${Number(u.size).toLocaleString('en-US')} ${small}`}</span>}</span>
+                <span className="row tight">
+                  <span className="muted unit-used">{u.used ? `${u.used} item${u.used === 1 ? '' : 's'}` : 'not used'}</span>
+                  <button className="link" onClick={() => { setEdit(u); setName(u.name); }}>Edit</button>
+                  {!u.used && <button className="link danger-link" onClick={async () => await ask(`Delete the unit "${u.name}"?`) && run(api(`/units/${u.id}/delete`, {}))}>Delete</button>}
+                </span>
+              </>}
+            </li>))}</ul>
+        </Fragment>;
+      })}
     </div>
   );
 }

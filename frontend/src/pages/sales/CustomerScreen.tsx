@@ -122,7 +122,7 @@ export function CustomerScreen() {
 
   if (bill) {
     const qr = bill.due > 0 && ['mobile', 'bank'].includes(bill.pay?.kind ?? '') ? info.qr.find((q) => q.id === bill.method_id) : undefined;
-    const count = bill.lines.reduce((t, l) => t + l.qty, 0);
+    const count = bill.lines.reduce((t, l) => t + (Number.isInteger(l.qty) ? l.qty : 1), 0);
     const rows = bill.lines.map((l, i) => ({ ...l, n: i + 1 })).reverse(); // the newest scan on top
     const c = bill.customer && r.name_points ? bill.customer : undefined;
     return (

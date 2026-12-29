@@ -702,3 +702,32 @@ main > .cols:has(> div > .tiles) .cart { height: 100%; }
 .till-qr { display: flex; align-items: center; gap: 12px; }
 .till-qr img { width: 88px; height: 88px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 .qr-tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-weight: 500; }
+.unit-head { font-size: 13px; font-weight: 500; color: var(--muted); margin: 16px 0 4px; }
+.measure-rows { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; margin: 4px 0 8px; }
+.measure-rows label { display: inline-flex; align-items: center; gap: 6px; }
+.rule-sub { font-size: 14px; font-weight: 600; margin: 20px 0 4px; }
+.sticker-layout b { color: var(--accent); } .sticker-layout i { font-style: normal; color: #b45309; } .sticker-layout u { text-decoration: none; color: #1d4ed8; }
+.label-design { display: flex; gap: 24px; align-items: flex-start; }
+.label-lines { list-style: none; margin: 0; padding: 0; min-width: 220px; }
+.label-lines li { display: flex; justify-content: space-between; padding: 2px 0; }
+.label-preview { border: 1px solid var(--line); background: #fff; border-radius: 4px; }
+.qty-weight { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-variant-numeric: tabular-nums; display: inline-flex; gap: 6px; align-items: center; }
+.hand-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 4px; }
+.weigh-pad { max-width: 440px; }
+.wp-live { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0 12px; }
+.wp-live b { font-size: 28px; font-variant-numeric: tabular-nums; }
+.wp-live.steady { border-color: var(--accent); }
+.wp-live > label, .wp-live > button { grid-column: 1 / -1; }
+.wp-input { font-size: 28px; padding: 8px 12px; font-variant-numeric: tabular-nums; }
+.warn-line { color: var(--warn); }
+.weigh-grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
+.weigh-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-top: 12px; }
+.weigh-tiles .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; }
+.weigh-tiles .tile.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.weigh-side { display: flex; flex-direction: column; gap: 12px; }
+.weigh-total { display: flex; justify-content: space-between; align-items: baseline; font-size: 20px; font-variant-numeric: tabular-nums; }
+.weigh-total b { font-size: 32px; }
+button.big { padding: 14px; font-size: 16px; }
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stat-row .card { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.stat-row .card b { font-size: 24px; font-variant-numeric: tabular-nums; }

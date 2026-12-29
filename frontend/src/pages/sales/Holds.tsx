@@ -1,18 +1,18 @@
 import type { Check, RestrictedRules } from './Restricted';
 // Hold bill on the till: the held list, the hold slip (with a scannable barcode) and the manager's report.
 import { useEffect, useState } from 'react';
-import { api, ApiError, tk, today } from '../../app/api';
+import { api, ApiError, tk, today, type ScaleRules } from '../../app/api';
 import { ask, askText, withPin } from '../../components/Dialog';
 
 export type Hold = { id: number; hold_no: string; label: string; till: string; till_id: number; customer_id: number | null; customer_name: string | null; customer_phone: string | null;
-  lines: { variant_unit_id: number; quantity: number }[]; discount: number; promo_code: string; items: number; total: number; held_by: string; held_at: string; checks?: Check[] };
+  lines: { variant_unit_id: number; quantity: number; hand_written?: boolean; label?: string; sticker_price?: boolean }[]; discount: number; promo_code: string; items: number; total: number; held_by: string; held_at: string; checks?: Check[] };
 type GuardMode = 'free' | 'record' | 'pin';
 export type GuardRules = { level: 'off' | 'light' | 'full' | 'custom'; modes: Record<string, GuardMode>; custom: Record<string, GuardMode>;
   discount_pct: number; discount_tk: number; whole_bill: boolean; refund_tk: number | null; reason_required?: boolean };
 export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules;
   features?: Record<string, boolean>; take_payment?: boolean; overpay?: 'advance' | 'ask' | 'change';
   unpaid?: { flag_minutes: number; on_close: 'warn' | 'block'; reason_required: boolean; record_always: boolean } | null;
-  restricted?: RestrictedRules | null };
+  restricted?: RestrictedRules | null; scale?: ScaleRules | null };
 /** Minutes a held bill has been waiting. */
 export const waited = (h: { held_at: string }) => (Date.now() - new Date(h.held_at).getTime()) / 60000;
 

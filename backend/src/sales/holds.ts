@@ -8,7 +8,7 @@ import { fail, id, money } from '../core/util.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
 import { mustTill, type Till } from '../core/till.js';
-import { featuresFor, paymentRules, unpaidRules } from '../settings/features.js';
+import { featureOn, featureRules, featuresFor, paymentRules, unpaidRules } from '../settings/features.js';
 import { restrictedRules, checksBody } from './restricted.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 
@@ -34,7 +34,8 @@ export function registerHolds(app: Express) {
     const pay = await paymentRules(pool);
     res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r, guard: await guardRules(pool),
       features: await featuresFor(pool, t.branch_id), take_payment: Boolean(pay?.at_till), overpay: pay?.overpay ?? 'advance',
-      unpaid: await unpaidRules(pool), restricted: await restrictedRules(pool, t.branch_id) });
+      unpaid: await unpaidRules(pool), restricted: await restrictedRules(pool, t.branch_id),
+      scale: await featureOn(pool, 'weighing_scale', t.branch_id) ? await featureRules(pool, 'weighing_scale') : null });
   });
 
   app.get('/api/holds', async (req, res) => {
@@ -52,7 +53,7 @@ export function registerHolds(app: Express) {
   app.post('/api/holds', async (req, res) => {
     const b = z.object({
       label: z.string().trim().max(60).default(''), customer_id: id.nullish(),
-      lines: z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().min(1) })).min(1, 'The bill is empty'),
+      lines: z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().min(1), hand_written: z.boolean().optional(), label: z.string().trim().max(30).optional(), sticker_price: z.boolean().optional() })).min(1, 'The bill is empty'),
       discount: money.default(0), promo_code: z.string().trim().max(40).default(''), total: money,
       checks: checksBody, // restricted items already confirmed: kept for the recall
     }).parse(req.body);
@@ -67,7 +68,7 @@ export function registerHolds(app: Express) {
       return (await c.query(`INSERT INTO held_bills (hold_no, label, branch_id, till_id, customer_id, lines, discount, promo_code, items, total, held_by, checks)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
         [no, b.label, t.branch_id, t.id, b.customer_id ?? null, JSON.stringify(b.lines), b.discount, b.promo_code,
-          b.lines.reduce((n, l) => n + l.quantity, 0), b.total, preparedBy(req), JSON.stringify(b.checks)])).rows[0];
+          b.lines.reduce((n, l) => n + (l.hand_written !== undefined || l.label ? 1 : l.quantity), 0), b.total, preparedBy(req), JSON.stringify(b.checks)])).rows[0];
     });
     res.status(201).json(out);
   });

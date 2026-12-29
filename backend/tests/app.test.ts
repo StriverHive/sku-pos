@@ -1944,8 +1944,8 @@ test('split payment and payment methods: each part lands in its own account; cha
 test('features and customer payments by method: till cash into the drawer, change rule, one reference once, payments to check', async () => {
   const f = (await call('/features')).body;
   assert.equal(f.features.find((x: { key: string }) => x.key === 'customer_payments').on, true); // on by default
-  assert.equal(f.features.find((x: { key: string }) => x.key === 'weighing_scale').on, false);
-  assert.equal((await call('/features', { key: 'weighing_scale', on: true })).status, 409); // not built yet
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'scan_shop').on, false);
+  assert.equal((await call('/features', { key: 'scan_shop', on: true })).status, 409); // not built yet
   assert.equal((await call('/features/branch', { key: 'customer_payments', branch_id: 1, on: false })).status, 400); // shop-wide only
   const all = (await call('/payment-methods')).body as { id: number; kind: string; name: string }[];
   const cash = all.find((m) => m.kind === 'cash')!, mobile = all.find((m) => m.kind === 'mobile')!;
@@ -2205,4 +2205,50 @@ test('money accounts: never used deletes; used, funded or paid into can only be 
   assert.equal((await call(`/accounts/${c.id}`, { is_active: false })).status, 200);
   assert.match((await call(`/accounts/${c.id}/delete`, {})).body.error, /only be archived/);
   assert.equal((await call(`/accounts/${c.id}`, { is_active: true })).status, 200);
+});
+
+test('weighing scale: units with measure, price per kg, stickers read and sold once, hand-written rule', async () => {
+  const units = (await call('/units')).body as { code: string; measure: string; size: string }[];
+  assert.equal(Number(units.find((u) => u.code === 'KG')!.size), 1000);
+  assert.equal((await call('/units', { name: 'Seer', code: 'SEER', measure: 'weight', size: 933 })).status, 201);
+  assert.equal((await call('/units', { name: 'Grain', code: 'GRN', measure: 'weight', size: 1 })).status, 409); // one smallest unit
+  const rice = ((await call('/variants?q=Loose%20Chinigura')).body as any[])[0];
+  assert.equal(rice.measure.code, 'KG'); assert.equal(rice.scale_code, '101');
+  const g = rice.units.find((u: { quantity: number }) => u.quantity === 1);
+  // 1.235 kg at Tk 160/kg = Tk 197.60, hand-written while the feature is off.
+  const s1 = await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: g.id, quantity: 1235, hand_written: true }] });
+  assert.equal(s1.status, 201, JSON.stringify(s1.body)); assert.equal(Number(s1.body.subtotal), 197.6);
+  assert.equal((await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: g.id, quantity: 10 }] })).status, 400); // under 50 g
+  // Switch on; a scale sticker 2 00101 01235 C reads as 1.235 kg of rice.
+  assert.equal((await call('/features', { key: 'weighing_scale', on: true })).status, 204);
+  const d12 = '2' + '00101' + '001235'; // prefix 2, code 5 digits, weight in g 6 digits
+  const body12 = d12.slice(0, 12);
+  const chk = String((10 - ([...body12].reduce((t, ch, i) => t + Number(ch) * (i % 2 ? 3 : 1), 0) % 10)) % 10);
+  const ean = body12 + chk;
+  const read = (await call(`/scale/read?code=${ean}`)).body;
+  assert.equal(read.quantity, 1235); assert.equal(read.amount, 19760); assert.match(read.text, /1\.235 kg/);
+  assert.equal((await call(`/scale/read?code=${body12}${(Number(chk) + 1) % 10}`)).status, 400); // wrong check digit
+  const look = (await call(`/lookup/${ean}`)).body;
+  assert.equal(look.variant.id, rice.id); assert.equal(look.sticker.quantity, 1235);
+  // Same sticker twice on one bill is blocked.
+  const line = { variant_unit_id: g.id, quantity: 1, label: ean };
+  assert.equal((await call('/sales', { payment_method: 'Card', lines: [line, line] })).status, 409);
+  const s2 = await call('/sales', { payment_method: 'Card', lines: [line] });
+  assert.equal(s2.status, 201, JSON.stringify(s2.body)); assert.equal(Number(s2.body.subtotal), 197.6); // weight from the sticker, not the line
+  // Our own numbered sticker sells once.
+  await call('/features/rules', { key: 'weighing_scale', rules: { ways: { hand: true, sticker: true, live: false, station: true } } });
+  const lab = await call('/scale/labels', { variant_id: rice.id, quantity: 500 });
+  assert.equal(lab.status, 201, JSON.stringify(lab.body)); assert.match(lab.body.barcode, /^W\d+$/); assert.equal(Number(lab.body.amount), 80);
+  const own = { variant_unit_id: g.id, quantity: 1, label: lab.body.barcode };
+  assert.equal((await call('/sales', { payment_method: 'Card', lines: [own] })).status, 201);
+  const again = await call('/sales', { payment_method: 'Card', lines: [own] });
+  assert.equal(again.status, 409); assert.match(again.body.error, /already sold/);
+  // Hand-written switched off: refused; the report counts hand-written lines.
+  await call('/features/rules', { key: 'weighing_scale', rules: { hand_written: 'off' } });
+  assert.equal((await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: g.id, quantity: 700, hand_written: true }] })).status, 409);
+  await call('/features/rules', { key: 'weighing_scale', rules: { hand_written: 'allow' } });
+  const today = new Date().toLocaleDateString('en-CA');
+  const rep = (await call(`/reports/weighing?from=2000-01-01&to=${today}`)).body;
+  assert.ok(rep.measured.hand >= 1 && rep.measured.stickers >= 2); assert.ok(rep.labels.some((l: { invoice_no: string | null }) => l.invoice_no));
+  assert.equal((await call('/features', { key: 'weighing_scale', on: false })).status, 204);
 });

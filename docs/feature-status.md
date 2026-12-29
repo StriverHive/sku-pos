@@ -31,7 +31,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 9. Reports | 70% |
 | 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 88% |
-| 12. Hardware and payments | 32% |
+| 12. Hardware and payments | 45% |
 | 13. Security, users, fraud control | 45% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
@@ -66,7 +66,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Customer display: second screen facing the customer (live items, savings, total, big payment QR (set on each payment method, also shown small on the till), thank-you with change; waiting screen with welcome line and today's offers); opens from the till or Setup | ✅ | Setup → Features, off by default; tablet display comes with the kiosk stage |
 | Bill panel with no scrollbar: rows shrink as the bill grows, the oldest fold into one row, View all (F6) shows the whole bill; newest on top; discount and promo behind a link | ✅ | |
 | Take a customer's Credit or installment payment at the till (cash into the drawer, split, receipt) | ✅ | Setup → Features → Customer payments |
-| Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next; switch ready in Setup → Features |
+| Weighing scale: sold by kg/m/litre, scale sticker barcodes (weight or price), hand-written weight with manager rule, live scale (Web Serial), Weigh & label printing, Weighing report | ✅ | Setup → Features, off by default; first version |
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |
 | Shift handover (cashier changes mid-day) | ❌ | Next |
 | Self-checkout, scan as you shop | ❌ | Planned: phone first, kiosk later; switch ready in Setup → Features |
@@ -216,13 +216,13 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Database updates (migrations) with a backup first | ✅ | |
 | Cloud backup built in | ❌ | Later; a Google Drive or OneDrive folder works today |
 
-## 12. Hardware and payments — 25%
+## 12. Hardware and payments — 45%
 
 | Feature | Status | Note |
 |---|---|---|
 | Receipt printer, barcode scanner | ✅ | Test at the shop |
 | Cash drawer kick (drawer opens when printing) | ❌ | Next |
-| Weighing scale | ❌ | Next |
+| Weighing scale | ✅ | Live scale via Web Serial (Chrome/Edge), sticker labels EAN-13 / Code128 |
 | Label printer | ❌ | Next |
 | Card machine connected (the amount is sent to the machine) | ❌ | Later |
 | bKash or Nagad connected (automatic check) | ❌ | Later |

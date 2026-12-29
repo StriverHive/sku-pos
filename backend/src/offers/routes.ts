@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
-import { loadUnits, preparedBy, type Db } from '../inventory/stock.js';
+import { linePaisa, loadUnits, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, fmtMoney, id } from '../core/util.js';
 import { priceCart } from './engine.js';
 
@@ -117,7 +117,7 @@ export function registerOffers(app: Express) {
       customer_id: id.nullish(), promo_code: z.string().trim().max(30).optional() }).parse(req.body);
     if (!b.lines.length) return res.json({ lines: [], applied: [], total: 0, hints: [], code: null });
     const units = await loadUnits(pool, b.lines.map((l) => l.variant_unit_id));
-    const cart = b.lines.map((l) => { const u = units.get(l.variant_unit_id) ?? fail(400, 'Unknown item'); return { variant_id: u.variant_id, line: cents(u.selling_price) * l.quantity, base: l.quantity * u.quantity }; });
+    const cart = b.lines.map((l) => { const u = units.get(l.variant_unit_id) ?? fail(400, 'Unknown item'); return { variant_id: u.variant_id, line: linePaisa(u, l.quantity), base: l.quantity * u.quantity, per: u.per }; });
     const p = await priceCart(pool, cart, { customerId: b.customer_id ?? null, code: b.promo_code });
     let customer = null;
     if (!b.customer_id && p.code?.customer_id) customer = (await pool.query('SELECT id, name, phone FROM customers WHERE id = $1', [p.code.customer_id])).rows[0];
