@@ -603,3 +603,42 @@ main > .cols:has(> div > .tiles) .cart { max-height: 100%; top: 0; }
 @keyframes cs-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .cs-offer, .cs-lines li.new { animation: none; } }
 button.screen-on { border-color: var(--accent); color: var(--accent); }
+
+/* Bill panel with no scrollbar (Sell): the item list takes the free height; rows shrink as the bill grows
+   (d0 normal, d1 compact, d2 tight) and the oldest fold into one row past that. */
+main > .cols:has(> div > .tiles) .cart { height: 100%; }
+@media (min-width: 1600px) { .cols { grid-template-columns: 1fr 460px; } }
+.cart .lines { flex: 1 1 0; min-height: 96px; overflow: hidden; display: flex; flex-direction: column; }
+.cart .line { padding: 8px 0; flex: none; }
+.line-main { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px 28px; gap: 8px; align-items: center; }
+.line-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-amt { text-align: right; font-variant-numeric: tabular-nums; }
+.line-x { border: 0; background: none; padding: 0; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); font-size: 18px; line-height: 1; }
+.line-x:hover { background: #fdecea; color: var(--bad); }
+.line-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; margin-top: 4px; }
+.line-sub select { padding: 2px 6px; font-size: 12px; }
+.line-sub .offer-tag { margin: 0; }
+.cart .line.new { animation: line-new 2s ease-out; }
+@keyframes line-new { from { background: var(--accent-soft); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .cart .line.new { animation: none; } }
+.lines.d1 .line { padding: 5px 0; }
+.lines.d1 .qty button { padding: 2px 9px; }
+.lines.d1 .qty input { padding: 2px; }
+.lines.d2 .line { padding: 2px 0; font-size: 13px; }
+.lines.d2 .qty button { padding: 0 8px; }
+.lines.d2 .qty input { padding: 0; width: 38px; font-size: 13px; }
+.lines.d2 .line-x { height: 24px; }
+.fold-row { flex: none; display: flex; gap: 12px; align-items: center; margin-top: 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; background: #f7f8fa; text-align: left; font-variant-numeric: tabular-nums; }
+.fold-row:hover { border-color: var(--accent); }
+.bill-count { font-size: 13px; font-weight: 400; }
+.disc-link { display: block; margin: 4px 0; }
+.cash-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.cash-row label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bill-all { display: flex !important; flex-direction: column; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+.bill-all-head h2 { margin: 0; }
+.bill-all-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 0 24px; align-content: start; overflow-y: auto; }
+.bill-all-grid .line { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.cash-row { flex-wrap: nowrap; }
+.cash-row label { white-space: nowrap; }
+.cash-row button { padding-inline: 10px; white-space: nowrap; }
+@media (max-width: 1599px) { .cash-row button:nth-of-type(3) { display: none; } }

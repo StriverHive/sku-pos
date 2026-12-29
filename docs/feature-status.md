@@ -63,6 +63,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Unpaid bill control: long-waiting held bills flagged, drawer closing warns or blocks, every cancelled bill recorded with a reason, dashboard tile | ✅ | Setup → Features, on in Warn mode |
 | Restricted items: age check (cigarettes), prescription (medicines), buyer recorded (chemicals), limit per bill or per customer per day, selling hours, cashier note; set on a category or a product; refusals and checks kept in Approvals; presets Superstore / Pharmacy / Hardware | ✅ | Setup → Features, off by default |
 | Customer display: second screen facing the customer (live items, savings, total, bKash QR, thank-you with change; waiting screen with welcome line and today's offers); opens from the till or Setup | ✅ | Setup → Features, off by default; tablet display comes with the kiosk stage |
+| Bill panel with no scrollbar: rows shrink as the bill grows, the oldest fold into one row, View all (F6) shows the whole bill; newest on top; discount and promo behind a link | ✅ | |
 | Take a customer's Credit or installment payment at the till (cash into the drawer, split, receipt) | ✅ | Setup → Features → Customer payments |
 | Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next; switch ready in Setup → Features |
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |

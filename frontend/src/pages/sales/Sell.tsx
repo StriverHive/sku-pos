@@ -1,6 +1,6 @@
 import { ask, askText, withPin, type TillApproval } from '../../components/Dialog';
 import { HeldList, HoldSlip, waited, type Hold, type TillInfo } from './Holds';
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   apiAll,
@@ -456,9 +456,90 @@ export function Sell() {
     } catch (e) { setErr((e as Error).message); countHeld(); }
   };
 
+  // Bill panel without a scrollbar: rows get smaller as the bill grows (0 normal, 1 compact, 2 tight); when even
+  // tight rows don't fit, the oldest items fold into one row and "View all" (F6) shows the whole bill.
+  const linesRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState({ lvl: 0, fold: 0 });
+  const [room, setRoom] = useState(0);
+  const [allOpen, setAllOpen] = useState(false);
+  const [showDisc, setShowDisc] = useState(false);
+  const discOpen = showDisc && cart.length > 0;
+  useEffect(() => {
+    const el = linesRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setRoom(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fitKey = `${cartKey}|${offer?.lines.map((l) => l.discount).join(",")}|${room}|${discOpen}|${method}`;
+  useLayoutEffect(() => { setFit({ lvl: 0, fold: 0 }); }, [fitKey]);
+  useLayoutEffect(() => {
+    const el = linesRef.current;
+    if (!el || el.scrollHeight <= el.clientHeight + 1) return;
+    if (fit.lvl < 2) setFit({ lvl: fit.lvl + 1, fold: 0 });
+    else if (fit.fold < cart.length - 1) setFit({ lvl: 2, fold: fit.fold + 1 });
+  });
+  useEffect(() => { if (!cart.length) { setAllOpen(false); setShowDisc(false); } }, [cart.length]);
+
+  const billLine = (i: number, lvl: number) => {
+    const l = cart[i];
+    const u = unitOf(l);
+    const best = cheaper(l.qty * u.quantity, l.v.units);
+    const r = till?.restricted && l.v.restrict ? l.v.restrict : null, t = till?.restricted;
+    const tags: string[] = [];
+    if (r && t) {
+      if (t.types.age && r.age !== undefined) tags.push(`Age checked ${r.age || t.min_age}+`);
+      if (t.types.rx && r.rx) tags.push("Prescription recorded");
+      if (t.types.buyer && r.buyer) tags.push("Buyer recorded");
+      if (t.types.note && r.note) tags.push(`Note: ${r.note}`);
+    }
+    const off = offer?.lines[i]?.label && offer.lines[i].discount > 0 ? offer.lines[i] : null;
+    const name = `${l.v.product_name}${l.v.options ? ` ${l.v.options}` : ""}`;
+    return (
+      <div key={i} className={"line" + (i === cart.length - 1 ? " new" : "")}>
+        <div className="line-main">
+          <span className="line-name" title={name}><b>{l.v.product_name}</b>{l.v.options && <span className="muted"> {l.v.options}</span>}</span>
+          <span className="qty">
+            <button aria-label={`One less ${name}`} onClick={() => setQty(i, l.qty - 1)}>−</button>
+            <input aria-label={`Quantity of ${name}`} value={l.qty} onChange={(e) => setQty(i, Number(e.target.value.replace(/\D/g, "")) || 1)} />
+            <button aria-label={`One more ${name}`} onClick={() => setQty(i, l.qty + 1)}>+</button>
+          </span>
+          <b className="line-amt">{tk(u.selling_price * l.qty)}</b>
+          <button className="line-x" aria-label={`Remove ${name}`} data-tip="Remove" onClick={() => setQty(i, 0)}>×</button>
+        </div>
+        {lvl === 0 && (l.qty > 1 || l.v.units.length > 1 || off || tags.length > 0) && (
+          <div className="line-sub muted">
+            {l.v.units.length > 1 ? (
+              <select aria-label={`Unit of ${name}`} value={l.unitId} onChange={async (e) => {
+                const unitId = Number(e.target.value);
+                const to = l.v.units.find((x) => x.id === unitId)!;
+                const cut = u.selling_price * l.qty - to.selling_price;
+                if (cut > 0 && !(await guardCut("remove_item", cut, `${l.v.product_name}: ${l.qty} ${u.unit} → 1 ${to.unit}`))) return;
+                setCart((c) => c.map((x, j) => (j === i ? { ...x, unitId, qty: 1 } : x)));
+              }}>
+                {l.v.units.map((x) => <option key={x.id} value={x.id}>{x.unit}{x.quantity > 1 ? ` of ${x.quantity}` : ""}</option>)}
+              </select>
+            ) : null}
+            {l.qty > 1 && <span>{tk(u.selling_price)} each</span>}
+            {off && <span className="offer-tag">{off.label} − {tk(off.discount)}</span>}
+            {tags.length > 0 && <span>{tags.join(" · ")}</span>}
+          </div>
+        )}
+        {lvl === 0 && best.mix.length > 1 && best.cost < u.selling_price * l.qty && (
+          <div className="hint">
+            Cheaper as {best.mix.map((m) => `${m.qty} ${m.u.unit}`).join(" + ")}: {tk(best.cost)} (saves {tk(u.selling_price * l.qty - best.cost)}){" "}
+            <button className="link" onClick={() => setCart((c) => [...c.slice(0, i), ...best.mix.map((m) => ({ v: l.v, unitId: m.u.id, qty: m.qty })), ...c.slice(i + 1)])}>Apply</button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // Keyboard: F2 = search, F8 = hold, F9 = pay.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.key === "F6" && cart.length) { e.preventDefault(); setAllOpen((o) => !o); }
+      if (e.key === "Escape" && allOpen) setAllOpen(false);
       if (e.key === "F2") {
         e.preventDefault();
         search.current?.focus();
@@ -510,7 +591,15 @@ export function Sell() {
               </span>
             ))}
         </div>
-        <div className="tiles">
+        {allOpen ? (
+          <div className="tiles bill-all">
+            <div className="spread bill-all-head">
+              <h2>Whole bill · {cart.length} items, {cart.reduce((t, l) => t + l.qty, 0)} pcs <span className="muted">{tk(subtotal)}</span></h2>
+              <button onClick={() => setAllOpen(false)}>Back to products (Esc)</button>
+            </div>
+            <div className="bill-all-grid">{cart.map((_, i) => cart.length - 1 - i).map((i) => billLine(i, 1))}</div>
+          </div>
+        ) : <div className="tiles">
           {shown.map((v) => {
             const left = v.stock_quantity - inCart(v.id);
             const base = v.units[0];
@@ -558,7 +647,7 @@ export function Sell() {
             );
           })}
           {shown.length === 0 && <p className="muted">No products match.</p>}
-        </div>
+        </div>}
       </div>
 
       <div className="card cart">
@@ -592,7 +681,7 @@ export function Sell() {
           if (d) api<{ customer: Customer }>(`/customers/${customer.id}/statement`).then((s) => setCustomer({ ...customer, owes: s.customer.owes })).catch(() => {});
         }} />}
         <div className="spread">
-          <h2>Current bill</h2>
+          <h2>Current bill{cart.length > 0 && <small className="muted bill-count"> · {cart.length} item{cart.length > 1 ? "s" : ""}, {cart.reduce((t, l) => t + l.qty, 0)} pcs</small>}</h2>
           <div className="row tight">
             {screenOn && <button onClick={openCustomerScreen} className={screenLive ? "screen-on" : ""}
               data-tip={screenLive ? "The customer screen is showing this bill" : "Opens the screen facing the customer; drag it to that monitor and press F11"}>
@@ -609,104 +698,19 @@ export function Sell() {
           </div>
         </div>
         {note && <p className="muted" role="status">{note}</p>}
-        <div className="lines">
+        <div className={"lines d" + fit.lvl} ref={linesRef}>
           {cart.length === 0 && (
             <p className="muted">Scan a barcode or tap a product.</p>
           )}
-          {cart.map((l, i) => {
-            const u = unitOf(l);
-            const best = cheaper(l.qty * u.quantity, l.v.units);
-            return (
-              <div key={i} className="line">
-                <div className="spread">
-                  <b>{l.v.product_name}</b>
-                  <b>{tk(u.selling_price * l.qty)}</b>
-                </div>
-                <div className="muted">
-                  {l.v.options} {l.v.options && "·"} {tk(u.selling_price)} /{" "}
-                  {u.unit}
-                </div>
-                {offer?.lines[i]?.label && offer.lines[i].discount > 0 && (
-                  <div className="offer-tag">{offer.lines[i].label} <span>− {tk(offer.lines[i].discount)}</span></div>
-                )}
-                {till?.restricted && l.v.restrict && (() => {
-                  const r = l.v.restrict, t = till.restricted!, tags: string[] = [];
-                  if (t.types.age && r.age !== undefined) tags.push(`Age checked ${r.age || t.min_age}+`);
-                  if (t.types.rx && r.rx) tags.push("Prescription recorded");
-                  if (t.types.buyer && r.buyer) tags.push("Buyer recorded");
-                  return <>
-                    {tags.length > 0 && <div className="muted" style={{ fontSize: 12 }}>{tags.join(" · ")}</div>}
-                    {t.types.note && r.note && <div className="muted" style={{ fontSize: 12 }}>Note: {r.note}</div>}
-                  </>;
-                })()}
-                <div className="row" style={{ marginTop: 4, marginBottom: 0 }}>
-                  <span className="qty">
-                    <button onClick={() => setQty(i, l.qty - 1)}>−</button>
-                    <input
-                      value={l.qty}
-                      onChange={(e) =>
-                        setQty(
-                          i,
-                          Number(e.target.value.replace(/\D/g, "")) || 1,
-                        )
-                      }
-                    />
-                    <button onClick={() => setQty(i, l.qty + 1)}>+</button>
-                  </span>
-                  {l.v.units.length > 1 && (
-                    <select
-                      value={l.unitId}
-                      onChange={async (e) => {
-                        const unitId = Number(e.target.value);
-                        const to = l.v.units.find((x) => x.id === unitId)!;
-                        const cut = u.selling_price * l.qty - to.selling_price;
-                        if (cut > 0 && !(await guardCut("remove_item", cut, `${l.v.product_name}: ${l.qty} ${u.unit} → 1 ${to.unit}`))) return;
-                        setCart((c) => c.map((x, j) => (j === i ? { ...x, unitId, qty: 1 } : x)));
-                      }}
-                    >
-                      {l.v.units.map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.unit}
-                          {x.quantity > 1 ? ` of ${x.quantity}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <button
-                    className="link"
-                    style={{ marginLeft: "auto", color: "var(--bad)" }}
-                    onClick={() => setQty(i, 0)}
-                  >
-                    Remove
-                  </button>
-                </div>
-                {best.mix.length > 1 && best.cost < u.selling_price * l.qty && (
-                  <div className="hint">
-                    Cheaper as{" "}
-                    {best.mix.map((m) => `${m.qty} ${m.u.unit}`).join(" + ")}:{" "}
-                    {tk(best.cost)} (saves{" "}
-                    {tk(u.selling_price * l.qty - best.cost)}){" "}
-                    <button
-                      className="link"
-                      onClick={() =>
-                        setCart((c) => [
-                          ...c.slice(0, i),
-                          ...best.mix.map((m) => ({
-                            v: l.v,
-                            unitId: m.u.id,
-                            qty: m.qty,
-                          })),
-                          ...c.slice(i + 1),
-                        ])
-                      }
-                    >
-                      Apply
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {/* Newest first; when even the tight rows don't fit, the oldest fold into one row (View all shows them). */}
+          {cart.map((_, i) => cart.length - 1 - i).filter((i) => i >= fit.fold).map((i) => billLine(i, fit.lvl))}
+          {fit.fold > 0 && (
+            <button className="fold-row" onClick={() => setAllOpen(true)} data-tip="Shows the whole bill over the products (F6)">
+              <span className="grow">{fit.fold} earlier item{fit.fold > 1 ? "s" : ""} · {cart.slice(0, fit.fold).reduce((t, l) => t + l.qty, 0)} pcs</span>
+              <b>{tk(cart.slice(0, fit.fold).reduce((t, l) => t + unitOf(l).selling_price * l.qty, 0))}</b>
+              <span className="link">View all</span>
+            </button>
+          )}
         </div>
 
         <div style={{ borderTop: "2px solid var(--line)", paddingTop: 10 }}>
@@ -718,6 +722,9 @@ export function Sell() {
           ))}
           {offerOff > 0 && <div className="spread offer-line">Offers total <span>− {tk(offerOff)}</span></div>}
           {offer?.hints.map((h) => <div key={h} className="hint">{h}</div>)}
+          {!discOpen && !promo && !Number(discount) ? (
+            <button className="link disc-link" onClick={() => setShowDisc(true)} disabled={!cart.length}>+ Discount / promo code</button>
+          ) : <>
           <form className="promo" onSubmit={(e) => { e.preventDefault(); setPromo(promoIn.trim().toUpperCase()); }}>
             <input value={promoIn} placeholder="Promo code" aria-label="Promo code" onChange={(e) => setPromoIn(e.target.value)} />
             {promo ? <button type="button" className="link" onClick={() => { setPromo(""); setPromoIn(""); }}>Remove</button>
@@ -738,6 +745,7 @@ export function Sell() {
               onChange={(e) => setDiscount(e.target.value)}
             />
           </div>
+          </>}
           {vat > 0 && (
             <div className="spread">
               VAT {vatPct}% <span>{tk(vat)}</span>
@@ -832,22 +840,13 @@ export function Sell() {
           )}
           {isCash && cart.length > 0 && due > 0 && (
             <>
-              <div className="row">
-                {quick.map((x) => (
-                  <button key={x} onClick={() => setCash(String(x))}>
-                    {x === due ? "Exact" : tk(x)}
-                  </button>
+              <div className="cash-row">
+                <label className="grow">Cash received
+                  <input className="num" style={{ textAlign: "right", width: 110 }} inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+                </label>
+                {quick.slice(0, 3).map((x) => (
+                  <button key={x} onClick={() => setCash(String(x))}>{x === due ? "Exact" : tk(x)}</button>
                 ))}
-              </div>
-              <div className="spread">
-                Cash received
-                <input
-                  className="num"
-                  style={{ textAlign: "right", width: 120 }}
-                  inputMode="decimal"
-                  value={cash}
-                  onChange={(e) => setCash(e.target.value)}
-                />
               </div>
               {cash && (
                 <div
