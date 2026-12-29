@@ -16,6 +16,7 @@ import { paymentRules } from '../settings/features.js';
 import { checkRestricted, checksBody } from './restricted.js';
 import { approval, bigDiscount, guardRules, tillGuard, type Action } from './guard.js';
 import { checkScaleLines, sellLabels } from './scale.js';
+import { basketForSale, payBasket } from '../shop/baskets.js';
 import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
 // hand_written / label: items sold by measure (weighing scale); label = the scanned scale sticker.
 const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive(),
@@ -35,6 +36,7 @@ const saleBody = z.object({
   promo_code: z.string().trim().max(30).optional(), // offers engine: shared or personal promo code
   approval,                                     // manager PIN for a big discount, credit over the limit or expired goods
   checks: checksBody,                           // restricted items: age, prescription, buyer, as the till confirmed them
+  basket_id: id.optional(),                     // Scan as you shop: the basket this bill pays (its check must be finished)
 });
 
 // creditCents: value of goods returned in an exchange, taken off what the customer must pay now.
@@ -74,6 +76,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   if (b.promo_code && offer.code && !offer.code.ok) fail(400, offer.code.message); // a typed code that can't apply stops the bill, never silently dropped
   const customerId = b.customer_id ?? offer.code?.customer_id ?? null;
   const till = await mustTill(c);
+  if (b.basket_id) await basketForSale(c, b.basket_id, till.id);
   // The counter's branch may charge its own VAT rate (Setup → Branches & counters); else the shop's.
   const { vat_percent: vatPct, expired_sale_rule: rule } = (await c.query(`SELECT COALESCE(b.vat_percent, s.vat_percent)::float AS vat_percent, s.expired_sale_rule
     FROM shop_settings s, branches b WHERE b.id = $1`, [till.branch_id])).rows[0];
@@ -155,6 +158,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   if (earned || pointsPaid) await c.query('UPDATE sales SET points_earned = $2, points_used = $3, points_paid = $4 / 100.0, point_value = $5 WHERE id = $1',
     [s.id, earned, b.points_used, pointsPaid, rules.value]);
   await sellLabels(c, s.id, scale.lines.flatMap((x) => x.label_id ? [x.label_id] : []));
+  if (b.basket_id) await payBasket(c, b.basket_id, s.id, by);
   await postDoc(c, 'sale', s.id, { by });
   return { sale: s, leftover: creditCents - credit };
 }

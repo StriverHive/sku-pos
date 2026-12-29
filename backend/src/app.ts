@@ -26,11 +26,14 @@ import { registerCustomerPayments } from './customers/receipts.js';
 import { registerRestricted } from './sales/restricted.js';
 import { registerDisplay } from './sales/display.js';
 import { registerScale } from './sales/scale.js';
+import { deviceGate, registerDevices } from './core/devices.js';
+import { registerBaskets } from './shop/baskets.js';
 import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
 app.use(express.json({ limit: '1mb' })); // room for a payment QR picture
 app.use(tillMiddleware);
+app.use(deviceGate); // Setup → Features → Approved devices
 app.use((_req, res, next) => { if (restoring) res.status(503).json({ error: 'A backup is being restored. Wait a minute, then reload' }); else next(); });
 
 registerPurchasing(app);
@@ -49,6 +52,8 @@ registerCustomerPayments(app);
 registerRestricted(app);
 registerDisplay(app);
 registerScale(app);
+registerDevices(app);
+registerBaskets(app);
 registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);

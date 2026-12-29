@@ -2252,3 +2252,119 @@ test('weighing scale: units with measure, price per kg, stickers read and sold o
   assert.ok(rep.measured.hand >= 1 && rep.measured.stickers >= 2); assert.ok(rep.labels.some((l: { invoice_no: string | null }) => l.invoice_no));
   assert.equal((await call('/features', { key: 'weighing_scale', on: false })).status, 204);
 });
+
+test('scan as you shop: approved devices, shopper basket, spot and full check, paid at the till', async () => {
+  const { decide } = await import('../src/shop/baskets.js');
+  // A call with its own cookie jar (one browser).
+  const browser = () => {
+    let cookie = '';
+    return async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
+      const r = await fetch(base + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+        headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers } });
+      const set = r.headers.getSetCookie().find((x) => x.startsWith('skupos_device='));
+      if (set) cookie = set.split(';')[0];
+      const text = await r.text();
+      try { return { status: r.status, body: r.status === 204 ? null : JSON.parse(text) }; } catch { throw new Error(`${path}: ${r.status} ${text.slice(0, 80)}`); }
+    };
+  };
+  const main = browser(), scanner = browser(), phone = browser();
+  assert.equal((await main('/devices/hello')).body.lock, false);
+  assert.equal((await main('/features', { key: 'scan_shop', on: true })).status, 409); // needs Approved devices
+  assert.equal((await main('/features', { key: 'device_lock', on: true })).status, 204);
+  assert.equal((await call('/variants?q=')).status, 401);           // a browser without a cookie is locked out
+  assert.equal((await main('/variants?q=')).status, 200);           // the one that turned it on is approved
+  // A new device asks with a code; approved as a scanner it still can't open the staff system.
+  const hi = (await scanner('/devices/hello')).body;
+  assert.equal(hi.approved, false); assert.match(hi.code, /^\d{6}$/);
+  assert.equal((await scanner('/variants?q=')).status, 401);
+  assert.equal((await main('/devices/approve', { code: hi.code, name: 'Scanner 1', kind: 'scanner' })).status, 400); // needs its branch
+  const branch = (await main('/till')).body.branch_id;
+  assert.equal((await main('/devices/approve', { code: hi.code, name: 'Scanner 1', kind: 'scanner', branch_id: branch })).status, 200);
+  assert.equal((await scanner('/variants?q=')).status, 401);
+  assert.equal((await main('/devices/approve', { code: '000000', name: 'X' })).status, 404);
+  const me = (await main('/devices')).body.find((d: { me: boolean }) => d.me);
+  assert.equal((await main(`/devices/${me.id}/revoke`, {})).status, 409); // not yourself
+  assert.equal((await main('/features', { key: 'device_lock', on: false })).status, 204); // allowed while Scan as you shop is off
+  assert.equal((await main('/features', { key: 'device_lock', on: true })).status, 204);
+
+  // Switch on, with every random check off so the test decides what happens.
+  assert.equal((await main('/features', { key: 'scan_shop', on: true })).status, 204);
+  assert.equal((await main('/features', { key: 'device_lock', on: false })).status, 409); // Scan as you shop needs it
+  const items = ((await main('/variants?q=')).body as any[]).filter((v) => !v.measure && !Object.keys(v.restrict ?? {}).length && v.stock_quantity > 5 && v.units.length === 1);
+  const a = items[0], other = items.find((v) => v.category_id !== a.category_id)!;
+  await main('/features/rules', { key: 'scan_shop', rules: { ways: { devices: true, phone: true }, who: 'anyone', spot_normal: 0, spot_trusted: 0, full_bill: 0,
+    marks: { [String(other.category_id)]: { counter: true } } } });
+  assert.equal((await scanner('/shop/info')).body.scanner, true);
+  const info = (await phone(`/shop/info?b=${branch}`)).body;
+  assert.equal(info.on, true); assert.equal(info.scanner, false);
+  const st = (await phone('/shop/start', { branch_id: branch })).body;
+  assert.match(st.token, /^[A-Za-z0-9_-]{32}$/); assert.match(st.basket_no, /^\d{4}$/);
+  const t = st.token;
+  assert.equal((await phone('/shop/scan', { t, code: 'NO-SUCH-CODE' })).body.reason, 'not_found');
+  assert.equal((await phone('/shop/scan', { t, code: other.sku })).body.reason, 'counter');
+  const rice = ((await main('/variants?q=Loose%20Chinigura')).body as any[])[0];
+  assert.equal((await phone('/shop/scan', { t, code: rice.sku })).body.reason, 'weigh');
+  await phone('/shop/scan', { t, code: a.sku });
+  const v2 = (await phone('/shop/scan', { t, code: a.sku })).body;
+  assert.equal(v2.lines.length, 1); assert.equal(v2.lines[0].quantity, 2);
+  assert.equal(v2.total, Number(a.units[0].selling_price) * 2);
+  assert.equal((await phone('/shop/basket?t=' + 'x'.repeat(32))).status, 404); // another basket's token
+  const fin = (await phone('/shop/finish', { t })).body; assert.equal(fin.status, 'finished', JSON.stringify(fin));
+  assert.equal((await phone('/shop/scan', { t, code: a.sku })).status, 409); // finished: locked
+
+  // At the till: no phone number = new customer = spot check of the picked line.
+  const open = (await main('/baskets/open', { code: `SG${(await main(`/baskets/find?q=${st.basket_no}`)).body[0].id}` })).body;
+  assert.equal(open.check.kind, 'spot'); assert.equal(open.check.picks.length, 1); assert.equal(open.check.picks[0].weighed, false);
+  assert.equal((await phone('/shop/basket?t=' + t)).body.status, 'at_till');
+  const bill = { payment_method: 'Card', basket_id: open.id, lines: open.lines };
+  assert.equal((await main('/sales', bill)).status, 409); // check first
+  // Only 1 in the bag, 2 scanned → mismatch, then a full check finds one more of another item.
+  const spot = (await main(`/baskets/${open.id}/check`, { counts: [{ n: 0, base: 1 }] })).body;
+  assert.equal(spot.result, 'mismatch'); assert.equal(spot.next, 'full');
+  const bag = [{ variant_unit_id: a.units[0].id, quantity: 2 }, { variant_unit_id: other.units[0].id, quantity: 1 }];
+  const full = (await main(`/baskets/${open.id}/check`, { bag })).body;
+  assert.equal(full.result, 'mismatch'); assert.equal(full.missing, Number(other.units[0].selling_price));
+  const appr = (await main('/till-guard/report?from=2000-01-01&to=2100-01-01')).body;
+  assert.ok(JSON.stringify(appr).includes('scan_mismatch'));
+  const sale = await main('/sales', { ...bill, lines: full.lines });
+  assert.equal(sale.status, 201, JSON.stringify(sale.body));
+  assert.equal((await main('/baskets/open', { id: open.id })).status, 409); // already paid
+  assert.equal((await phone('/shop/basket?t=' + t)).body.status, 'paid');
+
+  // A known customer passes clean checks and moves up; Watch always gets a full check.
+  const cust = (await main('/customers', { name: 'Scan Shopper', phone: '01711000999' })).body;
+  const s2 = (await phone('/shop/start', { branch_id: branch, phone: '01711-000999' })).body;
+  await phone('/shop/scan', { t: s2.token, code: a.sku });
+  await phone('/shop/finish', { t: s2.token });
+  const o2 = (await main('/baskets/open', { code: s2.basket_no })).body;
+  assert.equal(o2.customer.id, cust.id); assert.equal(o2.check.kind, 'spot');
+  assert.equal((await main(`/baskets/${o2.id}/check`, { counts: [{ n: 0, base: 1 }] })).body.result, 'pass');
+  assert.equal((await main('/sales', { payment_method: 'Card', basket_id: o2.id, lines: o2.lines })).status, 201);
+  assert.equal((await pool.query('SELECT clean_checks FROM customers WHERE id = $1', [cust.id])).rows[0].clean_checks, 1);
+  // Send back to the shopper, cancel; turning the feature off stops new baskets.
+  const s3 = (await phone('/shop/start', { branch_id: branch })).body;
+  await phone('/shop/scan', { t: s3.token, code: a.sku });
+  const o3 = (await main('/baskets/open', { code: s3.basket_no })).body;
+  assert.equal((await main(`/baskets/${o3.id}/release`, {})).status, 204);
+  assert.equal((await phone('/shop/basket?t=' + s3.token)).body.status, 'open');
+  assert.equal((await phone('/shop/cancel', { t: s3.token })).body.status, 'cancelled');
+  const rep = (await main('/reports/scan-go?from=2000-01-01&to=2100-01-01')).body;
+  assert.equal(rep.summary.paid, 2); assert.equal(rep.summary.cancelled, 1);
+  assert.ok(rep.checks.some((k: { kind: string; result: string }) => k.kind === 'full' && k.result === 'mismatch'));
+
+  // The check rule on its own: Watch → full; a dear weighed line is always reweighed; random share near the setting.
+  const r = { full_removals: 5, full_bill: 5000, reweigh_over: 300, spot_normal: 20, spot_trusted: 5, spot_items: 3 } as any;
+  const row = (line: number, per = 1) => ({ line, per, restricted: false, problem: '' });
+  assert.equal(decide(r, { trust: 'watch', removals: 0, total: 10, rows: [row(10)] }).kind, 'full');
+  assert.equal(decide(r, { trust: 'normal', removals: 6, total: 10, rows: [row(10)] }).kind, 'full');
+  const w = decide(r, { trust: 'trusted', removals: 0, total: 900, rows: [row(5), row(500, 1000), row(6)] });
+  assert.equal(w.kind, 'spot'); assert.ok(w.picks.includes(1));
+  let n = 0;
+  for (let i = 0; i < 1000; i++) if (decide(r, { trust: 'normal', removals: 0, total: 50, rows: [row(50)] }).kind === 'spot') n++;
+  assert.ok(n > 140 && n < 260, `spot share ${n}/1000`);
+
+  assert.equal((await main('/features', { key: 'scan_shop', on: false })).status, 204);
+  assert.equal((await phone('/shop/start', { branch_id: branch })).body.reason, 'off');
+  assert.equal((await main('/features', { key: 'device_lock', on: false })).status, 204);
+  assert.equal((await call('/variants?q=')).status, 200);
+});

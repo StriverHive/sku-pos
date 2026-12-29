@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
 import { type Db, preparedBy } from '../inventory/stock.js';
 import { fail, id } from '../core/util.js';
+import { approveHere } from '../core/devices.js';
 
 // built: false = shown as coming in a later update. branch: a branch may differ from the shop.
 export const FEATURES = {
@@ -14,7 +15,8 @@ export const FEATURES = {
   restricted_items: { name: 'Restricted items', branch: true, built: true },
   customer_display: { name: 'Customer display', branch: true, built: true },
   weighing_scale: { name: 'Weighing scale', branch: true, built: true },
-  scan_shop: { name: 'Scan as you shop', branch: true, built: false },
+  device_lock: { name: 'Approved devices', branch: false, built: true },
+  scan_shop: { name: 'Scan as you shop', branch: true, built: true },
 } as const;
 export type Feature = keyof typeof FEATURES;
 const KEYS = Object.keys(FEATURES) as [Feature, ...Feature[]];
@@ -71,6 +73,30 @@ const RULES = {
     request: z.enum(['none', 'W', 'P', 'ENQ']).default('none'),            // what the till sends to ask the scale for a reading
     stable_ms: z.coerce.number().int().min(0).max(3000).default(600),      // the same reading this long counts as steady
   }),
+  scan_shop: z.object({
+    ways: z.object({ devices: z.boolean().default(true), phone: z.boolean().default(false) }).default({}), // shop scanners, customers' own phones
+    who: z.enum(['anyone', 'phone', 'members', 'trusted']).default('phone'),     // who may start a basket
+    member_group_id: z.coerce.number().int().positive().nullable().default(null), // members = this customer group
+    max_items: z.coerce.number().int().min(1).max(500).default(60),
+    max_bill: z.coerce.number().min(1).max(1e8).default(10000),
+    expire_hours: z.coerce.number().int().min(1).max(24).default(3),            // no activity this long = abandoned
+    spot_normal: z.coerce.number().int().min(0).max(100).default(20),            // % of Normal baskets spot checked
+    spot_trusted: z.coerce.number().int().min(0).max(100).default(5),
+    spot_items: z.coerce.number().int().min(1).max(20).default(3),
+    full_removals: z.coerce.number().int().min(1).max(100).default(5),           // more removals than this = full check
+    full_bill: z.coerce.number().min(0).max(1e8).default(5000),                  // a bill over this = full check (0 = never)
+    reweigh_over: z.coerce.number().min(0).max(1e8).default(300),                // a weighed line over this is always reweighed
+    reweigh_pct: z.coerce.number().min(0).max(20).default(2),                    // allowed difference on a reweigh
+    to_normal: z.coerce.number().int().min(1).max(100).default(2),               // clean checks: New → Normal
+    to_trusted: z.coerce.number().int().min(1).max(500).default(10),             // clean checks: Normal → Trusted
+    watch_days: z.coerce.number().int().min(1).max(365).default(30),
+    marks: z.record(z.string().regex(/^\d+$/), z.object({ counter: z.boolean().optional(), tag: z.boolean().optional(), theft: z.boolean().optional() })).default({}), // per category
+    langs: z.array(z.enum(['en', 'bn', 'ar'])).min(1).default(['en', 'bn']),     // shopper page languages, first = default
+    address: z.string().trim().max(200).default(''),                              // the address phones open (poster QR)
+    wifi_name: z.string().trim().max(32).default(''),
+    wifi_pass: z.string().max(63).default(''),
+    privacy_days: z.coerce.number().int().min(7).max(3650).default(90),           // basket history kept this long
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
   flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
@@ -80,6 +106,10 @@ const LABEL: Record<string, string> = { at_till: 'Take payments at the till', ov
   price_wins: 'Price on old stickers', sticker_hours: 'Sticker valid (hours)', twice: 'Same sticker twice', own_barcode: 'Our sticker barcode', label_size: 'Label size',
   label_lines: 'Label lines', label_note: 'Label note', label_big: 'Large text on label', rounding: 'Round weighed lines to', baud: 'Scale speed (baud)', request: 'Ask the scale with',
   stable_ms: 'Steady reading (ms)',
+  who: 'Who may use it', member_group_id: 'Members group', max_items: 'Most items per basket', max_bill: 'Highest bill per basket', expire_hours: 'Basket expires after (h)',
+  spot_normal: 'Spot check Normal (%)', spot_trusted: 'Spot check Trusted (%)', spot_items: 'Items to check', full_removals: 'Full check after removals', full_bill: 'Full check over',
+  reweigh_over: 'Reweigh weighed items over', reweigh_pct: 'Reweigh difference (%)', to_normal: 'Clean checks to Normal', to_trusted: 'Clean checks to Trusted', watch_days: 'Watch lasts (days)',
+  marks: 'Category marks', langs: 'Shopper languages', address: 'Shopper page address', wifi_name: 'Wifi name', wifi_pass: 'Wifi password', privacy_days: 'Keep basket history (days)',
   offer_seconds: 'Seconds per offer', offer_count: 'Offers shown', clock: 'Show the clock', thanks_seconds: 'Thank-you screen (s)' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
@@ -127,7 +157,19 @@ async function impact(c: Db, key: Feature): Promise<string> {
     const n = Number((await c.query('SELECT count(*) AS n FROM products WHERE measure_unit_id IS NOT NULL')).rows[0].n);
     return `Stickers stop being read and the Weigh & label counter closes. ${n} item${n === 1 ? '' : 's'} sold by measure can still be sold with a hand-written weight. Bills and stickers already made stay as they are.`;
   }
+  if (key === 'device_lock') return 'Any device on the shop network can open the whole system again, without approval. The list of devices is kept, so turning it back on works at once.';
+  if (key === 'scan_shop') {
+    const n = Number((await c.query("SELECT count(*) AS n FROM baskets WHERE status IN ('open', 'finished', 'at_till')")).rows[0].n);
+    return `No new baskets can start. ${n} basket${n === 1 ? '' : 's'} already started can still be paid at a till. Baskets, checks and trust levels already recorded stay as they are.`;
+  }
   return 'Nothing has been recorded with it yet.';
+}
+
+// Customers' phones and shop scanners must never reach the staff system: Scan as you shop needs Approved devices.
+async function lockRules(c: Db, key: Feature, on: boolean) {
+  if (key === 'scan_shop' && on && !(await featureOn(c, 'device_lock'))) fail(409, 'Turn on Approved devices first, so shoppers can open only the shopping page');
+  if (key === 'device_lock' && !on && ((await featureOn(c, 'scan_shop'))
+    || (await c.query("SELECT 1 FROM branches WHERE (features ->> 'scan_shop')::boolean IS TRUE")).rowCount)) fail(409, 'Turn off Scan as you shop first: it needs Approved devices');
 }
 
 const log = (c: Db, feature: string, change: string, by: string, branchId: number | null = null) =>
@@ -155,6 +197,9 @@ export function registerFeatures(app: Express) {
     await tx(async (c) => {
       const was = Boolean((await state(c)).features[b.key]);
       if (was === b.on) return;
+      await lockRules(c, b.key, b.on);
+      // Approved devices: the device that turns it on is the first approved one, so nobody is locked out.
+      if (b.key === 'device_lock' && b.on) await approveHere(c, req, res);
       await c.query(`UPDATE shop_settings SET features = features || jsonb_build_object($1::text, $2::boolean)`, [b.key, b.on]);
       await log(c, b.key, `Turned ${b.on ? 'on' : 'off'}`, preparedBy(req));
     });

@@ -20,7 +20,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 
 | Area | Done |
 |---|---|
-| 1. Selling (till) | 87% |
+| 1. Selling (till) | 90% |
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 85% |
 | 4. Offers and pricing | 55% |
@@ -32,7 +32,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 88% |
 | 12. Hardware and payments | 45% |
-| 13. Security, users, fraud control | 45% |
+| 13. Security, users, fraud control | 55% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
@@ -42,7 +42,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
 ---
 
-## 1. Selling (till) — 80%
+## 1. Selling (till) — 90%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -69,7 +69,8 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Weighing scale: sold by kg/m/litre, scale sticker barcodes (weight or price), hand-written weight with manager rule, live scale (Web Serial), Weigh & label printing, Weighing report | ✅ | Setup → Features, off by default; first version |
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |
 | Shift handover (cashier changes mid-day) | ❌ | Next |
-| Self-checkout, scan as you shop | ❌ | Planned: phone first, kiosk later; switch ready in Setup → Features |
+| Scan as you shop: shop scanners or customers' own phones (web page from the entrance poster, camera or typed code, English/Bangla/Arabic), basket opened at the till by its barcode, number or phone; spot or full check decided by trust level (New, Normal, Trusted, Watch); mismatches recorded in Approvals; category marks counter only / security tag / high theft; Scan & go report | ✅ | Setup → Features, off by default; needs Approved devices |
+| Self-checkout kiosk | ❌ | Next (stage 7) |
 
 ## 2. Returns and exchanges — 85%
 
@@ -227,7 +228,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Card machine connected (the amount is sent to the machine) | ❌ | Later |
 | bKash or Nagad connected (automatic check) | ❌ | Later |
 
-## 13. Security, users, fraud control — 35%
+## 13. Security, users, fraud control — 55%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -238,6 +239,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Roles (cashier, manager, accountant) and permissions per branch | ❌ | With login |
 | Full audit log (who changed what) | ❌ | With login |
 | Manager approval at the till, with report | ✅ | One shared PIN until login |
+| Approved devices: only computers and scanners the shop approves open the system (6-digit code, revoke, reset command) | ✅ | Setup → Features → Approved devices, Setup → Devices |
 
 ## 14. Working offline, speed, scale — 10%
 

@@ -30,6 +30,7 @@ import { openCustomerScreen, useCustomerScreen, type DisplayState } from "./Cust
 import { needsOf, RestrictedDialog, type Check, type Need } from "./Restricted";
 import { KistiPanel, kistiProblem, newKisti, type KistiForm, type KistiRules } from "./Installments";
 import { askWeight, checkSticker, ScaleButton, useScale, WeightPad } from "./Weigh";
+import { SpotCheck, trustText, type CheckResult, type OpenBasket } from "./ScanGo";
 
 // Items sold by measure (weighing scale): qty is in the smallest unit (g) and the price per kg; hand = weight written
 // by hand; label = the scale sticker it came from (its weight and price win); amt = the sticker's price in paisa.
@@ -112,6 +113,10 @@ export function Sell() {
   const [showHeld, setShowHeld] = useState(false);
   const [slip, setSlip] = useState<Hold | null>(null);
   const [note, setNote] = useState("");
+  // Scan as you shop: the basket this bill pays, and whether its spot check panel is showing.
+  const [basket, setBasket] = useState<OpenBasket | null>(null);
+  const [spot, setSpot] = useState(false);
+  const fullCheck = !!basket && basket.check.kind === "full" && !basket.check.done;
   const countHeld = () => api<Hold[]>("/holds").then((h) => { setHeld(h.length); setHeldOld(till?.unpaid ? h.filter((x) => waited(x) > till.unpaid!.flag_minutes).length : 0); }).catch(() => {});
 
   const load = () => apiAll<Variant>("/variants?q=").then(setItems);
@@ -194,6 +199,12 @@ export function Sell() {
 
   const scan = async () => {
     if (!q.trim()) return;
+    // A Scan & go basket's barcode (SG123) shown on the shopper's phone; in a full check it is just an item scan.
+    if (/^SG\d+$/i.test(q.trim())) {
+      const code = q.trim();
+      setQ("");
+      return openBasket({ code });
+    }
     // A hold slip's barcode: H-M-2026-00007.
     if (/^H-[A-Z0-9]+-\d{4}-\d{5}$/i.test(q.trim())) {
       const no = q.trim();
@@ -372,6 +383,7 @@ export function Sell() {
     flags: { confirm_expired?: boolean; confirm_credit?: boolean; approval?: TillApproval } = {},
   ): Promise<void> => {
     setErr("");
+    if (basket && !basket.check.done) return setErr(fullCheck ? "Finish the full check first" : "Finish the spot check first");
     try {
       const bill = {
         lines: cart.map(lineBody),
@@ -392,6 +404,7 @@ export function Sell() {
         on_credit: onCredit,
         points_used: ptsUsed,
         checks: checksRef.current,
+        basket_id: basket?.id,
         ...(kisti ? {
           cash_received: kisti.downMethod === "Cash" ? Number(kisti.down) || 0 : undefined,
           kisti: { months: kisti.months, first_due: kisti.first_due, nid: kisti.nid, guarantor_name: kisti.guarantor_name, guarantor_phone: kisti.guarantor_phone, imei: kisti.imei },
@@ -470,6 +483,7 @@ export function Sell() {
     setMethod("Cash");
     setCustomer(null);
     setNote("");
+    setBasket(null); setSpot(false);
   };
 
   // Put this bill aside (F8) and serve the next customer; any counter of the branch can finish it.
@@ -491,28 +505,108 @@ export function Sell() {
     } catch (e) { setErr((e as Error).message); }
   };
 
+  // Saved lines (a held bill, a Scan & go basket) back into a bill: today's items, stock checked now.
+  const toCart = async (lines: { variant_unit_id: number; quantity: number; hand_written?: boolean; label?: string; sticker_price?: boolean }[], base: Line[]) => {
+    const fresh = await apiAll<Variant>("/variants?q=");
+    setItems(fresh);
+    const problems: string[] = [];
+    const next = [...base];
+    for (const l of lines) {
+      const v = fresh.find((x) => x.units.some((u) => u.id === l.variant_unit_id));
+      if (!v) { problems.push("an item that is no longer sold"); continue; }
+      const u = v.units.find((x) => x.id === l.variant_unit_id)!;
+      const used = next.reduce((t, x) => t + (x.v.id === v.id ? x.qty * unitOf(x).quantity : 0), 0);
+      const qty = Math.min(l.quantity, Math.floor((v.stock_quantity - used) / u.quantity));
+      if (qty < l.quantity) problems.push(`${v.product_name} ${v.options}: ${qty ? `only ${qty} left` : "sold out"}`.trim());
+      if (qty < 1) continue;
+      const i = next.findIndex((x) => x.unitId === u.id && !x.label);
+      if (v.measure && u.quantity === 1) next.push({ v, unitId: u.id, qty, hand: l.hand_written, label: l.label, stickerPrice: l.sticker_price }); // weighed: its own line (sticker priced again)
+      else if (i < 0) next.push({ v, unitId: u.id, qty }); else next[i] = { ...next[i], qty: next[i].qty + qty };
+    }
+    return { next, problems };
+  };
+
+  // Scan as you shop: open a basket (its barcode, number, or found by phone). It is locked to this counter; the
+  // server decides the check: none, a spot check of a few items, or a full check (everything scanned again).
+  const openBasket = async (pick: { id?: number; code?: string }) => {
+    if (basket) return setErr(`Basket ${basket.basket_no} is on this bill. Charge it, send it back or sell it at the counter first`);
+    if (cart.length) return setErr("Charge or hold this bill first, then open the basket");
+    try {
+      const b = await api<OpenBasket>("/baskets/open", pick);
+      setBasket(b);
+      if (b.customer) api<Customer[]>("/customers").then((cs) => setCustomer(cs.find((c) => c.id === b.customer!.id) ?? null)).catch(() => {});
+      const tags = b.tags.length ? ` Take off the security tags: ${b.tags.join(", ")}.` : "";
+      if (b.check.kind === "full" && !b.check.done) {
+        setErr("");
+        setNote(`Full check of basket ${b.basket_no} (${b.check.why}): scan everything in the bag, then press Finish full check.${tags}`);
+      } else {
+        const { next, problems } = await toCart(b.lines, []);
+        setCart(next);
+        setErr(problems.length ? `Changed since it was scanned: ${problems.join(", ")}` : "");
+        setNote(`Basket ${b.basket_no}: ${b.check.kind === "spot" && !b.check.done ? `spot check (${b.check.why})` : "no check needed"}. Prices are today's.${tags}`);
+        if (b.check.kind === "spot" && !b.check.done) setSpot(true);
+      }
+      search.current?.focus();
+    } catch (e) { setErr((e as Error).message); }
+  };
+  const findBasket = async () => {
+    const q2 = await askText("Basket number or the shopper's phone number", "", { ok: "Find", placeholder: "e.g. 4821" });
+    if (!q2?.trim()) return;
+    try {
+      const rows = await api<{ id: number; basket_no: string; customer: string | null; phone: string }[]>(`/baskets/find?q=${encodeURIComponent(q2.trim())}`);
+      if (!rows.length) return setErr("No open basket matches that number");
+      if (rows.length > 1) return setErr(`Several baskets match: ${rows.map((r) => `${r.basket_no}${r.customer ? ` (${r.customer})` : ""}`).join(", ")}. Type the basket number`);
+      openBasket({ id: rows[0].id });
+    } catch (e) { setErr((e as Error).message); }
+  };
+  const spotDone = (r: CheckResult) => {
+    setSpot(false);
+    if (!basket) return;
+    if (r.result === "pass") {
+      setBasket({ ...basket, check: { ...basket.check, done: true } });
+      setNote(`Spot check passed. Charge basket ${basket.basket_no}.`);
+    } else {
+      setBasket({ ...basket, check: { ...basket.check, kind: "full" } });
+      setCart([]);
+      setNote(`Spot check found: ${(r.detail ?? []).join("; ")}. Full check: scan everything in the bag, then press Finish full check.`);
+    }
+    search.current?.focus();
+  };
+  const startFull = () => {
+    if (!basket) return;
+    setSpot(false);
+    setBasket({ ...basket, check: { ...basket.check, kind: "full", done: false } });
+    setCart([]);
+    setNote(`Full check of basket ${basket.basket_no}: scan everything in the bag, then press Finish full check.`);
+    search.current?.focus();
+  };
+  const finishFull = async () => {
+    if (!basket) return;
+    try {
+      const r = await api<CheckResult>(`/baskets/${basket.id}/check`, { bag: cart.map(lineBody) });
+      setBasket({ ...basket, check: { ...basket.check, kind: "full", done: true } });
+      setErr("");
+      setNote(r.result === "pass" ? "Full check: everything in the bag was scanned. Charge the basket."
+        : `Full check found ${tk(r.missing ?? 0)} not scanned (${(r.detail ?? []).join("; ")}). It is on the bill and recorded in Approvals.`);
+    } catch (e) { setErr((e as Error).message); }
+  };
+  const leaveBasket = async (how: "release" | "to-counter") => {
+    if (!basket) return;
+    try {
+      await api(`/baskets/${basket.id}/${how}`, {});
+      if (how === "release") { setCart([]); setCustomer(null); setNote(`Basket ${basket.basket_no} sent back to the shopper.`); }
+      else setNote(`Basket ${basket.basket_no} closed: this is now a normal bill.`);
+      setBasket(null); setSpot(false);
+    } catch (e) { setErr((e as Error).message); }
+  };
+
   // Bring a held bill back. Prices and offers are worked out again (today's), and stock is checked now.
   const recall = async (pick: { id?: number; hold_no?: string }) => {
     setShowHeld(false);
     if (cart.length && !(await ask("This bill already has items. Add the held bill to it? (To keep them apart, hold this bill first.)", { ok: "Add to this bill" }))) return;
     try {
       const h = await api<Hold>("/holds/recall", pick);
-      const fresh = await apiAll<Variant>("/variants?q=");
-      setItems(fresh);
-      const problems: string[] = [];
-      const next = [...cart];
-      for (const l of h.lines) {
-        const v = fresh.find((x) => x.units.some((u) => u.id === l.variant_unit_id));
-        if (!v) { problems.push("an item that is no longer sold"); continue; }
-        const u = v.units.find((x) => x.id === l.variant_unit_id)!;
-        const used = next.reduce((t, x) => t + (x.v.id === v.id ? x.qty * unitOf(x).quantity : 0), 0);
-        const qty = Math.min(l.quantity, Math.floor((v.stock_quantity - used) / u.quantity));
-        if (qty < l.quantity) problems.push(`${v.product_name} ${v.options}: ${qty ? `only ${qty} left` : "sold out"}`.trim());
-        if (qty < 1) continue;
-        const i = next.findIndex((x) => x.unitId === u.id);
-        if (v.measure && u.quantity === 1) next.push({ v, unitId: u.id, qty, hand: l.hand_written, label: l.label, stickerPrice: l.sticker_price }); // weighed: its own line (sticker priced again)
-        else if (i < 0) next.push({ v, unitId: u.id, qty }); else next[i] = { ...next[i], qty: next[i].qty + qty };
-      }
+      const { next, problems } = await toCart(h.lines, cart);
       setCart(next);
       checksRef.current = [...checksRef.current, ...(h.checks ?? [])]; // answers given before it was held still count
       if (Number(h.discount)) setDiscount(String(h.discount));
@@ -646,6 +740,7 @@ export function Sell() {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && scan()}
           />
+          {till?.features?.scan_shop && <button data-tip="Open a shopper's basket by its number or phone (or scan the barcode on their phone)" onClick={findBasket}>Scan &amp; go</button>}
           {till?.scale && <>
             <ScaleButton scale={scale} />
             <button data-tip="What a scale sticker says, without adding it (F7)" onClick={async () => { const c = await askText("Scan or type the sticker barcode", "", { ok: "Check", placeholder: "Sticker barcode" }); if (c) checkSticker(c.trim()); }}>Check sticker</button>
@@ -766,8 +861,8 @@ export function Sell() {
               data-tip={screenLive ? "The customer screen is showing this bill" : "Opens the screen facing the customer; drag it to that monitor and press F11"}>
               <span className="long">{screenLive ? "Customer screen: on" : "Customer screen"}</span><span className="short">{screenLive ? "Screen: on" : "Screen"}</span></button>}
             {held > 0 && <button className={heldOld ? "held-flag" : ""} onClick={() => setShowHeld(true)} data-tip={heldOld ? `${heldOld} waiting over ${till?.unpaid?.flag_minutes} min` : undefined}>Held ({held})</button>}
-            {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer"><span className="long">Hold (F8)</span><span className="short">Hold</span></button>}
-            {cart.length > 0 && (
+            {cart.length > 0 && till?.hold_enabled !== false && !ex && !basket && <button onClick={hold} title="Put this bill aside and serve the next customer"><span className="long">Hold (F8)</span><span className="short">Hold</span></button>}
+            {cart.length > 0 && !basket && (
               <button className="link" onClick={async () => {
                 if (await guardCut("clear_bill", subtotal, `${cart.length} item${cart.length > 1 ? "s" : ""}`)) setCart([]);
               }}>
@@ -776,6 +871,17 @@ export function Sell() {
             )}
           </div>
         </div>
+        {basket && (
+          <div className={"sg-bar" + (fullCheck ? " full" : "")}>
+            <span className="grow"><b>Scan &amp; go · basket {basket.basket_no}</b> · {trustText(basket)}
+              <span className="muted"> · {basket.check.done ? (basket.check.kind === "none" ? "no check" : "checked") : fullCheck ? "full check" : "spot check"}</span></span>
+            {!basket.check.done && basket.check.kind === "spot" && <button onClick={() => setSpot(true)}>Spot check</button>}
+            {!basket.check.done && !fullCheck && <button onClick={startFull} data-tip="Scan everything in the bag instead">Full check</button>}
+            {fullCheck && <button className="primary" disabled={!cart.length} onClick={finishFull}>Finish full check</button>}
+            <button onClick={() => leaveBasket("release")} data-tip="The shopper keeps shopping; the basket goes back to their phone">Send back</button>
+            <button className="link" onClick={() => leaveBasket("to-counter")} data-tip="Close the basket and sell these items as a normal bill">Sell at counter</button>
+          </div>
+        )}
         {note && <p className="muted" role="status">{note}</p>}
         <div className={"lines d" + fit.lvl} ref={linesRef}>
           {cart.length === 0 && (
@@ -973,6 +1079,7 @@ export function Sell() {
             style={{ marginTop: 8 }}
             disabled={
               !cart.length ||
+              (!!basket && !basket.check.done) ||
               (isCash && !(change >= 0)) ||
               !!splitWhy || !!refWhy ||
               (method === "Credit" && Number(cash) > due) ||
@@ -997,6 +1104,7 @@ export function Sell() {
       </div>
 
       <WeightPad till={till} scale={scale} />
+      {spot && basket && <SpotCheck b={basket} onDone={spotDone} onClose={() => setSpot(false)} />}
       {rq && <RestrictedDialog v={rq.v} need={rq.need} age={rq.age} customer={customer} pin={till?.restricted?.confirm === "pin"} onDone={rq.done} />}
       {showHeld && <HeldList flagMin={till?.unpaid?.flag_minutes} onRecall={(h) => recall({ id: h.id })} onClose={() => setShowHeld(false)} />}
       {slip && <HoldSlip h={slip} onClose={() => { setSlip(null); search.current?.focus(); }} />}

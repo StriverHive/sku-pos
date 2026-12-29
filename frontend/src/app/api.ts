@@ -76,6 +76,7 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
     .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
+    if (r.status === 401 && data?.device) location.reload(); // this device was locked out (Setup → Devices): show the code screen
     throw new ApiError(data?.error ?? `Request failed (${r.status})`, r.status, data);
   }
   return r.status === 204 ? (null as T) : r.json();

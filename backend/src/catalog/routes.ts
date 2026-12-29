@@ -3,11 +3,11 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
 import { rebuildBooks } from '../accounting/postings.js';
-import { logPrice, preparedBy } from '../inventory/stock.js';
+import { logPrice, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, code, fail, id, money, pageOf, sendPage } from '../core/util.js';
 import { currentTill } from '../core/till.js';
 import { featureOn, featureRules } from '../settings/features.js';
-import { readSticker } from '../sales/scale.js';
+import { readSticker, type Sticker } from '../sales/scale.js';
 
 const SHOP = process.env.SHOP_CODE ?? 'XS';
 // Sold by measure (weighing scale): the price is per measure_unit (e.g. per kg), amounts are in the measure's smallest unit (g).
@@ -63,6 +63,22 @@ export const variantSelect = `
                    'quantity', vu.quantity, 'selling_price', vu.selling_price, 'barcode', vu.barcode, 'measure', u.measure) ORDER BY vu.quantity)
           FROM variant_units vu JOIN units u ON u.id = vu.unit_id WHERE vu.variant_id = v.id) AS units
   FROM variants v JOIN products p ON p.id = v.product_id JOIN categories c ON c.id = p.category_id`;
+
+/** What a scanned code is: a SKU (base unit), a pack barcode, or a scale sticker (Setup → Features → Weighing scale). null = nothing. */
+export async function lookupCode(c: Db, code: string, branchId: number | null) {
+  code = code.trim();
+  const row = (await c.query(`${variantSelect}
+    WHERE v.is_active AND p.is_active AND (upper(v.sku) = upper($1) OR EXISTS (SELECT 1 FROM variant_units b WHERE b.variant_id = v.id AND b.barcode = $1))`, [code])).rows[0];
+  if (!row) {
+    const r = await featureOn(c, 'weighing_scale', branchId) ? await featureRules(c, 'weighing_scale') : null;
+    const s = await readSticker(c, code, r);
+    if (!s) return null;
+    const v = (await c.query(`${variantSelect} WHERE v.id = $1`, [s.variant_id])).rows[0];
+    return { variant: v, variant_unit_id: s.variant_unit_id, sticker: s as Sticker | undefined };
+  }
+  const hit = row.units.find((u: { barcode: string | null }) => u.barcode === code) ?? row.units.find((u: { quantity: number }) => u.quantity === 1);
+  return { variant: row, variant_unit_id: Number(hit.id), sticker: undefined as Sticker | undefined };
+}
 
 const unitMeasure = { measure: z.enum(['count', 'weight', 'length', 'volume']).default('count'), size: z.coerce.number().positive().max(10_000_000).default(1) };
 const baseTaken = (e: unknown) => { if ((e as { constraint?: string }).constraint === 'units_one_base') fail(409, 'That measure already has its smallest unit (size 1)'); throw e; };
@@ -284,20 +300,7 @@ export function registerCatalog(app: Express) {
 
   // Scan: exact SKU (base unit) or a pack barcode.
   app.get('/api/lookup/:code', async (req, res) => {
-    const c = req.params.code.trim();
-    const row = (await pool.query(`${variantSelect}
-      WHERE v.is_active AND p.is_active AND (upper(v.sku) = upper($1) OR EXISTS (SELECT 1 FROM variant_units b WHERE b.variant_id = v.id AND b.barcode = $1))`, [c])).rows[0];
-    if (!row) {
-      // A scale sticker (Setup → Features → Weighing scale): the item, its weight and price come from the code.
-      const t = await currentTill(pool);
-      const r = await featureOn(pool, 'weighing_scale', t?.branch_id ?? null) ? await featureRules(pool, 'weighing_scale') : null;
-      const s = await readSticker(pool, c, r);
-      if (!s) return fail(404, 'Nothing matches that code');
-      const v = (await pool.query(`${variantSelect} WHERE v.id = $1`, [s.variant_id])).rows[0];
-      return void res.json({ variant: v, variant_unit_id: s.variant_unit_id, sticker: s });
-    }
-    const hit = row.units.find((u: { barcode: string | null }) => u.barcode === c) ?? row.units.find((u: { quantity: number }) => u.quantity === 1);
-    res.json({ variant: row, variant_unit_id: hit.id });
+    res.json(await lookupCode(pool, req.params.code, (await currentTill(pool))?.branch_id ?? null) ?? fail(404, 'Nothing matches that code'));
   });
   app.post('/api/products/:id', async (req, res) => {
     const b = z.object({ name: z.string().trim().min(1).max(150).optional(), description: z.string().optional(), is_active: z.boolean().optional(),

@@ -43,6 +43,9 @@ import { CloseBooks } from '../pages/accounts/CloseBooks';
 import { Vat } from '../pages/reports/Vat';
 import { Loans, OtherIncome } from '../pages/accounts/Loans';
 import { ChartOfAccounts, DepartmentProfit } from '../pages/reports/Departments';
+import { Devices, NotApproved } from '../pages/setup/ScanShop';
+import { Shopper } from '../pages/shop/Shopper';
+import { ScanGoReport } from '../pages/sales/ScanGo';
 
 // Line icons (24px grid, 1.5 stroke), one per module.
 const ICONS: Record<string, string> = {
@@ -108,6 +111,7 @@ const NAV: Group[] = [
     { key: 'customer-report', label: 'Customers', page: CustomerReport },
     { key: 'offer-report', label: 'Offers', page: OfferReport },
     { key: 'weighing', label: 'Weighing', page: WeighingReport },
+    { key: 'scan-go', label: 'Scan & go', page: ScanGoReport },
     { key: 'vat', label: 'VAT', page: Vat },
     { key: 'cash-flow', label: 'Cash flow', page: CashFlow },
     { key: 'balance-sheet', label: 'Balance sheet', page: BalanceSheet },
@@ -121,6 +125,7 @@ const NAV: Group[] = [
     { key: 'branches', label: 'Branches & counters', page: Branches },
     { key: 'foundation', label: 'Foundation', page: Foundation },
     { key: 'payment-methods', label: 'Payment methods', page: PaymentMethods },
+    { key: 'devices', label: 'Devices', page: Devices },
     { key: 'backups', label: 'Backups', page: Backups },
     { key: 'chart-of-accounts', label: 'Account list', page: ChartOfAccounts },
     { key: 'opening', label: 'Starting balances', page: Opening },
@@ -233,7 +238,16 @@ function App() {
   );
 }
 
-// The shop's currency is needed by every amount on screen, so it loads before the first render.
-fetch('/api/settings').then((r) => r.json()).then(setCurrency).catch(() => {})
+// Who opens the page decides what it shows: the shopper page (#shop, or a shop scanner), the approval code on a
+// device the shop has not approved (Setup → Features → Approved devices), else the system.
+const show = (el: React.ReactNode) => createRoot(document.getElementById('root')!).render(<StrictMode>{el}</StrictMode>);
+(async () => {
+  if (location.hash.startsWith('#shop')) return show(<Shopper />);
+  const h = await fetch('/api/devices/hello').then((r) => r.json()).catch(() => null) as { lock: boolean; approved: boolean; kind: string | null; code: string | null } | null;
+  if (h?.lock && !h.approved) return show(<NotApproved code={h.code} />);
+  if (h?.kind === 'scanner') return show(<Shopper />);
+  // The shop's currency is needed by every amount on screen, so it loads before the first render.
+  await fetch('/api/settings').then((r) => r.json()).then(setCurrency).catch(() => {});
   // The customer display is its own window with no menu (Setup → Features → Customer display).
-  .finally(() => createRoot(document.getElementById('root')!).render(<StrictMode>{location.hash === '#customer-screen' ? <CustomerScreen /> : <App />}</StrictMode>));
+  show(location.hash === '#customer-screen' ? <CustomerScreen /> : <App />);
+})();
