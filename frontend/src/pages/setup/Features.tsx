@@ -12,7 +12,6 @@ type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_re
 type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
 type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
 type DisplayRules = { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; offer_count: number; clock: boolean; thanks_seconds: number };
-type Method = { id: number; name: string; kind: string; is_active: boolean; has_qr?: boolean };
 type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
@@ -181,30 +180,8 @@ export function Features() {
   );
 }
 
-// A picture shrunk in the browser to at most 512 px, so it stays small (a QR stays sharp at that size).
-const shrink = (file: File) => new Promise<string>((ok, bad) => {
-  const img = new Image();
-  img.onload = () => {
-    const k = Math.min(1, 800 / Math.max(img.width, img.height));
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-    const g = cv.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, cv.width, cv.height);
-    URL.revokeObjectURL(img.src); ok(cv.toDataURL('image/png'));
-  };
-  img.onerror = () => bad(new Error('That file is not a picture'));
-  img.src = URL.createObjectURL(file);
-});
-
 function DisplayCard({ r, set }: { r: DisplayRules; set: (p: Partial<DisplayRules>) => void }) {
   const [welcome, setWelcome] = useState(r.welcome);
-  const [pms, setPms] = useState<Method[]>([]);
-  const [err, setErr] = useState('');
-  const loadPms = () => api<Method[]>('/payment-methods?all=1').then((m) => setPms(m.filter((x) => x.kind === 'mobile' && x.is_active))).catch(() => {});
-  useEffect(() => { loadPms(); }, []);
-  const putQr = async (m: Method, file: File | null) => {
-    setErr('');
-    try { await api(`/payment-methods/${m.id}/qr`, { qr: file ? await shrink(file) : null }); loadPms(); } catch (e) { setErr((e as Error).message); }
-  };
   const ONOFF2 = [[true, 'On'], [false, 'Off']] as const;
   return <>
     <Row label="Open on this computer" hint="Drag the window to the customer's monitor once, then press F11">
@@ -239,14 +216,8 @@ function DisplayCard({ r, set }: { r: DisplayRules; set: (p: Partial<DisplayRule
       <Segmented label="Thank-you screen stays" value={r.thanks_seconds} options={[[5, '5 s'], [10, '10 s'], [20, '20 s']]} onChange={(v) => set({ thanks_seconds: v })}
         tips={{ 5: 'Busy counters', 10: 'Most shops', 20: 'Customers count their change' }} />
     </Row>
-    {pms.map((m) => (
-      <Row key={m.id} label={`${m.name} QR`} hint={m.has_qr ? 'Shown when the customer pays by this method' : 'Your merchant QR picture, so customers scan and pay'}>
-        <span className="row tight">
-          <label className="btn-like" data-tip="PNG or JPEG of your merchant QR">{m.has_qr ? 'Change picture' : 'Add picture'}
-            <input type="file" accept="image/png,image/jpeg,image/webp" style={{ position: "absolute", opacity: 0, width: 1, height: 1 }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) putQr(m, f); }} /></label>
-          {m.has_qr && <button className="link" onClick={() => putQr(m, null)}>Remove</button>}
-        </span>
-      </Row>))}
-    {err && <div className="err" role="alert">{err}</div>}
+    <Row label="QR pictures" hint="Each payment method keeps its own merchant QR">
+      <a href="#payment-methods">Set them in Setup → Payment methods</a>
+    </Row>
   </>;
 }

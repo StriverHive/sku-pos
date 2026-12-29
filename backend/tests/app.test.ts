@@ -2152,6 +2152,7 @@ test('customer display: off by default, waiting screen data, offers without code
   const mob = pm.find((m) => m.kind === 'mobile')!, cash = pm.find((m) => m.kind === 'cash')!;
   const png = 'data:image/png;base64,iVBORw0KGgo=';
   assert.equal((await call(`/payment-methods/${mob.id}/qr`, { qr: png })).status, 204);
+  assert.equal((await call(`/payment-methods/${mob.id}/qr`)).body.qr, png);
   assert.equal((await call(`/payment-methods/${cash.id}/qr`, { qr: png })).status, 404);
   assert.equal((await call(`/payment-methods/${mob.id}/qr`, { qr: 'javascript:alert(1)' })).status, 400);
   assert.ok((await call('/customer-display')).body.qr.some((q: { id: number; qr: string }) => q.id === mob.id && q.qr === png));

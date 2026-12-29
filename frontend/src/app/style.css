@@ -698,3 +698,7 @@ main > .cols:has(> div > .tiles) .cart { height: 100%; }
 .bill-head h2 { white-space: nowrap; }
 .bill-head .short { display: none; }
 @media (max-width: 1599px) { .bill-head .long { display: none; } .bill-head .short { display: inline; } .bill-head button { padding-inline: 10px; } }
+
+.till-qr { display: flex; align-items: center; gap: 12px; }
+.till-qr img { width: 88px; height: 88px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.qr-tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-weight: 500; }

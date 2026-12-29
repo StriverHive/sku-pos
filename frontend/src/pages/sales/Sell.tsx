@@ -262,6 +262,8 @@ export function Sell() {
         ? Math.max(0, Math.round((due - (Number(kisti.down) || 0)) * 100) / 100)
         : 0;
   const pm = pms.find((m) => m.name === method);
+  const [qrs, setQrs] = useState<Record<number, string | null>>({});
+  useEffect(() => { if (pm?.has_qr && !(pm.id in qrs)) api<{ qr: string | null }>(`/payment-methods/${pm.id}/qr`).then((r) => setQrs((q) => ({ ...q, [pm.id]: r.qr }))).catch(() => {}); }, [pm?.id]);
   const isCash = method === "Cash" || pm?.kind === "cash";
   const kindOf = (id: number) => pms.find((m) => m.id === id);
   const splitPaid = split.reduce((t, r) => t + (Number(r.amount) || 0), 0);
@@ -812,6 +814,9 @@ export function Sell() {
               </button>
             ))}
           </div>
+          {pm && qrs[pm.id] && cart.length > 0 && due > 0 && (
+            <div className="till-qr"><img src={qrs[pm.id]!} alt={`${pm.name} QR`} /><span>Customer scans to pay <b>{tk(due)}</b> by {pm.name}</span></div>
+          )}
           {pm && pm.kind !== "cash" && pm.ref_rule !== "off" && cart.length > 0 && due > 0 && (
             <div className="spread">
               {pm.name} reference{pm.ref_rule === "required" ? "" : " (optional)"}

@@ -30,7 +30,13 @@ export function registerDisplay(app: Express) {
     res.json({ on: true, rules, shop: shop?.name ?? '', till: t.name, open, offers, qr, methods });
   });
 
-  // Setup → Features → Customer display: a payment method's QR picture (null removes it).
+  // A payment method's QR picture: the form preview and the till show it.
+  app.get('/api/payment-methods/:id/qr', async (req, res) => {
+    const r = (await pool.query('SELECT qr FROM payment_methods WHERE id = $1', [id.parse(req.params.id)])).rows[0] ?? fail(404, 'Payment method not found');
+    res.json({ qr: r.qr });
+  });
+
+  // Setup → Payment methods: a method's QR picture (null removes it).
   app.post('/api/payment-methods/:id/qr', async (req, res) => {
     const mid = id.parse(req.params.id);
     const qr = qrPicture.parse(req.body?.qr ?? null);
