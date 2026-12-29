@@ -30,7 +30,7 @@ const productBody = z.object({
 export const variantSelect = `
   SELECT v.id, v.sku, v.cost_price, v.stock_quantity, v.reorder_level, v.is_active, p.is_active AS product_active,
          p.id AS product_id, p.name AS product_name, p.supplier_id, p.category_id, c.name AS category_name,
-         p.track_batch, p.expiry_warn_days,
+         p.track_batch, p.expiry_warn_days, p.restrictions AS own_restrict, restriction_of(p.id) AS restrict,
          CASE WHEN p.track_batch THEN (SELECT json_agg(json_build_object('id', b.id, 'batch_no', b.batch_no, 'expiry_date', b.expiry_date,
              'quantity', b.quantity, 'expired', b.expiry_date < current_date, 'warehouse_id', b.warehouse_id) ORDER BY b.expiry_date NULLS FIRST, b.id)
            FROM batches b WHERE b.variant_id = v.id AND b.quantity > 0) END AS batches,

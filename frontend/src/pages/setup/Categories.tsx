@@ -1,3 +1,4 @@
+import { CategoryRestrictions } from './RestrictionEdit';
 // Setup → Product structure → Categories: a foldable tree on the left, the chosen category's details on the right.
 import { ask } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
@@ -145,6 +146,8 @@ function Detail({ c, cats, depts, kids, below, onSelect, onAdd, onChange }: {
           {depts.filter((d) => d.is_active || d.id === c.dept_id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
       </div>
+
+      <CategoryRestrictions id={c.id} value={c.restrictions} onSaved={() => onChange()} />
 
       <div className="cat-section">
         <div className="spread"><div className="rule-label">Inside</div>

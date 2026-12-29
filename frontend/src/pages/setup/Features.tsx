@@ -8,7 +8,9 @@ import { Row, Section, Segmented } from './Rules';
 type Feature = { key: string; name: string; branch: boolean; built: boolean; on: boolean };
 type PayRules = { at_till: boolean; overpay: 'advance' | 'ask' | 'change'; unique_ref: boolean; check_mobile: boolean };
 type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_required: boolean; record_always: boolean };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
+type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
@@ -16,11 +18,20 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'Cashiers take payments at the till by any payment method', off: 'The till stops taking payments; Sales → Customers still can' },
   unpaid_bills: { about: 'Catches bills that were started but never paid: long-waiting held bills, bills cleared at the till, and drawers closed with bills still open.',
     on: 'Flags, checks at closing and records cancelled bills', off: 'No flags or checks; cancelled bills recorded only when approval asks' },
-  age_check: { about: 'Asks the cashier to confirm the customer is old enough for marked items such as cigarettes.', on: 'Asks at the till for marked items', off: 'Never asks' },
+  restricted_items: { about: 'Items that need a check before they are sold: an age check for cigarettes, a prescription for medicines, the buyer recorded for chemicals, a limit per bill. Mark them in Setup → Product structure or on the product.',
+    on: 'The till asks for marked items', off: 'The till never asks; marks on items are kept' },
   customer_display: { about: 'A second screen facing the customer shows the items, the total and the change.', on: 'Counters can open the customer screen', off: 'No customer screen' },
   weighing_scale: { about: 'Sell loose rice, vegetables and fish by weight with labels printed by a scale.', on: 'Scale labels scan at the till', off: 'Labels are not read' },
   scan_shop: { about: "Customers scan items on their own phone and pay at the till; later, self-checkout kiosks.", on: 'Customers can use their phone', off: 'Only the till sells' },
 };
+const TYPES: [keyof Types, string, string][] = [
+  ['age', 'Age check', 'The cashier confirms the buyer is old enough'], ['rx', 'Prescription', 'Rx number, doctor and patient are recorded'],
+  ['buyer', 'Buyer recorded', 'Name and phone kept with the sale'], ['qty', 'Limit per bill', 'Most pieces on one bill'],
+  ['hours', 'Selling hours', 'Not sold outside set hours'], ['note', 'Cashier note', 'A short note on the bill line']];
+const PRESETS: [string, string, Types][] = [
+  ['Superstore', 'Age check, limits and notes', { age: true, rx: false, buyer: false, qty: true, hours: false, note: true }],
+  ['Pharmacy', 'Prescriptions, limits and notes', { age: false, rx: true, buyer: false, qty: true, hours: false, note: true }],
+  ['Hardware', 'Age check, buyer recorded, notes', { age: true, rx: false, buyer: true, qty: false, hours: false, note: true }]];
 const SOON = 'Comes in a later update';
 const ONOFF = [[true, 'On'], [false, 'Off']] as const;
 const BRANCH = [['shop', 'Same as shop'], ['on', 'On'], ['off', 'Off']] as const;
@@ -45,6 +56,8 @@ export function Features() {
   const pr = d.rules.customer_payments;
   const ur = d.rules.unpaid_bills;
   const setUnpaid = (p: Partial<UnpaidRules>) => run(() => api('/features/rules', { key: 'unpaid_bills', rules: { ...ur, ...p } }));
+  const rr = d.rules.restricted_items;
+  const setRes = (p: Partial<RestrictRules>) => run(() => api('/features/rules', { key: 'restricted_items', rules: { ...rr, ...p } }));
   const setPay = (p: Partial<PayRules>) => run(() => api('/features/rules', { key: 'customer_payments', rules: { ...pr, ...p } }));
 
   return (
@@ -106,6 +119,43 @@ export function Features() {
               <Segmented label="Record cancelled bills" value={ur.record_always} options={ONOFF} onChange={(v) => setUnpaid({ record_always: v })}
                 tips={{ true: 'Every cleared or deleted bill is kept', false: 'Only when manager approval asks' }} />
             </Row>
+          </>}
+          {f.key === 'restricted_items' && f.on && <>
+            <Row label="Start from" hint="Sets the checks below; change any of them after">
+              <span className="row tight">{PRESETS.map(([n, tip, t]) => <span key={n} data-tip={tip}>
+                <button onClick={() => setRes({ types: t })}>{n}</button></span>)}</span>
+            </Row>
+            {TYPES.map(([k, n, tip]) => (
+              <Row key={k} label={n} hint={tip}>
+                <Segmented label={n} value={rr.types[k]} options={ONOFF} onChange={(v) => setRes({ types: { ...rr.types, [k]: v } })}
+                  tips={{ true: 'Can be set on categories and products', false: 'Not asked, even where it is set' }} />
+              </Row>))}
+            {rr.types.age && <>
+              <Row label="Minimum age" hint="Used where an item says Shop minimum" rec="18">
+                <Segmented label="Minimum age" value={rr.default_age} onChange={(v) => setRes({ default_age: v })}
+                  options={[[16, '16+'], [18, '18+'], [21, '21+']]} tips={{ 16: 'Some countries', 18: 'Bangladesh and most countries', 21: 'Some countries and states' }} />
+              </Row>
+              {d.branches.length > 1 && d.branches.map((b) => {
+                const own = rr.branch_age[b.id];
+                return <Row key={b.id} label={`Minimum age at ${b.name}`} hint={own ? `This branch only: ${own}+` : `Follows the shop (${rr.default_age}+)`}>
+                  <Segmented label={`Minimum age at ${b.name}`} value={own ?? 0} options={[[0, 'Same as shop'], [16, '16+'], [18, '18+'], [21, '21+']]}
+                    onChange={(v) => { const ba = { ...rr.branch_age }; if (v) ba[b.id] = v; else delete ba[b.id]; setRes({ branch_age: ba }); }}
+                    tips={{ 0: 'Follows the setting above', 16: 'For a branch in another country', 18: 'For a branch in another country', 21: 'For a branch in another country' }} />
+                </Row>;
+              })}
+              <Row label="Ask the age once per bill" hint="One Yes covers every age-marked item on the bill" rec="On">
+                <Segmented label="Ask the age once per bill" value={rr.once_per_bill} options={ONOFF} onChange={(v) => setRes({ once_per_bill: v })}
+                  tips={{ true: 'Asked for the first item only', false: 'Asked for each item' }} />
+              </Row>
+            </>}
+            <Row label="Who confirms" hint="For age, prescription and buyer checks" rec="Cashier">
+              <Segmented label="Who confirms" value={rr.confirm} onChange={(v) => setRes({ confirm: v })}
+                options={[['ask', 'Cashier'], ['pin', 'Manager PIN']]} tips={{ ask: 'The cashier answers; it is recorded', pin: 'A manager PIN when the bill is charged' }} />
+            </Row>
+            {rr.types.qty && <Row label="Limit per customer per day" hint="The limit also counts the picked customer's other bills today">
+              <Segmented label="Limit per customer per day" value={rr.qty_per_day} options={ONOFF} onChange={(v) => setRes({ qty_per_day: v })}
+                tips={{ true: 'Counts all their bills today', false: 'Only this bill' }} />
+            </Row>}
           </>}
         </Section>
       ))}

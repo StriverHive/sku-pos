@@ -8,19 +8,20 @@ import { currentTill, mustTill } from '../core/till.js';
 import { type Db, preparedBy } from '../inventory/stock.js';
 import { checkPin } from '../settings/foundation.js';
 import { cents, fail, fmtMoney } from '../core/util.js';
-import { unpaidRules } from '../settings/features.js';
+import { featureOn, featureRules, unpaidRules } from '../settings/features.js';
 
-export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired', 'refund', 'void_payment'] as const;
+export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired', 'refund', 'void_payment', 'age_check', 'age_refused', 'restricted_sale', 'restricted_refused'] as const;
 export type Action = typeof ACTIONS[number];
 type Mode = 'free' | 'record' | 'pin';
 const LEVELS: Record<'off' | 'light' | 'full', Record<Action, Mode>> = {
-  off: { remove_item: 'free', clear_bill: 'free', void_sale: 'free', discount: 'free', delete_hold: 'free', credit_over: 'free', expired: 'free', refund: 'free', void_payment: 'free' },
-  light: { remove_item: 'record', clear_bill: 'record', void_sale: 'pin', discount: 'pin', delete_hold: 'record', credit_over: 'free', expired: 'free', refund: 'record', void_payment: 'pin' },
-  full: { remove_item: 'pin', clear_bill: 'pin', void_sale: 'pin', discount: 'pin', delete_hold: 'pin', credit_over: 'pin', expired: 'pin', refund: 'pin', void_payment: 'pin' },
+  off: { remove_item: 'free', clear_bill: 'free', void_sale: 'free', discount: 'free', delete_hold: 'free', credit_over: 'free', expired: 'free', refund: 'free', void_payment: 'free', age_check: 'free', age_refused: 'free', restricted_sale: 'free', restricted_refused: 'free' },
+  light: { remove_item: 'record', clear_bill: 'record', void_sale: 'pin', discount: 'pin', delete_hold: 'record', credit_over: 'free', expired: 'free', refund: 'record', void_payment: 'pin', age_check: 'free', age_refused: 'free', restricted_sale: 'free', restricted_refused: 'free' },
+  full: { remove_item: 'pin', clear_bill: 'pin', void_sale: 'pin', discount: 'pin', delete_hold: 'pin', credit_over: 'pin', expired: 'pin', refund: 'pin', void_payment: 'pin', age_check: 'free', age_refused: 'free', restricted_sale: 'free', restricted_refused: 'free' },
 };
 const WHAT: Record<Action, string> = {
   remove_item: 'Remove an item', clear_bill: 'Clear the bill', void_sale: 'Cancel a sale', discount: 'Discount',
-  delete_hold: 'Delete a held bill', credit_over: 'Credit over the limit', expired: 'Sell expired goods', refund: 'Refund', void_payment: 'Cancel a customer payment',
+  delete_hold: 'Delete a held bill', credit_over: 'Credit over the limit', expired: 'Sell expired goods', refund: 'Refund', void_payment: 'Cancel a customer payment', age_check: 'Age-restricted sale', age_refused: 'Age check refused',
+  restricted_sale: 'Restricted sale', restricted_refused: 'Restricted sale refused',
 };
 
 export const approval = z.object({ pin: z.string().max(8), reason: z.string().trim().max(300).default('') }).optional();
@@ -32,6 +33,11 @@ export async function guardRules(c: Db) {
   // Setup → Features → Unpaid bill control: a cleared or deleted bill is always kept in the report.
   const unpaid = await unpaidRules(c);
   if (unpaid?.record_always) for (const a of ['clear_bill', 'delete_hold'] as const) if (modes[a] === 'free') modes[a] = 'record';
+  // Setup → Features → Restricted items: each confirmed check is recorded, or needs the manager PIN.
+  if (await featureOn(c, 'restricted_items', (await currentTill(c))?.branch_id ?? null)) {
+    const confirm = (await featureRules(c, 'restricted_items')).confirm === 'pin' ? 'pin' : 'record';
+    Object.assign(modes, { age_check: confirm, restricted_sale: confirm, age_refused: 'record', restricted_refused: 'record' });
+  } else Object.assign(modes, { age_check: 'free', restricted_sale: 'free', age_refused: 'free', restricted_refused: 'free' });
   return { level: s.till_guard as string, modes, custom: s.till_guard_custom as Partial<Record<Action, Mode>>,
     discount_pct: Number(s.till_discount_pct), discount_tk: Number(s.till_discount_tk), whole_bill: s.till_guard_whole_bill as boolean,
     refund_tk: s.till_refund_tk === null ? null : Number(s.till_refund_tk), reason_required: Boolean(unpaid?.reason_required) };

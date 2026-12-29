@@ -9,6 +9,7 @@ type Total = { action: string; status: Row['status']; n: number; value: number }
 const ACTION: Record<string, string> = {
   remove_item: 'Item removed', clear_bill: 'Bill cleared', void_sale: 'Sale cancelled', discount: 'Big discount',
   delete_hold: 'Held bill deleted', close_unpaid: 'Drawer closed with unpaid bills', void_payment: 'Customer payment cancelled', credit_over: 'Credit over the limit', expired: 'Expired goods sold', refund: 'Refund',
+  age_check: 'Age check: confirmed', age_refused: 'Age check: refused', restricted_sale: 'Restricted item sold', restricted_refused: 'Restricted item refused',
 };
 const STATUS = { approved: 'PIN given', recorded: 'Recorded', denied: 'Wrong PIN' } as const;
 
@@ -19,7 +20,8 @@ export function ApprovalsReport() {
   const [data, setData] = useState<{ rows: Row[]; totals: Total[]; cashiers?: Cashier[] } | null>(null);
   useEffect(() => { api<{ rows: Row[]; totals: Total[]; cashiers?: Cashier[] }>(`/till-guard/report?from=${from}&to=${to}`).then(setData); }, [from, to]);
   const CANCELLED = ['clear_bill', 'delete_hold', 'close_unpaid'];
-  const rows = (data?.rows ?? []).filter((r) => !only || (only === 'cancelled' ? CANCELLED.includes(r.action) : r.action === only));
+  const CHECKS = ['age_check', 'age_refused', 'restricted_sale', 'restricted_refused'];
+  const rows = (data?.rows ?? []).filter((r) => !only || (only === 'cancelled' ? CANCELLED.includes(r.action) : only === 'checks' ? CHECKS.includes(r.action) : r.action === only));
   const byAction = Object.keys(ACTION).map((a) => ({ a, t: (data?.totals ?? []).filter((t) => t.action === a) })).filter((x) => x.t.length);
   return (
     <>
@@ -28,7 +30,7 @@ export function ApprovalsReport() {
           <label className="row tight">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
           <label className="row tight">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
           <select value={only} onChange={(e) => setOnly(e.target.value)} aria-label="Action">
-            <option value="">All actions</option><option value="cancelled">Cancelled bills</option>{Object.entries(ACTION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <option value="">All actions</option><option value="cancelled">Cancelled bills</option><option value="checks">Restricted items</option>{Object.entries(ACTION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         </div></div>
       {byAction.length > 0 && (
         <div className="card">

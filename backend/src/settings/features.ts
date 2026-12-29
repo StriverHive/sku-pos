@@ -11,7 +11,7 @@ import { fail, id } from '../core/util.js';
 export const FEATURES = {
   customer_payments: { name: 'Customer payments', branch: false, built: true },
   unpaid_bills: { name: 'Unpaid bill control', branch: false, built: true },
-  age_check: { name: 'Age check', branch: true, built: false },
+  restricted_items: { name: 'Restricted items', branch: true, built: true },
   customer_display: { name: 'Customer display', branch: true, built: false },
   weighing_scale: { name: 'Weighing scale', branch: true, built: false },
   scan_shop: { name: 'Scan as you shop', branch: true, built: false },
@@ -32,9 +32,19 @@ const RULES = {
     reason_required: z.boolean().default(true),                         // why a bill is cleared or deleted
     record_always: z.boolean().default(true),                           // record cancelled bills even when approval is Off
   }),
+  restricted_items: z.object({
+    types: z.object({ age: z.boolean().default(true), rx: z.boolean().default(false), buyer: z.boolean().default(false),
+      qty: z.boolean().default(false), hours: z.boolean().default(false), note: z.boolean().default(true) }).default({}),
+    default_age: z.coerce.number().int().min(1).max(99).default(18),
+    branch_age: z.record(z.string().regex(/^\d+$/), z.coerce.number().int().min(1).max(99)).default({}), // a branch's own minimum age
+    confirm: z.enum(['ask', 'pin']).default('ask'),     // the cashier confirms, or a manager PIN
+    once_per_bill: z.boolean().default(true),           // one age answer covers every item on the bill
+    qty_per_day: z.boolean().default(false),            // the quantity limit also counts the customer's other bills today
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
-  flag_minutes: 'Flag held bills after (min)', on_close: 'At drawer closing', reason_required: 'Reason needed', record_always: 'Record cancelled bills' };
+  flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
+  confirm: 'Confirm by', once_per_bill: 'Ask once per bill', qty_per_day: 'Count the whole day', on_close: 'At drawer closing', reason_required: 'Reason needed', record_always: 'Record cancelled bills' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
 async function state(c: Db) {
@@ -75,6 +85,7 @@ async function impact(c: Db, key: Feature): Promise<string> {
       + `${p ? `, and ${p} waiting to be checked stay in the list` : ''}. Customers can still pay in Sales → Customers.`;
   }
   if (key === 'unpaid_bills') return 'Held bills are no longer flagged or checked at drawer closing, and cleared bills are recorded only when manager approval asks. Records already made stay in Approvals at the till.';
+  if (key === 'restricted_items') return 'The till stops asking. The marks on categories and products are kept, so turning it back on works at once. Checks already recorded stay in Approvals at the till.';
   return 'Nothing has been recorded with it yet.';
 }
 
@@ -128,10 +139,10 @@ export function registerFeatures(app: Express) {
     const rules = RULES[key].parse(req.body?.rules ?? {});
     await tx(async (c) => {
       const was = RULES[key].parse((await state(c)).feature_rules[key] ?? {}) as Record<string, unknown>;
-      const changed = Object.keys(rules).filter((k) => (rules as Record<string, unknown>)[k] !== was[k]);
+      const changed = Object.keys(rules).filter((k) => JSON.stringify((rules as Record<string, unknown>)[k]) !== JSON.stringify(was[k]));
       if (!changed.length) return;
       await c.query(`UPDATE shop_settings SET feature_rules = feature_rules || jsonb_build_object($1::text, $2::jsonb)`, [key, JSON.stringify(rules)]);
-      const say = (v: unknown) => v === true ? 'on' : v === false ? 'off' : String(v);
+      const say = (v: unknown) => v === true ? 'on' : v === false ? 'off' : typeof v === 'object' ? JSON.stringify(v) : String(v);
       await log(c, key, changed.map((k) => `${LABEL[k] ?? k}: ${say((rules as Record<string, unknown>)[k])}`).join(', '), preparedBy(req));
     });
     res.json(rules);

@@ -13,6 +13,7 @@ import { customerBalance } from '../accounting/engine.js';
 import { postDoc, voidDoc } from '../accounting/postings.js';
 import { methodOf, methods, paymentsBody, refsUnused, splitPay } from './payments.js';
 import { paymentRules } from '../settings/features.js';
+import { checkRestricted, checksBody } from './restricted.js';
 import { approval, bigDiscount, guardRules, tillGuard, type Action } from './guard.js';
 import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
 const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive() })).min(1);
@@ -30,6 +31,7 @@ const saleBody = z.object({
   kisti: kistiBody.optional(),                  // installments: on_credit is the part paid monthly
   promo_code: z.string().trim().max(30).optional(), // offers engine: shared or personal promo code
   approval,                                     // manager PIN for a big discount, credit over the limit or expired goods
+  checks: checksBody,                           // restricted items: age, prescription, buyer, as the till confirmed them
 });
 
 // creditCents: value of goods returned in an exchange, taken off what the customer must pay now.
@@ -104,6 +106,8 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
       guards.push({ action: 'credit_over', value: (owes + onCredit - limit) / 100, detail: `${customer.name}: ${msg.split('; ')[1]}` });
     }
   }
+  const restricted = await checkRestricted(c, { need, checks: b.checks, customerId: customer?.id ?? null, branchId: till.branch_id });
+  guards.push(...restricted.guards);
   const rules = await pointRules(c);
   const pointsPaid = await usePoints(c, rules, customer?.id ?? null, b.points_used, total - credit - onCredit);
   const due = total - credit - onCredit - pointsPaid;
@@ -120,6 +124,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
   if (pr?.unique_ref) await refsUnused(c, pay.parts.map((p) => ({ kind: p.m.kind, reference: p.reference })));
   for (const p of pay.parts) await c.query('INSERT INTO sale_payments (sale_id, method_id, amount, reference, check_status) VALUES ($1, $2, $3 / 100.0, $4, $5)',
     [s.id, p.m.id, p.amount, p.reference, pr?.check_mobile && p.m.kind === 'mobile' ? 'pending' : null]);
+  if (restricted.checks.length) await c.query('UPDATE sales SET checks = $2 WHERE id = $1', [s.id, JSON.stringify(restricted.checks)]);
   for (const g of guards) await tillGuard(c, { ...g, by, doc: { type: 'sale', id: s.id, no }, approval: b.approval });
   // Same variant on two lines (bottle + carton) is summed by sequential updates in one transaction.
   for (const [i, l] of priced.entries()) {

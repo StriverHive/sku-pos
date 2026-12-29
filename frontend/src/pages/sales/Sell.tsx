@@ -24,6 +24,7 @@ import {
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
 import { TakePayment } from "./TakePayment";
+import { needsOf, RestrictedDialog, type Check, type Need } from "./Restricted";
 import { KistiPanel, kistiProblem, newKisti, type KistiForm, type KistiRules } from "./Installments";
 
 type Line = { v: Variant; unitId: number; qty: number };
@@ -125,12 +126,36 @@ export function Sell() {
       0,
     );
 
-  const add = (v: Variant, unitId: number) => {
+  // Restricted items (Setup → Features): answers given on this bill (age, prescription, buyer), sent with the sale.
+  const checksRef = useRef<Check[]>([]);
+  const [rq, setRq] = useState<{ v: Variant; need: Need[]; age: number; done: (a: Check[] | null) => void } | null>(null);
+  const askRestricted = (v: Variant, need: Need[], age: number) =>
+    new Promise<Check[] | null>((done) => setRq({ v, need, age, done: (a) => { setRq(null); done(a); } }));
+  // Asks what the item needs; false = not sold (refusals are kept in Approvals).
+  const restrictedOk = async (v: Variant, extra = 0) => {
+    const R = till?.restricted;
+    const n = needsOf(R, v, checksRef.current);
+    if (n.stop) { setErr(n.stop); return false; }
+    const lim = R?.types.qty ? v.restrict?.qty : undefined;
+    if (lim && inCart(v.id) + extra > lim) { setErr(`${v.product_name}: at most ${lim} on one bill`); return false; }
+    if (!n.need.length) return true;
+    const a = await askRestricted(v, n.need, n.age);
+    if (!a) {
+      api("/restricted/refuse", { variant_id: v.id, need: n.need, reason: "" }).catch(() => {});
+      setErr(`${v.product_name} not sold`);
+      return false;
+    }
+    checksRef.current = [...checksRef.current, ...a.map((k) => (k.type === "age" && !R!.once_per_bill ? { ...k, variant_id: v.id } : k))];
+    return true;
+  };
+
+  const add = async (v: Variant, unitId: number) => {
     const u = v.units.find((x) => x.id === unitId)!;
     if (inCart(v.id) + u.quantity > v.stock_quantity)
       return setErr(
         `Only ${packs(v.stock_quantity, v.units)} of ${v.product_name} ${v.options} in stock`,
       );
+    if (!(await restrictedOk(v, u.quantity))) return;
     setErr("");
     setCart((c) => {
       const i = c.findIndex((l) => l.v.id === v.id && l.unitId === unitId);
@@ -187,6 +212,9 @@ export function Sell() {
     const max = Math.floor(
       (l.v.stock_quantity - inCart(l.v.id, i)) / unitOf(l).quantity,
     );
+    const lim = till?.restricted?.types.qty ? l.v.restrict?.qty : undefined;
+    if (lim && qty > l.qty && inCart(l.v.id, i) + qty * unitOf(l).quantity > lim)
+      return setErr(`${l.v.product_name}: at most ${lim} on one bill`);
     if (qty > max)
       setErr(`Only ${packs(l.v.stock_quantity, l.v.units)} in stock`);
     else setErr("");
@@ -282,6 +310,7 @@ export function Sell() {
               : undefined,
         on_credit: onCredit,
         points_used: ptsUsed,
+        checks: checksRef.current,
         ...(kisti ? {
           cash_received: kisti.downMethod === "Cash" ? Number(kisti.down) || 0 : undefined,
           kisti: { months: kisti.months, first_due: kisti.first_due, nid: kisti.nid, guarantor_name: kisti.guarantor_name, guarantor_phone: kisti.guarantor_phone, imei: kisti.imei },
@@ -319,6 +348,14 @@ export function Sell() {
         if (await ask(e.message)) return pay({ ...flags, confirm_credit: true });
         return;
       }
+      // Restricted items the till didn't ask about yet (e.g. a rule changed meanwhile): ask, then try again.
+      if (e instanceof ApiError && e.data.restricted) {
+        for (const it of e.data.restricted as { variant_id: number }[]) {
+          const v = cart.find((l) => l.v.id === it.variant_id)?.v;
+          if (v && !(await restrictedOk(v))) return;
+        }
+        return pay(flags);
+      }
       // Manager approval at the till: a big discount, credit over the limit or expired goods may need the PIN.
       if (e instanceof ApiError && e.data.approval) {
         const pin = await askText(e.message, "", { ok: "Approve", secret: true, placeholder: "Manager PIN" });
@@ -341,6 +378,7 @@ export function Sell() {
 
   const clearBill = () => {
     pinKeep.current = null;
+    checksRef.current = [];
     setCart([]);
     setDiscount("");
     setPromo(""); setPromoIn(""); setOffer(null);
@@ -359,7 +397,7 @@ export function Sell() {
     try {
       const h = await api<Hold>("/holds", {
         label, customer_id: customer?.id, lines: cart.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty })),
-        discount: manualLocked ? 0 : Number(discount) || 0, promo_code: promo, total,
+        discount: manualLocked ? 0 : Number(discount) || 0, promo_code: promo, total, checks: checksRef.current,
       });
       clearBill();
       countHeld();
@@ -391,6 +429,7 @@ export function Sell() {
         if (i < 0) next.push({ v, unitId: u.id, qty }); else next[i] = { ...next[i], qty: next[i].qty + qty };
       }
       setCart(next);
+      checksRef.current = [...checksRef.current, ...(h.checks ?? [])]; // answers given before it was held still count
       if (Number(h.discount)) setDiscount(String(h.discount));
       if (h.promo_code) { setPromo(h.promo_code); setPromoIn(h.promo_code); }
       if (h.customer_id && !customer) api<Customer[]>("/customers").then((cs) => setCustomer(cs.find((c) => c.id === h.customer_id) ?? null)).catch(() => {});
@@ -571,6 +610,16 @@ export function Sell() {
                 {offer?.lines[i]?.label && offer.lines[i].discount > 0 && (
                   <div className="offer-tag">{offer.lines[i].label} <span>− {tk(offer.lines[i].discount)}</span></div>
                 )}
+                {till?.restricted && l.v.restrict && (() => {
+                  const r = l.v.restrict, t = till.restricted!, tags: string[] = [];
+                  if (t.types.age && r.age !== undefined) tags.push(`Age checked ${r.age || t.min_age}+`);
+                  if (t.types.rx && r.rx) tags.push("Prescription recorded");
+                  if (t.types.buyer && r.buyer) tags.push("Buyer recorded");
+                  return <>
+                    {tags.length > 0 && <div className="muted" style={{ fontSize: 12 }}>{tags.join(" · ")}</div>}
+                    {t.types.note && r.note && <div className="muted" style={{ fontSize: 12 }}>Note: {r.note}</div>}
+                  </>;
+                })()}
                 <div className="row" style={{ marginTop: 4, marginBottom: 0 }}>
                   <span className="qty">
                     <button onClick={() => setQty(i, l.qty - 1)}>−</button>
@@ -847,6 +896,7 @@ export function Sell() {
         </div>
       </div>
 
+      {rq && <RestrictedDialog v={rq.v} need={rq.need} age={rq.age} customer={customer} pin={till?.restricted?.confirm === "pin"} onDone={rq.done} />}
       {showHeld && <HeldList flagMin={till?.unpaid?.flag_minutes} onRecall={(h) => recall({ id: h.id })} onClose={() => setShowHeld(false)} />}
       {slip && <HoldSlip h={slip} onClose={() => { setSlip(null); search.current?.focus(); }} />}
       {receipt && (

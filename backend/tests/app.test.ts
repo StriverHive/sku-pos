@@ -1944,8 +1944,8 @@ test('split payment and payment methods: each part lands in its own account; cha
 test('features and customer payments by method: till cash into the drawer, change rule, one reference once, payments to check', async () => {
   const f = (await call('/features')).body;
   assert.equal(f.features.find((x: { key: string }) => x.key === 'customer_payments').on, true); // on by default
-  assert.equal(f.features.find((x: { key: string }) => x.key === 'age_check').on, false);
-  assert.equal((await call('/features', { key: 'age_check', on: true })).status, 409); // not built yet
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'customer_display').on, false);
+  assert.equal((await call('/features', { key: 'customer_display', on: true })).status, 409); // not built yet
   assert.equal((await call('/features/branch', { key: 'customer_payments', branch_id: 1, on: false })).status, 400); // shop-wide only
   const all = (await call('/payment-methods')).body as { id: number; kind: string; name: string }[];
   const cash = all.find((m) => m.kind === 'cash')!, mobile = all.find((m) => m.kind === 'mobile')!;
@@ -2069,4 +2069,64 @@ test('unpaid bill control: drawer closing warns or blocks on this counter\'s hel
   assert.equal((await call('/features', { key: 'unpaid_bills', on: true })).status, 204);
   assert.equal((await call('/drawer/open', { counted: 0 })).status, 201);
   await call(`/holds/${h1.body.id}/delete`, { reason: 'Test done' });
+});
+
+test('restricted items: age once per bill, prescription, buyer, quantity limit, sale hours; marks on a category cover its products', async () => {
+  const f = (await call('/features')).body;
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'restricted_items').on, false); // off by default
+  const vs = (await call('/variants?all=1')).body as { id: number; product_id: number; category_id: number; is_active: boolean; stock_quantity: number; units: { id: number; quantity: number }[] }[];
+  const sellable = vs.filter((v) => v.is_active && v.stock_quantity > 6 && v.units[0].quantity === 1);
+  const a = sellable[0], b = sellable.find((v) => v.category_id !== a.category_id && v.product_id !== a.product_id)!;
+  const line = (v: typeof a, q = 1) => ({ variant_unit_id: v.units[0].id, quantity: q });
+  const sell = (ls: unknown[], checks: unknown[] = [], extra = {}) => call('/sales', { payment_method: 'Card', lines: ls, checks, ...extra });
+  // Category of a: 18+. Product b: prescription and at most 2.
+  assert.equal((await call(`/categories/${a.category_id}/restrictions`, { restrictions: { age: 0 } })).status, 200);
+  assert.equal((await call(`/products/${b.product_id}/restrictions`, { restrictions: { rx: true, qty: 2 } })).status, 200);
+  assert.equal((await sell([line(a)])).status, 201); // feature off: nothing asked
+  const rules = (r: object) => call('/features/rules', { key: 'restricted_items', rules: { types: { age: true, rx: true, buyer: false, qty: true, hours: true, note: true }, default_age: 18, branch_age: {}, confirm: 'ask', once_per_bill: true, qty_per_day: false, ...r } });
+  assert.equal((await rules({})).status, 200);
+  assert.equal((await call('/features', { key: 'restricted_items', on: true })).status, 204);
+  assert.equal((await call('/till')).body.restricted.min_age, 18);
+  assert.ok((await call('/variants?all=1')).body.find((v: { id: number }) => v.id === a.id).restrict.age === 0);
+
+  const no = await sell([line(a)]);
+  assert.equal(no.status, 409); assert.deepEqual(no.body.restricted[0].need, ['age']); assert.equal(no.body.restricted[0].age, 18);
+  assert.equal((await sell([line(a)], [{ type: 'age', age: 16 }])).status, 409); // too young an answer
+  const ok = await sell([line(a)], [{ type: 'age', age: 18 }]);
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  assert.equal(ok.body.checks[0].type, 'age');
+  // Prescription and the quantity limit.
+  assert.equal((await sell([line(b)])).body.restricted[0].need[0], 'rx');
+  assert.equal((await sell([line(b, 3)], [{ type: 'rx', variant_id: b.id, rx_no: 'RX-9' }])).status, 409); // more than 2
+  const rx = await sell([line(b, 2)], [{ type: 'rx', variant_id: b.id, rx_no: 'RX-9', doctor: 'Dr Rahman', patient: 'Salma' }]);
+  assert.equal(rx.status, 201, JSON.stringify(rx.body));
+  // A product's own {} is an exception inside a restricted category.
+  const a2 = vs.find((v) => v.category_id === a.category_id && v.product_id !== a.product_id && v.is_active && v.stock_quantity > 0);
+  if (a2) {
+    await call(`/products/${a2.product_id}/restrictions`, { restrictions: {} });
+    assert.equal((await sell([{ variant_unit_id: a2.units[0].id, quantity: 1 }])).status, 201);
+    await call(`/products/${a2.product_id}/restrictions`, { restrictions: null });
+  }
+  // Sale hours: outside the window is refused.
+  const h = (await pool.query(`SELECT to_char(now() + interval '2 hours', 'HH24:MI') AS f, to_char(now() + interval '3 hours', 'HH24:MI') AS t`)).rows[0];
+  await call(`/categories/${a.category_id}/restrictions`, { restrictions: { age: 0, hours: { from: h.f, to: h.t } } });
+  const late = await sell([line(a)], [{ type: 'age', age: 18 }]);
+  assert.equal(late.status, 409); assert.match(late.body.error, /can only be sold/);
+  // Manager PIN mode; a refusal is recorded.
+  await call(`/categories/${a.category_id}/restrictions`, { restrictions: { age: 0 } });
+  await rules({ confirm: 'pin' });
+  const pin = await sell([line(a)], [{ type: 'age', age: 18 }]);
+  assert.equal(pin.status, 409); assert.equal(pin.body.approval, true);
+  assert.equal((await sell([line(a)], [{ type: 'age', age: 18 }], { approval: { pin: '4321', reason: '' } })).status, 201);
+  assert.equal((await call('/restricted/refuse', { variant_id: a.id, need: ['age'] })).status, 204);
+  const today = (await pool.query('SELECT current_date::text AS d')).rows[0].d;
+  const rep = (await call(`/till-guard/report?from=${today}&to=${today}`)).body.rows as { action: string }[];
+  for (const x of ['age_check', 'age_refused', 'restricted_sale']) assert.ok(rep.some((r) => r.action === x), x);
+  // Off: nothing asked; the marks stay.
+  assert.equal((await call('/features', { key: 'restricted_items', on: false })).status, 204);
+  assert.equal((await sell([line(a)])).status, 201);
+  assert.equal((await call('/categories')).body.find((c: { id: number }) => c.id === a.category_id).restrictions.age, 0);
+  await call(`/categories/${a.category_id}/restrictions`, { restrictions: {} });
+  await call(`/products/${b.product_id}/restrictions`, { restrictions: null });
+  await rules({ confirm: 'ask' });
 });

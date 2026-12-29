@@ -1,4 +1,6 @@
-export type Category = { id: number; parent_id: number | null; level: number; name: string; code: string; has_children: boolean; product_count: number; dept_id?: number | null };
+export type Category = { id: number; parent_id: number | null; level: number; name: string; code: string; has_children: boolean; product_count: number; dept_id?: number | null; restrictions?: Restriction };
+/** Restricted items (Setup → Features): what an item needs before it is sold. age 0 = the shop's minimum age. */
+export type Restriction = { age?: number; rx?: true; buyer?: true; qty?: number; hours?: { from: string; to: string }; note?: string };
 export type AttrValue = { id: number; attribute_id: number; value: string; code: string; used?: number };
 export type Attribute = { id: number; name: string; position: number; values: AttrValue[] };
 export type Unit = { id: number; name: string; code: string; used?: number };
@@ -9,6 +11,7 @@ export type Variant = {
   track_batch?: boolean; expiry_warn_days?: number; expired_qty?: number;
   batches?: { id: number; batch_no: string; expiry_date: string | null; quantity: number; expired: boolean; warehouse_id: number }[] | null;
   stores?: { warehouse_id: number; name: string; quantity: number }[] | null; // stock per store, only where there is some
+  restrict?: Restriction | null; own_restrict?: Restriction | null; // in force (own or from category) / the product's own (null = as category)
 };
 export type Settings = { name: string; address: string; phone: string; vat_percent: number; receipt_footer: string; over_receipt_rule: 'block' | 'warn' | 'limit'; over_receipt_limit_pct: number;
   expired_sale_rule: 'block' | 'warn'; min_margin_pct: number;
@@ -21,6 +24,7 @@ export type Sale = {
   id: number; subtotal: number; discount: number; vat: number; total: number; payment_method: string;
   invoice_no: string; prepared_by: string;
   payments?: { method: string; kind: string; amount: number; reference: string }[] | null;
+  checks?: { type: string; rx_no?: string; seen?: boolean; doctor?: string; patient?: string; name?: string; phone?: string; age?: number }[];
   credit: number; returned_amount: number; exchange_of: string | null;
   cash_received: number | null; change_due: number | null;
   created_at: string; voided_at: string | null;

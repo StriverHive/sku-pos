@@ -23,6 +23,7 @@ import { registerGuard } from './sales/guard.js';
 import { registerPayments } from './sales/payments.js';
 import { registerFeatures } from './settings/features.js';
 import { registerCustomerPayments } from './customers/receipts.js';
+import { registerRestricted } from './sales/restricted.js';
 import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
@@ -43,6 +44,7 @@ registerGuard(app);
 registerPayments(app);
 registerFeatures(app);
 registerCustomerPayments(app);
+registerRestricted(app);
 registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);

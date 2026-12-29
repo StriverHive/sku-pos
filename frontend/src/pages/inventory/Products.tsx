@@ -2,6 +2,8 @@ import { ask } from '../../components/Dialog';
 import { useEffect, useMemo, useState } from 'react';
 import { HistoryModal } from './History';
 import { showDate } from './Batches';
+import { RestrictionFields, useRestrictedRules } from '../setup/RestrictionEdit';
+import type { Restriction } from '../../app/api';
 import { api, apiAll, packs, pathOf, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
 
 type Filter = 'all' | 'low' | 'out' | 'inactive';
@@ -43,7 +45,7 @@ export function Products({ sub = '' }: { sub?: string }) {
             const base = v.units[0];
             return (
               <tr key={v.id} className={'click' + (active(v) ? '' : ' void')} onClick={() => setEditing(v)} title="Click to edit">
-                <td><b>{v.product_name}</b><div className="muted">{v.options}</div></td>
+                <td><b>{v.product_name}</b>{v.restrict && Object.keys(v.restrict).length > 0 && <span className="badge low" style={{ marginLeft: 6 }} title="Restricted item">{v.restrict.age !== undefined ? `${v.restrict.age || 18}+` : v.restrict.rx ? 'Rx' : 'Restricted'}</span>}<div className="muted">{v.options}</div></td>
                 <td className="mono">{v.sku}</td>
                 <td>{v.category_name}</td>
                 <td>{v.units.map((u) => <div key={u.id}>{u.unit}{u.quantity > 1 ? ` of ${u.quantity}` : ''} · {tk(u.selling_price)}</div>)}</td>
@@ -75,6 +77,10 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
   const [warn, setWarn] = useState(String(v.expiry_warn_days ?? 30));
   const [prices, setPrices] = useState<{ id: number; unit: string; pack: number; old_price: number; new_price: number; reason: string; prepared_by: string; created_at: string }[] | null>(null);
   const [units, setUnits] = useState(v.units.map((u) => ({ id: u.id, selling_price: String(u.selling_price), barcode: u.barcode ?? '' })));
+  const R = useRestrictedRules();
+  // Restricted items: same as its category (null), none ({}), or its own rule.
+  const [rs, setRs] = useState<Restriction | null>(v.own_restrict ?? null);
+  const rsMode = rs === null ? 'cat' : Object.keys(rs).length ? 'own' : 'none';
   const [err, setErr] = useState('');
   const run = async (fn: () => Promise<unknown>) => { try { await fn(); close(true); } catch (e) { setErr((e as Error).message); } };
 
@@ -82,6 +88,7 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
     if (!track && v.track_batch && !await ask(`Stop tracking batches for every variant of ${v.product_name}? Its expiry dates are forgotten.`)) throw new Error('Not saved');
     if (name !== v.product_name || sup !== (v.supplier_id ?? 0) || track !== !!v.track_batch || Number(warn) !== v.expiry_warn_days)
       await api(`/products/${v.product_id}`, { name, supplier_id: sup || null, track_batch: track, expiry_warn_days: Number(warn) || 30 });
+    if (JSON.stringify(rs) !== JSON.stringify(v.own_restrict ?? null)) await api(`/products/${v.product_id}/restrictions`, { restrictions: rs });
     await api(`/variants/${v.id}`, { reorder_level: Number(reorder), units: units.map((u) => ({ ...u, selling_price: Number(u.selling_price) })) });
   });
 
@@ -100,6 +107,15 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
         <div className="row"><span style={{ width: 150 }}>Batches and expiry</span>
           <label><input type="checkbox" checked={track} onChange={(e) => setTrack(e.target.checked)} /> Track expiry dates (all variants of this product)</label>
           {track && <>warn <input className="num" value={warn} onChange={(e) => setWarn(e.target.value.replace(/\D/g, ''))} /> days before</>}</div>
+        {R && <div className="row" style={{ alignItems: 'flex-start' }}><span style={{ width: 150 }}>Restrictions</span>
+          <div className="grow">
+            <select value={rsMode} onChange={(e) => setRs(e.target.value === 'cat' ? null : e.target.value === 'none' ? {} : { age: 0 })}>
+              <option value="cat">Same as category{v.restrict && rs === v.own_restrict && v.own_restrict === null && Object.keys(v.restrict).length ? ' (restricted)' : ''}</option>
+              <option value="none">None, sell freely</option><option value="own">Its own rule</option>
+            </select>
+            {rsMode === 'own' && <RestrictionFields value={rs!} onChange={(r) => setRs(Object.keys(r).length ? r : { age: 0 })} R={R} />}
+            <div className="muted" style={{ fontSize: 12 }}>For every variant of {v.product_name}.</div>
+          </div></div>}
         {track && !v.track_batch && <p className="muted">Stock on hand now goes into one batch with "expiry not known". Enter its dates later in Inventory → Expiry.</p>}
         {v.track_batch && v.batches && v.batches.length > 0 && (
           <table className="inner" style={{ margin: '4px 0 8px' }}>

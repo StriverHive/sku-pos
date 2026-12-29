@@ -20,7 +20,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 
 | Area | Done |
 |---|---|
-| 1. Selling (till) | 82% |
+| 1. Selling (till) | 85% |
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 85% |
 | 4. Offers and pricing | 55% |
@@ -36,7 +36,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
-| **Whole system** | **about 61%** |
+| **Whole system** | **about 62%** |
 
 For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
@@ -61,6 +61,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Payment methods you manage (bKash, Nagad, each card machine, bank transfer) with reference no. | ✅ | Setup → Payment methods |
 | Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
 | Unpaid bill control: long-waiting held bills flagged, drawer closing warns or blocks, every cancelled bill recorded with a reason, dashboard tile | ✅ | Setup → Features, on in Warn mode |
+| Restricted items: age check (cigarettes), prescription (medicines), buyer recorded (chemicals), limit per bill or per customer per day, selling hours, cashier note; set on a category or a product; refusals and checks kept in Approvals; presets Superstore / Pharmacy / Hardware | ✅ | Setup → Features, off by default |
 | Take a customer's Credit or installment payment at the till (cash into the drawer, split, receipt) | ✅ | Setup → Features → Customer payments |
 | Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next; switch ready in Setup → Features |
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |

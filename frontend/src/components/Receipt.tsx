@@ -64,6 +64,9 @@ export function ReceiptModal({ sale, refunded = 0, onClose }: { sale: Sale; refu
           <hr />
           {(Number(sale.points_earned) > 0 || sale.points_balance != null) && sale.customer && <div className="c">
             {Number(sale.points_earned) > 0 && `Points earned: ${sale.points_earned}. `}{sale.points_balance != null && `Points now: ${sale.points_balance}`}</div>}
+          {(sale.checks ?? []).filter((k) => k.type !== 'age').map((k, i) => <div key={'k' + i}>{k.type === 'rx'
+            ? `Rx ${k.rx_no || (k.seen ? 'seen' : '')}${k.doctor ? ` · Dr ${k.doctor}` : ''}${k.patient ? ` · ${k.patient}` : ''}`
+            : `Buyer: ${k.name} ${k.phone}`}</div>)}
           {sale.kisti && <>
             <div className="c">INSTALLMENT PLAN {sale.kisti.plan_no}{sale.kisti.imei && ` · IMEI ${sale.kisti.imei}`}</div>
             {Number(sale.kisti_charge) > 0 && pad('Service charge', Number(sale.kisti_charge).toFixed(2))}
