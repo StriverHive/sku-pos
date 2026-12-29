@@ -2439,3 +2439,101 @@ test('labels: barcodes given on save, printed at the system price, recorded, and
   assert.equal((await call('/labels/print', { kind: 'sticker', items: [{ variant_unit_id: pair.id }] })).status, 409);
   assert.equal((await call('/features', { key: 'labels', on: true })).status, 204);
 });
+
+test('re-order: the calculation (sales speed, sold-out days, packs, slow, new, short life, boost)', async () => {
+  const { plan } = await import('../src/purchasing/reorder.js');
+  const R = { lookback: 28, recent: 'off', skip_out: true, safety_days: 3, lead_days: 3, gap_days: 7, new_days: 14, slow_week: 1, round: 'always', shelf_pct: 80, dashboard: true } as const;
+  const base = { pack: 24, stock: 120, on_order: 0, mode: 'auto' as const, min: 0, max: null, age_days: 400, lead: 2, gap: 7, boost: 0, life_days: null,
+    sold: Array(28).fill(30), out: Array(28).fill(false) };
+  // 30 a day × (2 + 7 + 3) = 360 needed, 120 in stock → 240 = 10 cartons.
+  let p = plan(base, R);
+  assert.equal(p.speed, 30); assert.equal(p.qty, 10); assert.equal(p.base_qty, 240); assert.equal(p.status, 'due');
+  // Already on order: nothing more.
+  assert.equal(plan({ ...base, on_order: 240 }, R).qty, 0);
+  // Stock for under the delivery time: urgent.
+  assert.equal(plan({ ...base, stock: 30 }, R).status, 'urgent');
+  // Sold-out days don't pull the speed down; counting them would.
+  const half = { ...base, sold: [...Array(14).fill(0), ...Array(14).fill(30)], out: [...Array(14).fill(true), ...Array(14).fill(false)] };
+  assert.equal(plan(half, R).speed, 30);
+  assert.equal(plan(half, { ...R, skip_out: false }).speed, 15);
+  // Recent days count more.
+  const rising = { ...base, sold: [...Array(21).fill(10), ...Array(7).fill(40)] };
+  assert.ok(plan(rising, { ...R, recent: 'strong' }).speed > plan(rising, R).speed);
+  // "Expect more" +50%: 540 needed → 420 short → 18 cartons.
+  assert.equal(plan({ ...base, boost: 50 }, R).qty, 18);
+  // Short life: no more than 80% of what sells in 5 days (120) → stock already covers it.
+  assert.equal(plan({ ...base, life_days: 5 }, R).qty, 0);
+  // Rounding only above half a pack.
+  assert.equal(plan({ ...base, stock: 350 }, { ...R, round: 'half' }).qty, 0);       // short 10 of 24
+  // Slow seller (under 1 a week) uses min / max.
+  const slow = { ...base, pack: 1, stock: 1, sold: [...Array(27).fill(0), 1] };
+  assert.equal(plan(slow, R).status, 'slow');
+  assert.equal(plan({ ...slow, min: 2, max: 5 }, R).qty, 4);
+  assert.equal(plan({ ...slow, min: 0, max: null, stock: 0 }, R).qty, 1);
+  // New item without a min: listed, not ordered; fixed min / max mode.
+  assert.equal(plan({ ...base, age_days: 5 }, R).status, 'new'); assert.equal(plan({ ...base, age_days: 5 }, R).qty, 0);
+  assert.equal(plan({ ...base, mode: 'minmax', min: 150, max: 300, pack: 1 }, R).qty, 180);
+});
+
+test('re-order: What to buy, draft orders keep the suggestion, skips, boosts, supplier terms, and automations', async () => {
+  const today = new Date().toLocaleDateString('en-CA');
+  const data = (await call('/reorder')).body;
+  assert.ok(data.rows.length > 0);
+  const row = data.rows.find((r: { qty: number; supplier_id: number | null; skipped: boolean }) => r.qty > 0 && r.supplier_id && !r.skipped);
+  assert.ok(row, 'the seeded month has something to buy');
+  assert.ok(row.why.length > 5);
+  // Supplier terms change the numbers: a longer delivery needs more.
+  await call(`/suppliers/${row.supplier_id}/terms`, { lead_days: 20, order_days: null, min_order: 1000 });
+  const longer = (await call('/reorder')).body.rows.find((r: { variant_id: number }) => r.variant_id === row.variant_id);
+  assert.ok(longer.qty >= row.qty);
+  await call(`/suppliers/${row.supplier_id}/terms`, { lead_days: null, order_days: null, min_order: 0 });
+
+  // Skip until tomorrow → left out; undo.
+  assert.equal((await call('/reorder/skip', { variant_id: row.variant_id, until: today, reason: 'Line stopped' })).status, 204);
+  const s = (await call('/reorder')).body;
+  assert.equal(s.rows.find((r: { variant_id: number }) => r.variant_id === row.variant_id).skipped, true);
+  await call(`/reorder/skips/${s.skips[0].id}/remove`, {});
+
+  // Boost a category.
+  assert.equal((await call('/reorder/boost', { category_id: row.category_id, pct: 50 })).status, 400);
+  assert.equal((await call('/reorder/boost', { category_id: row.category_id, pct: 50, until: today })).status, 204);
+  assert.ok((await call('/reorder')).body.boosts.some((b: { id: number }) => b.id === row.category_id));
+  await call('/reorder/boost', { category_id: row.category_id, pct: 0 });
+
+  // Make the draft order: the suggestion is kept, the quantity is what the person typed.
+  const made = await call('/reorder/orders', { warehouse_id: data.warehouse_id, lines: [{ variant_unit_id: row.variant_unit_id, quantity: row.qty + 2, suggested_qty: row.qty }] });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const po = (await call(`/purchase-orders/${made.body[0].id}`)).body;
+  assert.equal(po.status, 'draft');
+  const rep = (await call(`/reorder/report?from=${today}&to=${today}`)).body.find((x: { po_no: string }) => x.po_no === po.po_no);
+  assert.equal(rep.suggested_qty, row.qty); assert.equal(rep.quantity, row.qty + 2);
+  // Now on order: no longer suggested.
+  assert.equal((await call('/reorder')).body.rows.find((r: { variant_id: number }) => r.variant_id === row.variant_id).qty, 0);
+  await call(`/purchase-orders/${po.id}/cancel`, { reason: 'test' });
+
+  // Automations: the ready-made rules, "try it" does nothing, a run makes drafts once a day, and never sends.
+  const { isDue } = await import('../src/core/automations.js');
+  assert.equal(isDue({ run_when: 'daily', at_time: '00:00', last_run_at: null }), true);
+  assert.equal(isDue({ run_when: 'daily', at_time: '00:00', last_run_at: new Date().toISOString() }), false);
+  assert.equal(isDue({ run_when: 'running_out', at_time: '07:00', last_run_at: new Date(Date.now() - 61 * 60_000).toISOString() }), true);
+  const a = (await call('/automations')).body;
+  const morning = a.rules.find((r: { name: string }) => r.name === 'Morning order list');
+  assert.equal(morning.is_on, false);
+  const before = (await call('/purchase-orders')).body.length;
+  const dry = (await call(`/automations/${morning.id}/try`, {})).body;
+  assert.equal(dry.dry, true); assert.ok(dry.ok, dry.summary);
+  assert.equal((await call('/purchase-orders')).body.length, before, 'try it makes nothing');
+  const rule = { name: 'Test daily', is_on: true, run_when: 'daily', at_time: '00:00', action: 'draft', filter: { supplier_ids: [row.supplier_id] } };
+  assert.equal((await call('/automations', { ...rule, run_when: 'running_out' })).status, 400, 'running out only tells');
+  const nid = (await call('/automations', rule)).body.id;
+  const run = (await call(`/automations/${nid}/run`, {})).body;
+  assert.ok(run.ok, run.summary); assert.match(run.summary, /draft order/);
+  const pos = (await call('/purchase-orders')).body.filter((o: { note: string }) => o.note?.startsWith('Made by automation: Test daily'));
+  assert.ok(pos.length >= 1); assert.ok(pos.every((o: { status: string }) => o.status === 'draft'));
+  const again = (await call(`/automations/${nid}/run`, {})).body;
+  assert.equal((await call('/purchase-orders')).body.filter((o: { note: string }) => o.note?.startsWith('Made by automation: Test daily')).length, pos.length, 'once a day per supplier');
+  assert.ok(again.ok);
+  for (const o of pos) await call(`/purchase-orders/${o.id}/cancel`, { reason: 'test' });
+  await call(`/automations/${nid}`, { ...rule, is_on: false });
+  assert.equal((await call('/reorder/summary')).status, 200);
+});

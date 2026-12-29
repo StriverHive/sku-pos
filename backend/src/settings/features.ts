@@ -18,6 +18,7 @@ export const FEATURES = {
   device_lock: { name: 'Approved devices', branch: false, built: true },
   scan_shop: { name: 'Scan as you shop', branch: true, built: true },
   labels: { name: 'Labels', branch: true, built: true },
+  reorder: { name: 'Re-order suggestions', branch: false, built: true },
 } as const;
 export type Feature = keyof typeof FEATURES;
 const KEYS = Object.keys(FEATURES) as [Feature, ...Feature[]];
@@ -122,6 +123,19 @@ const RULES = {
     layouts: z.object({ sticker: layout('38x25', ['name', 'options', 'price', 'barcode']), shelf: layout('60x40', ['name', 'options', 'price', 'old_price', 'unit_price', 'mrp', 'until', 'barcode']),
       tag: layout('40x60', ['shop', 'name', 'options', 'price', 'barcode', 'sku'], 'options'), carton: layout('100x50', ['name', 'options', 'pack', 'barcode', 'sku'], 'name') }).default({}),
   }),
+  reorder: z.object({
+    lookback: z.coerce.number().int().refine((n) => [14, 28, 56, 90].includes(n)).default(28),   // days of sales
+    recent: z.enum(['off', 'mild', 'strong']).default('mild'),                                    // the last 7 days count more
+    skip_out: z.boolean().default(true),                                                          // sold-out days are left out
+    safety_days: z.coerce.number().int().min(0).max(14).default(3),
+    lead_days: z.coerce.number().int().min(0).max(30).default(3),                                 // supplier without its own
+    gap_days: z.coerce.number().int().refine((n) => [1, 3, 7, 14].includes(n)).default(7),        // order every … days (no order days set)
+    new_days: z.coerce.number().int().refine((n) => [7, 14, 30].includes(n)).default(14),
+    slow_week: z.coerce.number().refine((n) => [0.5, 1, 2].includes(n)).default(1),               // fewer a week = slow: min / max
+    round: z.enum(['always', 'half']).default('always'),                                          // whole packs
+    shelf_pct: z.coerce.number().int().min(50).max(100).default(80),                              // short-life: at most this % of what sells before expiry
+    dashboard: z.boolean().default(true),
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
   flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
@@ -137,6 +151,8 @@ const LABEL: Record<string, string> = { at_till: 'Take payments at the till', ov
   marks: 'Category marks', langs: 'Shopper languages', address: 'Shopper page address', wifi_name: 'Wifi name', wifi_pass: 'Wifi password', privacy_days: 'Keep basket history (days)',
   own_code: 'Barcode for items without one', auto_barcode: 'Give barcodes', price: 'Price on labels', unit_price: 'Price per unit', mrp: 'MRP line', second_name: 'Second-language name',
   words: 'Label words', note: 'Label note', queue: 'Add to Labels to print', layouts: 'Label layouts',
+  lookback: 'Look back over (days)', recent: 'Recent days count more', skip_out: 'Leave out sold-out days', safety_days: 'Safety stock (days)', lead_days: 'Default delivery days',
+  gap_days: 'Default order gap (days)', new_days: 'New items for (days)', slow_week: 'Slow below (a week)', round: 'Round to packs', shelf_pct: 'Short-life limit (%)', dashboard: 'Running-out card',
   offer_seconds: 'Seconds per offer', offer_count: 'Offers shown', clock: 'Show the clock', thanks_seconds: 'Thank-you screen (s)' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
@@ -189,6 +205,7 @@ async function impact(c: Db, key: Feature): Promise<string> {
     const n = Number((await c.query("SELECT count(*) AS n FROM baskets WHERE status IN ('open', 'finished', 'at_till')")).rows[0].n);
     return `No new baskets can start. ${n} basket${n === 1 ? '' : 's'} already started can still be paid at a till. Baskets, checks and trust levels already recorded stay as they are.`;
   }
+  if (key === 'reorder') return 'Buying → What to buy and the running-out card go away, and automations that order stop running. Purchase orders already made stay as they are.';
   if (key === 'labels') return 'Label buttons and the Labels to print list go away. Barcodes already given and labels already printed keep working at the till; the print record is kept.';
   return 'Nothing has been recorded with it yet.';
 }

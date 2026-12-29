@@ -16,7 +16,7 @@ export type Variant = {
   stores?: { warehouse_id: number; name: string; quantity: number }[] | null; // stock per store, only where there is some
   restrict?: Restriction | null; own_restrict?: Restriction | null; // in force (own or from category) / the product's own (null = as category)
   measure?: Measure | null; scale_code?: string | null; tare?: number; min_qty?: number; confirm_qty?: number | null; quick_qty?: number[]; shelf_hours?: number | null;
-  label_name?: string; net_qty?: number | null; net_unit_id?: number | null;
+  label_name?: string; net_qty?: number | null; net_unit_id?: number | null; reorder_mode?: 'auto' | 'minmax' | 'off'; max_level?: number | null;
 };
 
 /** Setup → Features → Weighing scale, as the till and the Weigh & label counter use them. */

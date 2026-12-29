@@ -47,6 +47,8 @@ import { Devices, NotApproved } from '../pages/setup/ScanShop';
 import { Shopper } from '../pages/shop/Shopper';
 import { ScanGoReport } from '../pages/sales/ScanGo';
 import { LabelsPage } from '../pages/inventory/Labels';
+import { WhatToBuy, ReorderReport } from '../pages/purchasing/Reorder';
+import { Automations } from '../pages/setup/Automations';
 
 // Line icons (24px grid, 1.5 stroke), one per module.
 const ICONS: Record<string, string> = {
@@ -82,6 +84,7 @@ const NAV: Group[] = [
     { key: 'offers', label: 'Offers', page: OffersPage },
   ] },
   { key: 'purchasing', label: 'Buying', items: [
+    { key: 'what-to-buy', label: 'What to buy', page: WhatToBuy },
     { key: 'purchase-orders', label: 'Purchase orders', page: Purchasing },
     { key: 'quick-purchase', label: 'Quick purchase', page: QuickPurchase },
     { key: 'goods-received', label: 'Deliveries received', page: GoodsReceived },
@@ -114,6 +117,7 @@ const NAV: Group[] = [
     { key: 'offer-report', label: 'Offers', page: OfferReport },
     { key: 'weighing', label: 'Weighing', page: WeighingReport },
     { key: 'scan-go', label: 'Scan & go', page: ScanGoReport },
+    { key: 'reorder-report', label: 'Suggested vs ordered', page: ReorderReport },
     { key: 'vat', label: 'VAT', page: Vat },
     { key: 'cash-flow', label: 'Cash flow', page: CashFlow },
     { key: 'balance-sheet', label: 'Balance sheet', page: BalanceSheet },
@@ -124,6 +128,7 @@ const NAV: Group[] = [
     { key: 'structure', label: 'Product structure', page: () => <Setup tab="structure" /> },
     { key: 'rules', label: 'Rules', page: Rules },
     { key: 'features', label: 'Features', page: Features },
+    { key: 'automations', label: 'Automations', page: Automations },
     { key: 'branches', label: 'Branches & counters', page: Branches },
     { key: 'foundation', label: 'Foundation', page: Foundation },
     { key: 'payment-methods', label: 'Payment methods', page: PaymentMethods },

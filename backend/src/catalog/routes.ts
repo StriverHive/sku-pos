@@ -50,7 +50,7 @@ export const variantSelect = `
   SELECT v.id, v.sku, v.cost_price, v.stock_quantity, v.reorder_level, v.is_active, p.is_active AS product_active,
          p.id AS product_id, p.name AS product_name, p.supplier_id, p.category_id, c.name AS category_name,
          p.track_batch, p.expiry_warn_days, p.restrictions AS own_restrict, v.scale_code,
-         p.tare, p.min_qty, p.confirm_qty, p.quick_qty, p.shelf_hours, p.label_name, v.net_qty, v.net_unit_id,
+         p.tare, p.min_qty, p.confirm_qty, p.quick_qty, p.shelf_hours, p.label_name, v.net_qty, v.net_unit_id, v.reorder_mode, v.max_level,
          (SELECT json_build_object('unit_id', mu.id, 'name', mu.name, 'code', mu.code, 'measure', mu.measure, 'size', mu.size::float) FROM units mu WHERE mu.id = p.measure_unit_id) AS measure, restriction_of(p.id) AS restrict,
          CASE WHEN p.track_batch THEN (SELECT json_agg(json_build_object('id', b.id, 'batch_no', b.batch_no, 'expiry_date', b.expiry_date,
              'quantity', b.quantity, 'expired', b.expiry_date < current_date, 'warehouse_id', b.warehouse_id) ORDER BY b.expiry_date NULLS FIRST, b.id)
@@ -352,12 +352,15 @@ export function registerCatalog(app: Express) {
       scale_code: z.string().trim().regex(/^[0-9]{0,6}$/, 'Scale code is up to 6 digits').nullish(),
       units: z.array(z.object({ id, selling_price: money, barcode: z.string().trim().max(50).nullish().transform((s) => s || null), mrp: money.nullish() })).default([]),
       net_qty: z.coerce.number().positive().max(1e7).nullish(), net_unit_id: id.nullish(),
+      reorder_mode: z.enum(['auto', 'minmax', 'off']).optional(), max_level: z.coerce.number().int().min(0).nullish(),
     }).parse(req.body);
     await tx(async (c) => {
       const r = await c.query('UPDATE variants SET reorder_level = COALESCE($2, reorder_level), is_active = COALESCE($3, is_active) WHERE id = $1',
         [vid, b.reorder_level ?? null, b.is_active ?? null]);
       if (!r.rowCount) fail(404, 'Variant not found');
       if (b.scale_code !== undefined) await c.query('UPDATE variants SET scale_code = $2 WHERE id = $1', [vid, b.scale_code || null]).catch(scaleTaken);
+      if (b.reorder_mode) await c.query('UPDATE variants SET reorder_mode = $2 WHERE id = $1', [vid, b.reorder_mode]);
+      if (b.max_level !== undefined) await c.query('UPDATE variants SET max_level = $2 WHERE id = $1', [vid, b.max_level]);
       if (b.net_qty !== undefined) await c.query('UPDATE variants SET net_qty = $2, net_unit_id = $3 WHERE id = $1', [vid, b.net_qty || null, b.net_qty ? b.net_unit_id ?? null : null]);
       for (const u of b.units) {
         const old = (await c.query('SELECT selling_price FROM variant_units WHERE id = $1 AND variant_id = $2 FOR UPDATE', [u.id, vid])).rows[0]

@@ -94,6 +94,8 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
   const [units, setUnits] = useState(v.units.map((u) => ({ id: u.id, selling_price: String(u.selling_price), barcode: u.barcode ?? '', mrp: u.mrp == null ? '' : String(u.mrp) })));
   // Labels (Setup → Features): MRP, the name in a 2nd language, net content for the price per kg / litre.
   const L = useLabels();
+  const [rmode, setRmode] = useState(v.reorder_mode ?? 'auto');
+  const [maxLv, setMaxLv] = useState(v.max_level ? (v.measure ? fromBase(v.max_level, v.measure.size) : String(v.max_level)) : '');
   const [labelName, setLabelName] = useState(v.label_name ?? '');
   const [net, setNet] = useState({ qty: v.net_qty ? String(v.net_qty) : '', unit: v.net_unit_id ?? 0 });
   const [measures, setMeasures] = useState<Unit[]>([]);
@@ -124,7 +126,7 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
         ...(m ? { tare: toBase(ms.tare, size), min_qty: toBase(ms.min, size), confirm_qty: toBase(ms.confirm, size) || null,
           quick_qty: ms.quick.split(',').map((x) => toBase(x.trim(), size)).filter((x) => x > 0), shelf_hours: Number(ms.shelf) || null } : {}) });
     if (JSON.stringify(rs) !== JSON.stringify(v.own_restrict ?? null)) await api(`/products/${v.product_id}/restrictions`, { restrictions: rs });
-    await api(`/variants/${v.id}`, { reorder_level: m ? toBase(reorder, size) : Number(reorder), ...(m ? { scale_code: ms.scale } : {}), units: units.map((u) => ({ ...u, selling_price: Number(u.selling_price), mrp: u.mrp === '' ? null : Number(u.mrp) })),
+    await api(`/variants/${v.id}`, { reorder_level: m ? toBase(reorder, size) : Number(reorder), reorder_mode: rmode, max_level: maxLv ? (m ? toBase(maxLv, size) : Number(maxLv)) : null, ...(m ? { scale_code: ms.scale } : {}), units: units.map((u) => ({ ...u, selling_price: Number(u.selling_price), mrp: u.mrp === '' ? null : Number(u.mrp) })),
       ...(!m && net.qty && !net.unit ? (() => { throw new Error('Pick the unit of the net content'); })() : {}),
       ...(!m ? { net_qty: Number(net.qty) || null, net_unit_id: net.unit || null } : {}) });
   });
@@ -142,6 +144,10 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
             <option value={0}>None</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
         <div className="row"><span style={{ width: 150 }}>Reorder when at or below</span>
           <input className="num" value={reorder} onChange={(e) => setReorder(e.target.value.replace(m ? /[^\d.]/g : /\D/g, ''))} /> {m ? m.code.toLowerCase() : v.units[0].unit}</div>
+        <div className="row"><span style={{ width: 150 }}>Re-order</span>
+          <select aria-label="Re-order" value={rmode} onChange={(e) => setRmode(e.target.value as 'auto')} data-tip="Auto: from how fast it sells. Fixed: always back up to the max. Don't: never suggested">
+            <option value="auto">Auto, from sales</option><option value="minmax">Fixed min / max</option><option value="off">Don't re-order</option></select>
+          {rmode !== 'off' && <>fill up to <input className="num" aria-label="Max level" value={maxLv} placeholder={rmode === 'auto' ? 'auto' : ''} onChange={(e) => setMaxLv(e.target.value.replace(m ? /[^\d.]/g : /\D/g, ''))} /> {m ? m.code.toLowerCase() : v.units[0].unit}</>}</div>
         {L?.rules.second_name && <div className="row"><span style={{ width: 150 }}>Name on labels, 2nd language</span>
           <input className="grow" value={labelName} maxLength={150} placeholder="e.g. মিনিকেট চাল" onChange={(e) => setLabelName(e.target.value)} /></div>}
         {L && L.rules.unit_price !== 'off' && !m && <div className="row"><span style={{ width: 150 }} data-tip="For the price per kg or litre on shelf labels">Net content of one {v.units[0].unit.toLowerCase()}</span>

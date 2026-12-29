@@ -1,4 +1,5 @@
 import { GettingStarted } from '../components/GettingStarted';
+import { RunningOutCard } from './purchasing/Reorder';
 import { useEffect, useState } from 'react';
 import { api, packs, tk, type Variant } from '../app/api';
 
@@ -34,6 +35,7 @@ export function Dashboard() {
           <div className="muted">{tk(Math.round(d.pos.value))} still to come{d.pos.late > 0 && <> · <span className="badge out">{d.pos.late} late</span></>}</div></div>
         <div className="card stat click" onClick={() => { location.hash = 'suppliers'; }}><div className="label">To pay suppliers</div><div className="value">{tk(Math.round(d.payable.owed))}</div>
           <div className="muted">{d.payable.unbilled > 0 ? `${d.payable.unbilled} deliveries waiting for a bill` : 'all deliveries billed'}{d.payable.advance > 0 && ` · ${tk(Math.round(d.payable.advance))} paid in advance`}</div></div>
+        <RunningOutCard />
         <div className="card stat"><div className="label">Stock value (at cost)</div><div className="value">{tk(Math.round(d.stock.value))}</div><div className="muted">{d.stock.items} items</div></div>
         {m && <>
           <div className="card stat click" onClick={() => { location.hash = 'cash'; }}><div className="label">Cash drawer</div><div className="value">{tk(Math.round(m.drawer.expected))}</div>

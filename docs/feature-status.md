@@ -134,7 +134,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | "Sold at" branches (hide products a branch doesn't sell) | ❌ | Later |
 | Repacking (a 50 kg rice sack becomes 1 kg packs) | ❌ | Next |
 
-## 6. Stock (inventory) — 70%
+## 6. Stock (inventory) — 75%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -145,11 +145,11 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Stock history (every movement) | ✅ | |
 | Stock value (average cost) | ✅ | |
 | Low stock shown | ✅ | Dashboard and products |
-| Automatic re-order suggestions (make the purchase order for me) | ❌ | Next |
+| Automatic re-order suggestions (make the purchase order for me) | ✅ | Buying → What to buy: from sales speed (sold-out days left out, recent days weigh more), delivery and order days, safety stock, packs, short-life limit; min / max for slow and new items; skips; "expect more sales" boost per category; each store separately; Dashboard card; Reports → Suggested vs ordered |
 | Stock reserved for delivery or online orders | ❌ | Later |
 | Bin or shelf locations | ❌ | Later |
 
-## 7. Buying (purchasing) — 75%
+## 7. Buying (purchasing) — 80%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -159,7 +159,9 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Supplier bills and payments | ✅ | |
 | Returns to suppliers | ✅ | |
 | Who buys: central or each branch | ✅ | |
+| Supplier ordering terms (delivery days, order days, smallest order) | ✅ | In What to buy |
 | Supplier price lists and comparison | ❌ | Later |
+| Auto-send orders to suppliers (email / WhatsApp / SMS) | ❌ | FUTURE: add after messaging is built. The automation engine already has the place for it: today a rule's action is only "Tell me" or "Make draft orders"; add a "send" action that sends the draft and marks it sent |
 | Approval for large purchase orders | 🟡 | The approvals table exists; the screens are not all wired |
 
 ## 8. Money and accounting — 85%
@@ -217,6 +219,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Manager PIN | ✅ | |
 | Daily automatic backup, second copy folder, restore | ✅ | |
 | Database updates (migrations) with a backup first | ✅ | |
+| Automations (rules that run by themselves: when, what to look at, what to do; Try it, Run now, record; stops after 3 failures) | ✅ | Setup → Automations. First job: re-order. Other parts can plug in jobs later |
 | Cloud backup built in | ❌ | Later; a Google Drive or OneDrive folder works today |
 
 ## 12. Hardware and payments — 50%
@@ -283,7 +286,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 4. IMEI and serial numbers
 5. ~~Weighing scale and scale barcodes~~ ✅
 6. ~~Barcode and price label printing~~ ✅
-7. Automatic re-order suggestions
+7. ~~Automatic re-order suggestions~~ ✅ (with the automation engine; auto-send waits for email / WhatsApp / SMS)
 8. Best sellers and slow stock report
 9. Bulk product import from a spreadsheet
 10. Offline till
