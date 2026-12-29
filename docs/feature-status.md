@@ -72,6 +72,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Shift handover (cashier changes mid-day) | ❌ | Next |
 | Scan as you shop: shop scanners or customers' own phones (web page from the entrance poster, camera or typed code, English/Bangla/Arabic), basket opened at the till by its barcode, number or phone; spot or full check decided by trust level (New, Normal, Trusted, Watch); mismatches recorded in Approvals; category marks counter only / security tag / high theft; Scan & go report | ✅ | Setup → Features, off by default; needs Approved devices |
 | Self-checkout kiosk (customer scans and pays at a kiosk; an attendant answers calls for age checks, removals, unknown items and payments) | ⏸ | On hold by your choice (2026-12-29); full plan agreed in chat: kiosk counter and device, Attendant page, payment connectors (attendant confirm first), optional bag scale, Kiosks report |
+| Exit check at the door (guard scans the receipt QR: Paid, Not paid, Already used, Old; bag check recorded) and one Unpaid & abandoned report (held bills never finished, cleared bills, removed items, abandoned baskets, unsold stickers, failed exit checks) | ⏸ | On hold by your choice (2026-12-29); stage 8, explained in chat |
 
 ## 2. Returns and exchanges — 85%
 
@@ -277,7 +278,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 2. ~~Split payment~~ ✅
 2b. ~~Setup → Features and customer payments by method~~ ✅ (stages 0 and 1)
 2c. ~~Unpaid bills at drawer closing~~ ✅ (stage 2)
-2d. ~~Age check, customer display, weighing scale, scan as you shop~~ ✅ (stages 3–6); kiosk (stage 7) on hold; exit check and Unpaid & abandoned report (stage 8) next
+2d. ~~Age check, customer display, weighing scale, scan as you shop~~ ✅ (stages 3–6); kiosk (stage 7) and exit check + Unpaid & abandoned report (stage 8) on hold
 3. Size and colour grid
 4. IMEI and serial numbers
 5. ~~Weighing scale and scale barcodes~~ ✅
