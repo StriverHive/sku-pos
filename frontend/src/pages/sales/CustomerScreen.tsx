@@ -129,7 +129,7 @@ export function CustomerScreen() {
       <div className="cs">{head}
         <div className="cs-body">
           <section className="cs-card cs-list">
-            <h2>{c ? <>Hello, <span className="cs-hi">{c.first}</span></> : 'Your items'}<small>{bill.lines.length} line{bill.lines.length === 1 ? '' : 's'} · {count} pcs</small></h2>
+            <h2>{c ? <span>Hello, <span className="cs-hi">{c.first}</span></span> : 'Your items'}<small>{bill.lines.length} line{bill.lines.length === 1 ? '' : 's'} · {count} pcs</small></h2>
             {r.lines ? <ul className="cs-lines">{rows.map((l, i) => {
               const [bg, fg] = tint(l.cat);
               return (
@@ -149,7 +149,7 @@ export function CustomerScreen() {
             </div>
           </section>
           <div className="cs-side">
-            <section className="cs-pay" aria-live="polite">
+            <section className={'cs-pay' + (qr ? ' has-qr' : '')} aria-live="polite">
               <span className="lbl">{bill.credit > 0 ? 'Still to pay' : 'Total to pay'}</span>
               <span className="amt">{tk(bill.due)}</span>
               {r.savings && bill.saved > 0 && <span className="cs-saved">You save {tk(bill.saved)} today</span>}
@@ -157,7 +157,7 @@ export function CustomerScreen() {
               {(bill.pay?.points ?? 0) > 0 && <div className="row2"><span>Points used</span><b>− {tk(bill.pay!.points!)}</b></div>}
               {bill.due > 0 && payPart(bill, info.qr)}
             </section>
-            {c?.points != null && (
+            {c?.points != null && !qr && (
               <section className="cs-card cs-points">
                 <span className="star" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6L2.5 9.4l6.6-.8z" /></svg></span>
                 <div><b>{c.points.toLocaleString()} points</b><small>{c.worth ? `Worth ${tk(c.worth)} on your next bill` : 'Loyalty points'}</small></div>
@@ -198,7 +198,7 @@ function payPart(bill: DisplayState, qrs: { id: number; name: string; qr: string
   if (!p) return null;
   const qrOf = (id?: number) => qrs.find((q) => q.id === id);
   const scan = (name: string, amount: number, img?: string) => img
-    ? <figure className="cs-qr"><img src={img} alt={`${name} QR code`} /><figcaption>Scan to pay with {name}<small>Pay exactly {tk(amount)}, then show the cashier</small></figcaption></figure>
+    ? <figure className="cs-qr"><figcaption>Scan with {name}</figcaption><img src={img} alt={`${name} QR code`} /><small>Pay exactly <b>{tk(amount)}</b>, then show the cashier</small></figure>
     : <div className="cs-step"><b>Pay {tk(amount)} by {name}</b><small>Then show the cashier the confirmation</small></div>;
   const cashBox = (given: number, change: number) => change >= 0
     ? <div className="cs-cash"><div><span>You gave</span><b>{tk(given)}</b></div><div className="chg"><span>Your change</span><b>{tk(change)}</b></div></div>

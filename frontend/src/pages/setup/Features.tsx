@@ -185,7 +185,7 @@ export function Features() {
 const shrink = (file: File) => new Promise<string>((ok, bad) => {
   const img = new Image();
   img.onload = () => {
-    const k = Math.min(1, 512 / Math.max(img.width, img.height));
+    const k = Math.min(1, 800 / Math.max(img.width, img.height));
     const cv = document.createElement('canvas');
     cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
     const g = cv.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, cv.width, cv.height);

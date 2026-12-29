@@ -9,7 +9,7 @@ import { describe } from '../offers/routes.js';
 import { featureOn, featureRules } from '../settings/features.js';
 
 // A small picture as a data: URL; the browser shrinks it before sending.
-const qrPicture = z.string().max(400_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Choose a PNG, JPEG or WebP picture').nullable();
+const qrPicture = z.string().max(900_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Choose a PNG, JPEG or WebP picture').nullable();
 
 export function registerDisplay(app: Express) {
   app.get('/api/customer-display', async (_req, res) => {
