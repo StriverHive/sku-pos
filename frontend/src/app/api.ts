@@ -164,7 +164,7 @@ export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en
 
 // Money (Phase A)
 export type Account = { id: number; code: string; name: string; type: string; money_type: 'cash' | 'bank' | 'mobile' | 'card' | null;
-  pay_method: string | null; is_category: boolean; system: boolean; is_active: boolean; balance: number };
+  pay_method: string | null; is_category: boolean; system: boolean; is_active: boolean; balance: number; methods?: string | null; unused?: boolean };
 export type Customer = { id: number; name: string; phone: string; address: string; grp: 'Walk-in' | 'Regular' | 'Wholesale'; credit_limit: number; note: string;
   is_active: boolean; owes: number; oldest_unpaid: string | null; overdue: boolean; over_limit: boolean; nid?: string };
 // Dates by the shop's clock (Setup → Shop details → Time zone), not the browser's or UTC.

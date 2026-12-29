@@ -64,6 +64,7 @@ export function Accounts({ sub }: { sub: string }) {
   const { accounts, reload } = useMoney();
   const [move, setMove] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState('');
   const [transfers, setTransfers] = useState<{ id: number; trf_no: string; from_name: string; to_name: string; amount: number; fee: number; note: string; created_at: string; voided_at: string | null }[]>([]);
   const loadT = () => api<typeof transfers>('/transfers').then(setTransfers);
   useEffect(() => { loadT(); }, []);
@@ -71,7 +72,24 @@ export function Accounts({ sub }: { sub: string }) {
   if (sub.endsWith('/match')) return <Reconcile id={Number(sub.split('/')[0])} />;
   const open = Number(sub) || 0;
   if (open) return <AccountStatement id={open} />;
-  const total = accounts.filter((a) => a.is_active).reduce((t, a) => t + Number(a.balance), 0);
+  const live = accounts.filter((a) => a.is_active), archived = accounts.filter((a) => !a.is_active);
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); reload(); } catch (e) { tell((e as Error).message); } };
+  const row = (a: Account) => {
+    const builtin = !!a.pay_method || a.code === '1000';
+    const tip = builtin ? 'A built-in account, it always stays' : a.methods ? `${a.methods} pays into it. Switch that method off first` : Number(a.balance) ? 'Move its money out first' : 'Hide it from the till and forms. History stays in reports';
+    return (
+      <tr key={a.id} className={'click' + (a.is_active ? '' : ' void')} onClick={() => { location.hash = `accounts/${a.id}`; }}>
+        <td><b>{a.name}</b></td><td>{KIND[a.money_type!]}</td><td className="muted">{a.methods || (a.pay_method ? (a.pay_method === 'Mobile' ? 'Mobile wallet' : a.pay_method) : '')}</td>
+        <td className={'r ' + (Number(a.balance) < 0 ? 'bad-text' : '')}><b>{tk(Number(a.balance))}</b></td>
+        <td className="r" onClick={(e) => e.stopPropagation()}>{!builtin && <span className="row tight" style={{ justifyContent: 'flex-end' }}>
+          {a.is_active
+            ? <span data-tip={tip}><button className="link" disabled={!!a.methods || !!Number(a.balance)} onClick={() => act(() => api(`/accounts/${a.id}`, { is_active: false }))}>Archive</button></span>
+            : <button className="link" onClick={() => act(() => api(`/accounts/${a.id}`, { is_active: true }))}>Restore</button>}
+          {a.unused && !a.methods && <button className="link bad-text" data-tip="Never used, so it can be deleted for good" onClick={async () => { if (await ask(`Delete ${a.name}? This cannot be undone.`, { ok: 'Delete', danger: true })) act(() => api(`/accounts/${a.id}/delete`, {})); }}>Delete</button>}
+        </span>}</td>
+      </tr>);
+  };
+  const total = live.reduce((t, a) => t + Number(a.balance), 0);
   return (
     <>
       <div className="spread page-head"><h1>Bank &amp; wallets</h1>
@@ -79,17 +97,14 @@ export function Accounts({ sub }: { sub: string }) {
       <div className="card flush">
         <table>
           <thead><tr><th>Account</th><th>Kind</th><th>Till payments</th><th className="r">Balance</th><th /></tr></thead>
-          <tbody>{accounts.map((a) => (
-            <tr key={a.id} className={'click' + (a.is_active ? '' : ' void')} onClick={() => { location.hash = `accounts/${a.id}`; }}>
-              <td><b>{a.name}</b></td><td>{KIND[a.money_type!]}</td><td className="muted">{a.pay_method ? (a.pay_method === 'Mobile' ? 'Mobile wallet' : a.pay_method) : ''}</td>
-              <td className={'r ' + (Number(a.balance) < 0 ? 'bad-text' : '')}><b>{tk(Number(a.balance))}</b></td>
-              <td className="r" onClick={(e) => e.stopPropagation()}>{!a.pay_method && a.code !== '1000' &&
-                <button className="link" onClick={async () => { await api(`/accounts/${a.id}`, { is_active: !a.is_active }); reload(); }}>{a.is_active ? 'Stop using' : 'Use again'}</button>}</td>
-            </tr>))}
+          <tbody>{live.map(row)}
             <tr className="sub"><td colSpan={3}><b>All money</b></td><td className="r"><b>{tk(total)}</b></td><td /></tr>
           </tbody>
         </table>
+        {added && <div className="muted" style={{ padding: 12 }}>{added} added. To take payments into it at the till, <a href="#payment-methods">add a payment method</a></div>}
       </div>
+      {archived.length > 0 && <details className="card"><summary>Archived ({archived.length})</summary>
+        <table><tbody>{archived.map(row)}</tbody></table></details>}
       <div className="card">
         <h2>Money moved between accounts</h2>
         <table>
@@ -104,12 +119,12 @@ export function Accounts({ sub }: { sub: string }) {
         {transfers.length === 0 && <div className="empty">No transfers yet</div>}
       </div>
       {move && <TransferModal onClose={(d) => { setMove(false); if (d) { reload(); loadT(); } }} />}
-      {adding && <AddAccount onClose={(d) => { setAdding(false); if (d) reload(); }} />}
+      {adding && <AddAccount onClose={(d) => { setAdding(false); if (d) { reload(); if (typeof d === 'string') setAdded(d); } }} />}
     </>
   );
 }
 
-function AddAccount({ onClose, expense }: { onClose: (done: boolean) => void; expense?: boolean }) {
+function AddAccount({ onClose, expense }: { onClose: (done: boolean | string) => void; expense?: boolean }) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState(expense ? 'expense' : 'bank');
   const [err, setErr] = useState('');
@@ -120,7 +135,7 @@ function AddAccount({ onClose, expense }: { onClose: (done: boolean) => void; ex
       {!expense && <label className="stack">Kind<select value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
       {err && <div className="err">{err}</div>}
       <div className="row end"><button onClick={() => onClose(false)}>Cancel</button>
-        <button className="primary" disabled={!name.trim()} onClick={async () => { try { await api('/accounts', { name, kind }); onClose(true); } catch (e) { setErr((e as Error).message); } }}>Add</button></div>
+        <button className="primary" disabled={!name.trim()} onClick={async () => { try { await api('/accounts', { name, kind }); onClose(kind === 'cash' || expense ? true : name.trim()); } catch (e) { setErr((e as Error).message); } }}>Add</button></div>
     </div></div>
   );
 }

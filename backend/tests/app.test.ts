@@ -2180,3 +2180,28 @@ test('payment methods: a method never used can be deleted; a used one and Cash c
   assert.equal((await call(`/payment-methods/${t.id}/delete`, {})).status, 404);
   assert.ok(!((await call('/payment-methods?all=1')).body as { id: number }[]).some((m) => m.id === t.id));
 });
+
+test('money accounts: never used deletes; used, funded or paid into can only be archived', async () => {
+  const mk = async (name: string) => (await call('/accounts', { name, kind: 'mobile' })).body as { id: number };
+  const list = async () => (await call('/accounts?kind=money')).body as { id: number; name: string; methods: string | null; unused: boolean; money_type: string; balance: number }[];
+  const a = await mk('Spare wallet');
+  assert.equal((await list()).find((x) => x.id === a.id)!.unused, true);
+  assert.equal((await call(`/accounts/${a.id}/delete`, {})).status, 204);
+  assert.equal((await call(`/accounts/${a.id}/delete`, {})).status, 404);
+  // A method pays into it: the column shows it, and archive and delete are blocked.
+  const b = await mk('Upay wallet');
+  await call('/payment-methods', { name: 'Upay', kind: 'mobile', account_id: b.id });
+  assert.equal((await list()).find((x) => x.id === b.id)!.methods, 'Upay');
+  assert.equal((await call(`/accounts/${b.id}`, { is_active: false })).status, 409);
+  assert.equal((await call(`/accounts/${b.id}/delete`, {})).status, 409);
+  // Money in it: archive blocked until moved out; with history it can never be deleted.
+  const c = await mk('Rocket wallet');
+  const from = (await list()).find((x) => x.money_type !== 'cash' && Number(x.balance) > 100 && x.id !== c.id)!;
+  assert.equal((await call('/transfers', { from_id: from.id, to_id: c.id, amount: 50, fee: 0 })).status, 201);
+  const r = await call(`/accounts/${c.id}`, { is_active: false });
+  assert.equal(r.status, 409); assert.match(r.body.error, /Move the money out/);
+  assert.equal((await call('/transfers', { from_id: c.id, to_id: from.id, amount: 50, fee: 0 })).status, 201);
+  assert.equal((await call(`/accounts/${c.id}`, { is_active: false })).status, 200);
+  assert.match((await call(`/accounts/${c.id}/delete`, {})).body.error, /only be archived/);
+  assert.equal((await call(`/accounts/${c.id}`, { is_active: true })).status, 200);
+});

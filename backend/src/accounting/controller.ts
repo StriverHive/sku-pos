@@ -93,7 +93,10 @@ export function registerAccounting(app: Express) {
   // ---------- money accounts ----------
   app.get('/api/accounts', async (req, res) => {
     const kind = req.query.kind; // money | category (expense) | income | all
-    res.json((await pool.query(`SELECT a.*, ${BAL} AS balance FROM ledger_accounts a
+    res.json((await pool.query(`SELECT a.*, ${BAL} AS balance,
+        (SELECT string_agg(p.name, ', ' ORDER BY p.position) FROM payment_methods p WHERE p.account_id = a.id AND p.is_active) AS methods,
+        NOT EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = a.id) AS unused
+      FROM ledger_accounts a
       WHERE ($1::text IS NULL OR ($1 = 'money' AND a.money_type IS NOT NULL) OR ($1 = 'category' AND a.is_category AND a.type <> 'income') OR ($1 = 'income' AND a.is_category AND a.type = 'income')) ORDER BY a.code`,
       [kind === 'money' || kind === 'category' || kind === 'income' ? kind : null])).rows);
   });
@@ -120,8 +123,28 @@ export function registerAccounting(app: Express) {
     if (b.is_active === false && (await pool.query('SELECT 1 FROM payment_methods WHERE account_id = $1 AND is_active', [a.id])).rowCount)
       fail(409, `${a.name} takes payments at the till. Switch its payment method off first (Setup → Payment methods)`);
     if (b.is_active === false && (await pool.query('SELECT 1 FROM tills WHERE cash_account_id = $1', [a.id])).rowCount) fail(409, 'A counter uses this cash drawer, so it stays in use');
+    if (b.is_active === false) {
+      const bal = Number((await pool.query(`SELECT ${BAL} AS b FROM ledger_accounts a WHERE id = $1`, [aid])).rows[0].b);
+      if (Math.abs(bal) >= 0.005) fail(409, `${a.name} still holds Tk ${bal.toLocaleString('en-US')}. Move the money out first, then archive it`);
+    }
     res.json((await pool.query('UPDATE ledger_accounts SET name = COALESCE($2, name), is_active = COALESCE($3, is_active) WHERE id = $1 RETURNING *',
       [aid, b.name ?? null, b.is_active ?? null])).rows[0]);
+  });
+
+  // Delete only an account that was never used; anything with history is archived instead.
+  app.post('/api/accounts/:id/delete', async (req, res) => {
+    const aid = id.parse(req.params.id);
+    await tx(async (c) => {
+      const a = (await c.query('SELECT * FROM ledger_accounts WHERE id = $1 FOR UPDATE', [aid])).rows[0] ?? fail(404, 'Already deleted');
+      const used = 'has money history, so it can only be archived';
+      if (a.pay_method || a.code === '1000') fail(409, `${a.name} is a built-in account and stays`);
+      if ((await c.query('SELECT 1 FROM journal_lines WHERE account_id = $1 LIMIT 1', [aid])).rowCount) fail(409, `${a.name} ${used}`);
+      if ((await c.query('SELECT 1 FROM payment_methods WHERE account_id = $1', [aid])).rowCount) fail(409, `A payment method pays into ${a.name}. Point it at another account first`);
+      if ((await c.query('SELECT 1 FROM tills WHERE cash_account_id = $1', [aid])).rowCount) fail(409, 'A counter uses this cash drawer, so it stays');
+      try { await c.query('DELETE FROM ledger_accounts WHERE id = $1', [aid]); }
+      catch (e) { if ((e as { code?: string }).code === '23503') fail(409, `${a.name} ${used}`); throw e; }
+    });
+    res.status(204).end();
   });
 
   app.get('/api/accounts/:id/statement', async (req, res) => {

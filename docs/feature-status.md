@@ -59,6 +59,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Bill numbers per counter | ✅ | |
 | Split payment (up to 4 parts, change only from cash) | ✅ | |
 | Payment methods you manage (bKash, Nagad, each card machine, bank transfer) with reference no. | ✅ | Setup → Payment methods |
+| Money accounts: delete if never used, else archive (blocked while it holds money or a method pays into it), restore; "+ New account" inside a payment method | ✅ | Money → Bank & wallets, Setup → Payment methods |
 | Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
 | Unpaid bill control: long-waiting held bills flagged, drawer closing warns or blocks, every cancelled bill recorded with a reason, dashboard tile | ✅ | Setup → Features, on in Warn mode |
 | Restricted items: age check (cigarettes), prescription (medicines), buyer recorded (chemicals), limit per bill or per customer per day, selling hours, cashier note; set on a category or a product; refusals and checks kept in Approvals; presets Superstore / Pharmacy / Hardware | ✅ | Setup → Features, off by default |

@@ -19,12 +19,17 @@ export function PaymentMethods() {
   const save = async () => {
     try { setErr(''); await api('/payment-methods', form); setForm(null); load(); } catch (e) { setErr((e as Error).message); }
   };
+  const [newAcc, setNewAcc] = useState<string | null>(null);
   // Delete only a method never used; a used one is switched off so old bills stay right.
   const [use, setUse] = useState<{ can_delete: boolean; used: string } | null>(null);
-  useEffect(() => { setUse(null); if (form?.id && form.kind !== 'cash') api<{ can_delete: boolean; used: string }>(`/payment-methods/${form.id}/usage`).then(setUse).catch(() => {}); }, [form?.id]);
+  useEffect(() => { setUse(null); setNewAcc(null); if (form?.id && form.kind !== 'cash') api<{ can_delete: boolean; used: string }>(`/payment-methods/${form.id}/usage`).then(setUse).catch(() => {}); }, [form?.id]);
   const remove = async () => {
     if (!(await ask(`Delete ${form!.name}? Its till button goes away. This cannot be undone.`, { ok: 'Delete', danger: true }))) return;
     try { setErr(''); await api(`/payment-methods/${form!.id}/delete`, {}); setForm(null); load(); } catch (e) { setErr((e as Error).message); }
+  };
+  const addAcc = async () => {
+    try { setErr(''); const a = await api<Account>('/accounts', { name: newAcc, kind: form!.kind });
+      setAccounts((l) => [...l, a]); set({ account_id: a.id }); setNewAcc(null); } catch (e) { setErr((e as Error).message); }
   };
   const set = (p: Form) => setForm((f) => ({ ...f, ...p }));
   return (
@@ -53,10 +58,12 @@ export function PaymentMethods() {
             {form.kind !== 'cash' && <>
               <label className="stack">Kind<select value={form.kind} disabled={!!form.id} onChange={(e) => set({ kind: e.target.value as PayMethod['kind'], account_id: null })}>
                 {(['mobile', 'card', 'bank'] as const).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select></label>
-              <label className="stack">Pays into<select value={form.account_id ?? ''} onChange={(e) => set({ account_id: Number(e.target.value) || null })}>
+              <label className="stack">Pays into<select value={newAcc !== null ? 'new' : form.account_id ?? ''} onChange={(e) => { if (e.target.value === 'new') setNewAcc(form.name ?? ''); else { setNewAcc(null); set({ account_id: Number(e.target.value) || null }); } }}>
                 <option value="">Choose the account…</option>
-                {accounts.filter((a) => a.is_active !== false).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-              <p className="muted">No account for it yet? Add it in Money → Bank & wallets first.</p>
+                {accounts.filter((a) => a.is_active !== false).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                <option value="new">+ New account…</option></select></label>
+              {newAcc !== null && <div className="row tight"><input autoFocus value={newAcc} placeholder="Account name, e.g. bKash merchant" onChange={(e) => setNewAcc(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addAcc(); }} />
+                <button disabled={!newAcc.trim()} onClick={addAcc}>Add account</button></div>}
               <label className="stack">Reference at the till<select value={form.ref_rule} onChange={(e) => set({ ref_rule: e.target.value as PayMethod['ref_rule'] })}>
                 {(['off', 'optional', 'required'] as const).map((r) => <option key={r} value={r}>{REF[r]} (transaction ID or slip no.)</option>)}</select></label>
               <label className="row tight"><input type="checkbox" checked={form.is_active !== false} onChange={(e) => set({ is_active: e.target.checked })} /> Shown at the till</label>
