@@ -49,6 +49,7 @@ import { ScanGoReport } from '../pages/sales/ScanGo';
 import { LabelsPage } from '../pages/inventory/Labels';
 import { WhatToBuy, ReorderReport } from '../pages/purchasing/Reorder';
 import { Automations } from '../pages/setup/Automations';
+import { CostChanges, PricesWaiting } from '../pages/inventory/Prices';
 
 // Line icons (24px grid, 1.5 stroke), one per module.
 const ICONS: Record<string, string> = {
@@ -88,6 +89,7 @@ const NAV: Group[] = [
     { key: 'purchase-orders', label: 'Purchase orders', page: Purchasing },
     { key: 'quick-purchase', label: 'Quick purchase', page: QuickPurchase },
     { key: 'goods-received', label: 'Deliveries received', page: GoodsReceived },
+    { key: 'cost-changes', label: 'Cost changes', page: CostChanges },
     { key: 'supplier-bills', label: 'Supplier bills', page: SupplierBills },
     { key: 'supplier-returns', label: 'Returns to suppliers', page: SupplierReturns },
     { key: 'suppliers', label: 'Suppliers & payments', page: Suppliers },
@@ -98,6 +100,7 @@ const NAV: Group[] = [
     { key: 'transfers', label: 'Transfers', page: Transfers },
     { key: 'expiry', label: 'Expiry', page: Expiry },
     { key: 'labels', label: 'Labels to print', page: LabelsPage },
+    { key: 'prices-waiting', label: 'Prices waiting', page: PricesWaiting },
     { key: 'stock-history', label: 'Stock history', page: StockHistory },
   ] },
   { key: 'money', label: 'Money', items: [

@@ -2,6 +2,7 @@
 // The till shows the same state in a small pill (DrawerPill) and can open the drawer from there.
 import { useEffect, useState } from 'react';
 import { api, ApiError, cur, day, iso, tillId, tk, today } from '../../app/api';
+import { ClosingStartsPrices } from '../inventory/Prices';
 import { TransferModal } from './Money';
 import { askClearHolds } from '../sales/Holds';
 import { ask, askText, withPin } from '../../components/Dialog';
@@ -242,6 +243,7 @@ function CloseDrawerDialog({ d, onClose }: { d: DrawerState; onClose: (s: Sessio
     <div className="backdrop" onClick={() => onClose(null)}>
       <div className="modal" style={{ maxWidth: 520 }} role="dialog" aria-modal="true" aria-labelledby="cd-title" onClick={(e) => e.stopPropagation()}>
         <div className="spread"><h2 id="cd-title">Close the drawer</h2><span className="muted">Step {step} of 2</span></div>
+        <ClosingStartsPrices tillId={tillId.get() || String(d.till?.id ?? '')} />
         {unpaid.length > 0 && <div className="unpaid-box" role="region" aria-label="Unpaid bills">
           <div className="spread"><b>{unpaid.length} unpaid bill{unpaid.length > 1 ? 's' : ''} at this counter</b>
             <span className="muted">{d.unpaid_rule === 'block' ? 'Charge or cancel them first' : 'Charge or cancel them, or close anyway'}</span></div>

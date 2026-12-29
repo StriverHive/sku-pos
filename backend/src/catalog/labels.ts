@@ -156,7 +156,7 @@ export function registerLabels(app: Express) {
     const rows = (await pool.query(`
       WITH last AS (SELECT DISTINCT ON (variant_unit_id) variant_unit_id, price, kind, printed_at FROM label_prints ORDER BY variant_unit_id, printed_at DESC, id DESC)
       SELECT vu.id, vu.created_at, l.price AS printed_price, l.kind AS printed_kind, l.printed_at, p.measure_unit_id IS NOT NULL AS weighed,
-        EXISTS (SELECT 1 FROM price_changes x WHERE x.variant_unit_id = vu.id AND x.created_at > l.printed_at) AS changed,
+        EXISTS (SELECT 1 FROM price_changes x WHERE x.variant_unit_id = vu.id AND x.status = 'done' AND x.started_at > l.printed_at) AS changed,
         CASE WHEN vu.quantity = 1 AND p.measure_unit_id IS NULL THEN (SELECT COALESCE(sum(rl.base_quantity), 0)::int FROM receipt_lines rl JOIN receipts rc ON rc.id = rl.receipt_id
           WHERE rl.variant_id = v.id AND rc.voided_at IS NULL AND rc.created_at > COALESCE(l.printed_at, s.labels_since)) ELSE 0 END AS received,
         (SELECT max(rc.created_at) FROM receipt_lines rl JOIN receipts rc ON rc.id = rl.receipt_id WHERE rl.variant_id = v.id AND rc.voided_at IS NULL) AS received_at

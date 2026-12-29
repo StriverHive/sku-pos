@@ -146,6 +146,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Stock value (average cost) | ✅ | |
 | Low stock shown | ✅ | Dashboard and products |
 | Automatic re-order suggestions (make the purchase order for me) | ✅ | Buying → What to buy: from sales speed (sold-out days left out, recent days weigh more), delivery and order days, safety stock, packs, short-life limit; min / max for slow and new items; skips; "expect more sales" boost per category; each store separately; Dashboard card; Reports → Suggested vs ordered |
+| New prices wait for drawer closing | ✅ | A new price waits while any drawer is open and starts when the last one closes; an item with no stock in any store starts it with the next delivery; lower prices at once (rule); Start now with manager PIN; Stock → Prices waiting, Dashboard card, note on the closing screen, "next" badge on Products. Bills keep the price charged |
 | Stock reserved for delivery or online orders | ❌ | Later |
 | Bin or shelf locations | ❌ | Later |
 
@@ -160,6 +161,8 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Returns to suppliers | ✅ | |
 | Who buys: central or each branch | ✅ | |
 | Supplier ordering terms (delivery days, order days, smallest order) | ✅ | In What to buy |
+| Price check on cost change at receiving | ✅ | Asks on rises over a % (default 2%) and always below the minimum profit; optional on falls; suggestion keeps the old profit, rounded, never above MRP; PO editor notes dearer lines; Buying → Cost changes records every changed cost and what was done |
+| Delivery split between warehouse and branches | ❌ | Next: planned (by need / fixed share / all to one store; automatic transfers the branch confirms) |
 | Supplier price lists and comparison | ❌ | Later |
 | Auto-send orders to suppliers (email / WhatsApp / SMS) | ❌ | FUTURE: add after messaging is built. The automation engine already has the place for it: today a rule's action is only "Tell me" or "Make draft orders"; add a "send" action that sends the draft and marks it sent |
 | Approval for large purchase orders | 🟡 | The approvals table exists; the screens are not all wired |

@@ -63,7 +63,7 @@ export function Products({ sub = '' }: { sub?: string }) {
                 <td><b>{v.product_name}</b>{v.restrict && Object.keys(v.restrict).length > 0 && <span className="badge low" style={{ marginLeft: 6 }} title="Restricted item">{v.restrict.age !== undefined ? `${v.restrict.age || 18}+` : v.restrict.rx ? 'Rx' : 'Restricted'}</span>}<div className="muted">{v.options}</div></td>
                 <td className="mono">{v.sku}</td>
                 <td>{v.category_name}</td>
-                <td>{v.units.map((u) => <div key={u.id}>{m && u.quantity === 1 ? `per ${m.code.toLowerCase()}` : `${u.unit}${u.quantity > 1 ? ` of ${qtyText(u.quantity, m)}` : ''}`} · {tk(u.selling_price)}</div>)}</td>
+                <td>{v.units.map((u) => <div key={u.id}>{m && u.quantity === 1 ? `per ${m.code.toLowerCase()}` : `${u.unit}${u.quantity > 1 ? ` of ${qtyText(u.quantity, m)}` : ''}`} · {tk(u.selling_price)}{u.next_price != null && <span className="badge low" data-tip="New price, starts after the last drawer closes" style={{ marginLeft: 6 }}>{tk(Number(u.next_price))} next</span>}</div>)}</td>
                 <td className="r">{tk(v.cost_price * (m?.size ?? 1))}{m && <div className="muted">per {m.code.toLowerCase()}</div>}</td>
                 <td className="r">{base.selling_price ? Math.round(((base.selling_price - v.cost_price * (m?.size ?? 1)) / base.selling_price) * 100) : 0}%</td>
                 <td className="r"><span className={'badge ' + (v.stock_quantity === 0 ? 'out' : v.stock_quantity <= v.reorder_level ? 'low' : '')}>{qtyText(v.stock_quantity, m)}</span>
@@ -91,7 +91,7 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
   const [track, setTrack] = useState(!!v.track_batch);
   const [warn, setWarn] = useState(String(v.expiry_warn_days ?? 30));
   const [prices, setPrices] = useState<{ id: number; unit: string; pack: number; old_price: number; new_price: number; reason: string; prepared_by: string; created_at: string }[] | null>(null);
-  const [units, setUnits] = useState(v.units.map((u) => ({ id: u.id, selling_price: String(u.selling_price), barcode: u.barcode ?? '', mrp: u.mrp == null ? '' : String(u.mrp) })));
+  const [units, setUnits] = useState(v.units.map((u) => ({ id: u.id, selling_price: String(u.next_price ?? u.selling_price), barcode: u.barcode ?? '', mrp: u.mrp == null ? '' : String(u.mrp) })));
   // Labels (Setup → Features): MRP, the name in a 2nd language, net content for the price per kg / litre.
   const L = useLabels();
   const [rmode, setRmode] = useState(v.reorder_mode ?? 'auto');
@@ -186,7 +186,8 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
             return (
               <tr key={u.id}>
                 <td>{m && u.quantity === 1 ? `Per ${m.code.toLowerCase()}` : <>{u.unit}{u.quantity > 1 && ` of ${qtyText(u.quantity, m)}`}</>}<div className="muted">cost {tk(cost)}</div></td>
-                <td><input className="num" value={units[i].selling_price} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, selling_price: e.target.value } : y)))} /></td>
+                <td><input className="num" value={units[i].selling_price} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, selling_price: e.target.value } : y)))} />
+                  {u.next_price != null && <div className="muted" style={{ fontSize: 12 }}>Selling at {tk(u.selling_price)} until the drawers close</div>}</td>
                 {L?.rules.mrp && <td><input className="num" aria-label="MRP" value={units[i].mrp} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, mrp: e.target.value.replace(/[^\d.]/g, '') } : y)))} /></td>}
                 <td><input value={units[i].barcode} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, barcode: e.target.value } : y)))} /></td>
                 <td className={'r ' + (price < cost ? 'err' : '')}>{price ? Math.round(((price - cost) / price) * 100) : 0}%</td>

@@ -4,8 +4,10 @@ import type { Express } from 'express';
 import { postDoc, voidDoc } from '../accounting/postings.js';
 import { z } from 'zod';
 import { pool, tx, shopToday } from '../core/db.js';
-import { type Db, expiryDate, loadUnits, logPrice, moveStock, nextNo, preparedBy, reverseDoc, storeOf } from '../inventory/stock.js';
-import { cents, fail, id, money } from '../core/util.js';
+import { type Db, expiryDate, loadUnits, moveStock, nextNo, preparedBy, reverseDoc, storeOf } from '../inventory/stock.js';
+import { fail, id, money } from '../core/util.js';
+import { featureOn, featureRules } from '../settings/features.js';
+import { setPrice, soldOut, startWaiting, suggest } from '../catalog/prices.js';
 
 const options = (v: string) => `COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
   JOIN attribute_values av ON av.id = vv.attribute_value_id JOIN attributes a ON a.id = vv.attribute_id WHERE vv.variant_id = ${v}.id), '')`;
@@ -40,35 +42,59 @@ async function checkBatches(c: Db, lines: GrnLine[]) {
   }
 }
 
-// New cost vs selling price: if a delivery costs more than before and leaves less profit than the shop's minimum, ask before accepting
-// (the receiver can type new prices, which are saved and logged). Suggested price keeps the old margin.
+// New cost vs selling price, before the goods go in. Asks (409 price_check) when the cost rose more than the rule's % or the
+// profit falls below the shop's minimum (Setup → Features → Price check on cost change; off = only the minimum, as before),
+// and when it fell, if the rule says so. Prices typed in the box go through setPrice, so they may wait for drawer closing.
+// Every cost that differs is recorded in cost_changes with what was done.
 async function priceCheck(c: Db, lines: GrnLine[], o: { confirm: boolean; prices: z.infer<typeof priceFix>; by: string; doc: string }) {
-  for (const p of o.prices) {
-    const old = (await c.query('SELECT selling_price FROM variant_units WHERE id = $1 FOR UPDATE', [p.variant_unit_id])).rows[0] ?? fail(400, `Unknown unit ${p.variant_unit_id}`);
-    if (cents(old.selling_price) === cents(p.selling_price)) continue;
-    await c.query('UPDATE variant_units SET selling_price = $2 WHERE id = $1', [p.variant_unit_id, p.selling_price]);
-    await logPrice(c, p.variant_unit_id, old.selling_price, p.selling_price, `Cost went up (${o.doc})`, o.by);
-  }
-  if (o.confirm) return;
-  const min = Number((await c.query('SELECT min_margin_pct FROM shop_settings')).rows[0].min_margin_pct);
   const cost = new Map<number, number>();
   for (const l of lines) if (l.accepted > 0) cost.set(l.variant_id, Math.max(cost.get(l.variant_id) ?? 0, l.unit_cost / l.pack));
   if (!cost.size) return;
-  const units = (await c.query(`SELECT vu.id AS variant_unit_id, vu.variant_id, vu.quantity AS pack, vu.selling_price, v.cost_price, v.sku, p.name, u.name AS unit
+  const on = await featureOn(c, 'price_check');
+  const r = await featureRules(c, 'price_check');
+  const min = Number((await c.query('SELECT min_margin_pct FROM shop_settings')).rows[0].min_margin_pct);
+  // per: base units one selling unit holds (a "per kg" price of an item kept in grams holds 1000).
+  const units = (await c.query(`SELECT vu.id AS variant_unit_id, vu.variant_id, vu.quantity AS pack,
+      CASE WHEN p.measure_unit_id IS NOT NULL AND vu.quantity = 1 THEN mu.size ELSE vu.quantity END AS per, vu.selling_price, vu.mrp, v.cost_price, v.stock_quantity, v.sku, p.name,
+      u.name AS unit, (SELECT new_price FROM price_changes w WHERE w.variant_unit_id = vu.id AND w.status = 'waiting') AS waiting_price
     FROM variant_units vu JOIN variants v ON v.id = vu.variant_id JOIN products p ON p.id = v.product_id JOIN units u ON u.id = vu.unit_id
+    LEFT JOIN units mu ON mu.id = p.measure_unit_id
     WHERE vu.variant_id = ANY($1) ORDER BY v.sku, vu.quantity`, [[...cost.keys()]])).rows;
-  const low = units.flatMap((u) => {
-    const newCost = cost.get(u.variant_id)! * u.pack;
-    const margin = u.selling_price > 0 ? ((u.selling_price - newCost) / u.selling_price) * 100 : -100;
-    // Only when the cost went up: a carton deliberately sold at a thin margin is not news on every delivery.
-    if (margin >= min || newCost <= u.cost_price * u.pack + 0.005) return [];
-    const oldMargin = u.selling_price > 0 ? (u.selling_price - u.cost_price * u.pack) / u.selling_price : 0;
-    const target = Math.min(0.9, Math.max(oldMargin, min / 100));
-    return [{ ...u, old_cost: Math.round(u.cost_price * u.pack * 100) / 100, new_cost: Math.round(newCost * 100) / 100,
-      margin: Math.round(margin * 10) / 10, suggested: Math.ceil(newCost / (1 - target)) }];
+  const ask = units.flatMap((u) => {
+    const per = Number(u.per), oldCost = Number(u.cost_price) * per, newCost = cost.get(u.variant_id)! * per, price = Number(u.selling_price);
+    if (!(oldCost > 0) || Math.abs(newCost - oldCost) < 0.005) return [];
+    const change = (newCost - oldCost) / oldCost * 100;
+    const margin = price > 0 ? ((price - newCost) / price) * 100 : -100;
+    const below = change > 0 && margin < min;
+    const asked = below || (on && (change > r.rise_pct || (r.tell_drop && change < -r.rise_pct)));
+    if (!asked) return [];
+    const oldMargin = price > 0 ? (price - oldCost) / price : 0;
+    const mrp = u.mrp === null ? null : Number(u.mrp);
+    return [{ variant_unit_id: Number(u.variant_unit_id), variant_id: Number(u.variant_id), sku: u.sku, name: u.name, unit: u.unit, pack: u.pack, selling_price: price, mrp,
+      waiting_price: u.waiting_price === null ? null : Number(u.waiting_price), stock: u.stock_quantity,
+      old_cost: Math.round(oldCost * 100) / 100, new_cost: Math.round(newCost * 100) / 100, change: Math.round(change * 10) / 10,
+      margin: Math.round(margin * 10) / 10, below_min: below, suggested: suggest(newCost, oldMargin, min, on ? r.round_to : '1', mrp) }];
   });
-  if (low.length) fail(409, `The new cost leaves less than ${min}% profit on ${low.length} price${low.length > 1 ? 's' : ''}. Update the selling price?`,
-    { price_check: low, min_margin: min, confirm: true });
+  if (ask.length && !o.confirm) {
+    const up = ask.filter((x) => x.change > 0).length;
+    fail(409, up ? `${up} item${up > 1 ? 's' : ''} cost more than before. Change the selling price?` : 'Some items cost less than before. Change the selling price?',
+      { price_check: ask, min_margin: min, confirm: true, waits: (await featureOn(c, 'price_wait')) && !!(await c.query('SELECT 1 FROM drawer_sessions WHERE closed_at IS NULL LIMIT 1')).rowCount });
+  }
+  const changed = new Set<number>();
+  for (const p of o.prices) {
+    const u = units.find((x) => Number(x.variant_unit_id) === p.variant_unit_id);
+    if (!u) fail(400, `Unit ${p.variant_unit_id} is not in this delivery`);
+    const up = cost.get(u.variant_id)! > Number(u.cost_price);
+    const res = await setPrice(c, { unitId: p.variant_unit_id, price: p.selling_price, reason: `Cost went ${up ? 'up' : 'down'} (${o.doc})`, by: o.by });
+    if (res.status !== 'same') changed.add(Number(u.variant_id));
+  }
+  const asked = new Set(ask.map((x) => x.variant_id));
+  for (const [vid, unit] of cost) {
+    const old = Number(units.find((x) => Number(x.variant_id) === vid)?.cost_price ?? 0);
+    if (Math.abs(unit - old) * 100 < 0.05) continue;
+    await c.query('INSERT INTO cost_changes (variant_id, old_cost, new_cost, doc, action, prepared_by) VALUES ($1, $2, $3, $4, $5, $6)',
+      [vid, old, unit, o.doc.slice(0, 40), changed.has(vid) ? 'changed' : asked.has(vid) ? 'kept' : 'not_asked', o.by]);
+  }
 }
 
 // Writes one goods receipt and puts the accepted goods into stock at their cost (blended into the average).
@@ -78,6 +104,7 @@ async function postGrn(c: Db, o: { poId: number; supplierId: number | null; chal
   const no = await nextNo(c, 'GRN');
   const r = (await c.query('INSERT INTO receipts (grn_no, po_id, prepared_by, supplier_id, bill_no, warehouse_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
     [no, o.poId, o.by, o.supplierId, o.challan, wh])).rows[0];
+  const empty = await soldOut(c, o.lines.filter((l) => l.accepted > 0).map((l) => l.variant_id));
   for (const l of o.lines) {
     await c.query(`INSERT INTO receipt_lines (receipt_id, po_line_id, variant_unit_id, variant_id, quantity, base_quantity, rejected_qty, reject_reason, unit_cost)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -89,6 +116,8 @@ async function postGrn(c: Db, o: { poId: number; supplierId: number | null; chal
       [l.po_line_id, l.accepted, l.rejected]);
   }
   await postDoc(c, 'receipt', r.id, { by: o.by });
+  // An item with no stock anywhere sells at its new price from this delivery on (nobody is selling the old stock).
+  if (empty.length) await startWaiting(c, { variantIds: empty }, 'delivery');
   return r;
 }
 

@@ -7,7 +7,7 @@ export type MeasureKind = 'count' | 'weight' | 'length' | 'volume';
 export type Unit = { id: number; name: string; code: string; used?: number; measure: MeasureKind; size: number | string };
 /** The unit an item sold by measure is priced in (e.g. kg); its amounts are in the smallest unit (g). */
 export type Measure = { unit_id: number; name: string; code: string; measure: MeasureKind; size: number };
-export type VUnit = { id: number; unit_id: number; unit: string; unit_code: string; quantity: number; selling_price: number; barcode: string | null; mrp?: number | null };
+export type VUnit = { id: number; unit_id: number; unit: string; unit_code: string; quantity: number; selling_price: number; barcode: string | null; mrp?: number | null; next_price?: number | null };
 export type Variant = {
   id: number; sku: string; cost_price: number; stock_quantity: number; reorder_level: number; is_active: boolean; product_active: boolean;
   product_id: number; supplier_id: number | null; category_id: number; product_name: string; category_name: string; options: string; units: VUnit[];

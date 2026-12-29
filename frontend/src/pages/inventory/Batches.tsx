@@ -48,34 +48,46 @@ export function BatchRows({ rows, total, onChange }: { rows: BatchRow[]; total: 
   );
 }
 
-export type PriceItem = { variant_unit_id: number; name: string; sku: string; unit: string; pack: number; selling_price: number; old_cost: number; new_cost: number; margin: number; suggested: number };
+export type PriceItem = { variant_unit_id: number; name: string; sku: string; unit: string; pack: number; selling_price: number; old_cost: number; new_cost: number; margin: number;
+  suggested: number; change?: number; below_min?: boolean; mrp?: number | null; waiting_price?: number | null; stock?: number };
 
-// Shown when a delivery's cost went up and leaves less than the minimum profit.
-export function PriceCheck({ items, min, onCancel, onSave }: { items: PriceItem[]; min: number; onCancel: () => void; onSave: (prices: { variant_unit_id: number; selling_price: number }[]) => void }) {
+// Shown when a delivery's cost changed (Setup → Features → Price check on cost change). Empty box = keep today's price.
+// waits: a drawer is open, so a higher price starts after the last drawer closes (or with this delivery when the item has no stock).
+export function PriceCheck({ items, min, waits, onCancel, onSave }: { items: PriceItem[]; min: number; waits?: boolean; onCancel: () => void;
+  onSave: (prices: { variant_unit_id: number; selling_price: number }[]) => void }) {
+  const list = [...items].sort((x, y) => Number(!!y.below_min) - Number(!!x.below_min));
   const [p, setP] = useState<Record<number, string>>(() => Object.fromEntries(items.map((i) => [i.variant_unit_id, String(i.suggested)])));
-  const margin = (i: PriceItem) => { const s = Number(p[i.variant_unit_id]) || 0; return s > 0 ? ((s - i.new_cost) / s) * 100 : 0; };
+  const val = (i: PriceItem) => Number(p[i.variant_unit_id]) || 0;
+  const margin = (i: PriceItem) => { const s = val(i) || i.selling_price; return s > 0 ? ((s - i.new_cost) / s) * 100 : 0; };
+  const starts = (i: PriceItem) => !waits || !(val(i) > i.selling_price) ? 'now' : (i.stock ?? 1) <= 0 ? 'with this delivery' : 'after the last drawer closes';
+  const up = items.some((i) => (i.change ?? 1) > 0);
   return (
     <div className="backdrop">
-      <div className="modal" role="dialog" aria-labelledby="pc-title">
-        <h2 id="pc-title">Cost went up: check the selling price</h2>
-        <p className="muted">At today's price these leave less than {min}% profit. The suggested price keeps the profit you had before. Stock already on the shelf sells at the new price too.</p>
+      <div className="modal wide" role="dialog" aria-labelledby="pc-title">
+        <h2 id="pc-title">{up ? 'Cost went up' : 'Cost went down'}: check the selling price</h2>
+        <p className="muted">The suggested price keeps the profit you had before (at least {min}%). Clear a box to keep today's price.
+          {waits && ' A higher price starts after every open drawer is closed, so all counters sell at one price; an item with no stock starts it with this delivery.'}</p>
         <table className="lines">
-          <thead><tr><th>Item</th><th className="r">Cost was</th><th className="r">Cost now</th><th className="r">Price now</th><th>New price</th><th className="r">Profit</th></tr></thead>
-          <tbody>{items.map((i) => (
+          <thead><tr><th>Item</th><th className="r">Cost was</th><th className="r">Cost now</th><th className="r">Price now</th><th>New price</th><th className="r">Profit</th><th>Starts</th></tr></thead>
+          <tbody>{list.map((i) => (
             <tr key={i.variant_unit_id}>
-              <td>{i.name}<div className="muted">{i.unit}{i.pack > 1 && ` of ${i.pack}`} · <span className="mono">{i.sku}</span></div></td>
+              <td>{i.name}<div className="muted">{i.unit}{i.pack > 1 && ` of ${i.pack}`} · <span className="mono">{i.sku}</span></div>
+                {i.below_min && <span className="badge out">Below {min}% profit</span>}</td>
               <td className="r">{tk(i.old_cost)}</td>
-              <td className="r"><b>{tk(i.new_cost)}</b></td>
-              <td className="r">{tk(i.selling_price)}<div className="muted">{i.margin}%</div></td>
-              <td><input className="num" inputMode="decimal" value={p[i.variant_unit_id]} onChange={(e) => setP({ ...p, [i.variant_unit_id]: e.target.value })} /></td>
+              <td className="r"><b>{tk(i.new_cost)}</b>{i.change !== undefined && <div className={i.change > 0 ? 'warn-text' : 'muted'}>{i.change > 0 ? '+' : ''}{i.change}%</div>}</td>
+              <td className="r">{tk(i.selling_price)}<div className="muted">{i.margin}%</div>{i.waiting_price != null && <div className="muted">waiting {tk(i.waiting_price)}</div>}</td>
+              <td><input className="num" inputMode="decimal" aria-label={`New price for ${i.name} ${i.unit}`} value={p[i.variant_unit_id]} placeholder={String(i.selling_price)}
+                onChange={(e) => setP({ ...p, [i.variant_unit_id]: e.target.value.replace(/[^\d.]/g, '') })} />
+                {i.mrp != null && i.mrp > 0 && val(i) > i.mrp && <div className="bad-text">Above MRP {tk(i.mrp)}</div>}</td>
               <td className={'r ' + (margin(i) < min ? 'warn-text' : '')}>{margin(i).toFixed(1)}%</td>
+              <td className="muted">{val(i) && val(i) !== i.selling_price ? starts(i) : '—'}</td>
             </tr>
           ))}</tbody>
         </table>
         <div className="row end" style={{ marginTop: 16 }}>
           <button onClick={onCancel}>Back</button>
-          <button onClick={() => onSave([])}>Keep today's prices</button>
-          <button className="primary" onClick={() => onSave(items.map((i) => ({ variant_unit_id: i.variant_unit_id, selling_price: Number(p[i.variant_unit_id]) || i.selling_price })))}>Save new prices</button>
+          <button onClick={() => onSave([])}>Keep all prices</button>
+          <button className="primary" onClick={() => onSave(items.filter((i) => val(i) > 0).map((i) => ({ variant_unit_id: i.variant_unit_id, selling_price: val(i) })))}>Save prices</button>
         </div>
       </div>
     </div>

@@ -14,6 +14,7 @@ import { pinIfSet } from '../settings/foundation.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';
 import { registerClose } from './close.js';
+import { startIfAllClosed } from '../catalog/prices.js';
 import { registerVat } from './vat.js';
 import { registerCustomerAdjustments } from './customer-adjust.js';
 import { registerLoansAndIncome } from './loans.js';
@@ -355,6 +356,7 @@ export function registerAccounting(app: Express) {
       const expected = await balance(c, { accountId: t.cash_account_id });
       if (cents(b.counted) !== expected && !b.reason)
         fail(409, `The drawer should hold ${tk(expected)} from the last closing. Count again, or give a reason`, { expected: expected / 100, confirm: true });
+      await startIfAllClosed(c);   // prices left waiting with every drawer closed start before the first one opens
       const no = await nextNo(c, 'CLS');
       const s = (await c.query(`INSERT INTO drawer_sessions (cls_no, opened_by, open_expected, open_counted, open_reason, till_id) VALUES ($1, $2, $3 / 100.0, $4, $5, $6) RETURNING *`,
         [no, by, expected, b.counted, b.reason, t.id])).rows[0];
@@ -397,7 +399,8 @@ export function registerAccounting(app: Express) {
       // No drawer guard: closing is how a drawer left open from an earlier day gets closed.
       await postDoc(c, 'drawer_close', s.id, { by, guard: false });
       const closed = (await c.query('UPDATE drawer_sessions SET closed_at = now() WHERE id = $1 RETURNING *, counted - expected AS difference', [s.id])).rows[0];
-      return { ...closed, holds_waiting: await holdsAtDayEnd(c, t.branch_id, by) };
+      // The last drawer closed: new prices waiting for it start now, for every counter at once.
+      return { ...closed, holds_waiting: await holdsAtDayEnd(c, t.branch_id, by), prices_started: await startIfAllClosed(c) };
     });
     res.json(out);
   });

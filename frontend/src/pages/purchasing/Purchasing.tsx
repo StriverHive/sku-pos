@@ -200,6 +200,7 @@ function Editor({ po, prefill, go }: { po?: PO; prefill?: { supplier_id: number 
   const set = (i: number, p: Partial<Draft>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const kept = lines.filter((l) => l.quantity > 0);
   const total = kept.reduce((s, l) => s + l.quantity * l.unit_price, 0);
+  const dearer = kept.filter((l) => { const u = l.units.find((x) => x.id === l.variant_unit_id); return l.cost > 0 && l.unit_price > l.cost * (u?.pack ?? 1) * 1.005; }).length;
   const why = !supplier && !kept.length ? 'Choose a supplier and add at least one item' : !supplier ? 'Choose a supplier' : !kept.length ? 'Add at least one item with a quantity' : '';
 
   const save = async (send: boolean) => {
@@ -286,7 +287,7 @@ function Editor({ po, prefill, go }: { po?: PO; prefill?: { supplier_id: number 
           </table>
         )}
         <div className="spread totals">
-          <span className="muted">{kept.length} item{kept.length === 1 ? '' : 's'}{lines.length > kept.length && ` · ${lines.length - kept.length} at 0 left out`}</span>
+          <span className="muted">{kept.length} item{kept.length === 1 ? '' : 's'}{lines.length > kept.length && ` · ${lines.length - kept.length} at 0 left out`}{dearer > 0 && <span className="warn-text" data-tip="Their selling price is checked when the goods arrive"> · {dearer} item{dearer === 1 ? ' costs' : 's cost'} more than last time</span>}</span>
           <span className="total">{tk(total)}</span>
         </div>
         {err && <div className="err" role="alert">{err}</div>}
@@ -436,7 +437,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
   const [err, setErr] = useState('');
   const [ask, setAsk] = useState<{ msg: string; over: { po_line_id: number; ordered: number; total: number; extra: number }[] } | null>(null);
   const [done, setDone] = useState<Grn | null>(null);
-  const [check, setCheck] = useState<{ items: PriceItem[]; min: number; over: boolean } | null>(null);
+  const [check, setCheck] = useState<{ items: PriceItem[]; min: number; over: boolean; waits?: boolean } | null>(null);
 
   useEffect(() => {
     api<PO>(`/purchase-orders/${id}`).then((p) => {
@@ -464,7 +465,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
       body: JSON.stringify({ challan_no: challan, warehouse_id: store || undefined, confirm_over, confirm_price: !!prices, prices: prices ?? [], lines }) });
     const body = await r.json();
     setAsk(null); setCheck(null);
-    if (r.status === 409 && body.price_check) return setCheck({ items: body.price_check, min: body.min_margin, over: confirm_over });
+    if (r.status === 409 && body.price_check) return setCheck({ items: body.price_check, min: body.min_margin, over: confirm_over, waits: body.waits });
     if (r.status === 409 && body.confirm) return setAsk({ msg: body.error, over: body.over });
     if (!r.ok) return setErr(body.error ?? 'Could not save');
     setDone(await api<Grn>(`/receipts/${body.receipt.id}`));
@@ -529,7 +530,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
           </div>
         </div>
       )}
-      {check && <PriceCheck items={check.items} min={check.min} onCancel={() => setCheck(null)} onSave={(prices) => submit(check.over, prices)} />}
+      {check && <PriceCheck items={check.items} min={check.min} waits={check.waits} onCancel={() => setCheck(null)} onSave={(prices) => submit(check.over, prices)} />}
       {done && <GRNDoc grn={done} onClose={() => go({ kind: 'view', id })} />}
     </>
   );

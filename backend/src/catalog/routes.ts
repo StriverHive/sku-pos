@@ -3,7 +3,8 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
 import { rebuildBooks } from '../accounting/postings.js';
-import { logPrice, preparedBy, type Db } from '../inventory/stock.js';
+import { preparedBy, type Db } from '../inventory/stock.js';
+import { drawerLock, setPrice } from './prices.js';
 import { cents, code, fail, id, money, pageOf, sendPage } from '../core/util.js';
 import { currentTill } from '../core/till.js';
 import { featureOn, featureRules } from '../settings/features.js';
@@ -62,7 +63,8 @@ export const variantSelect = `
                    FROM variant_values vv JOIN attribute_values av ON av.id = vv.attribute_value_id
                    JOIN attributes a ON a.id = vv.attribute_id WHERE vv.variant_id = v.id), '') AS options,
          (SELECT json_agg(json_build_object('id', vu.id, 'unit_id', u.id, 'unit', u.name, 'unit_code', u.code,
-                   'quantity', vu.quantity, 'selling_price', vu.selling_price, 'barcode', vu.barcode, 'mrp', vu.mrp, 'measure', u.measure) ORDER BY vu.quantity)
+                   'quantity', vu.quantity, 'selling_price', vu.selling_price, 'barcode', vu.barcode, 'mrp', vu.mrp, 'measure', u.measure,
+                   'next_price', (SELECT w.new_price FROM price_changes w WHERE w.variant_unit_id = vu.id AND w.status = 'waiting')) ORDER BY vu.quantity)
           FROM variant_units vu JOIN units u ON u.id = vu.unit_id WHERE vu.variant_id = v.id) AS units
   FROM variants v JOIN products p ON p.id = v.product_id JOIN categories c ON c.id = p.category_id`;
 
@@ -362,12 +364,13 @@ export function registerCatalog(app: Express) {
       if (b.reorder_mode) await c.query('UPDATE variants SET reorder_mode = $2 WHERE id = $1', [vid, b.reorder_mode]);
       if (b.max_level !== undefined) await c.query('UPDATE variants SET max_level = $2 WHERE id = $1', [vid, b.max_level]);
       if (b.net_qty !== undefined) await c.query('UPDATE variants SET net_qty = $2, net_unit_id = $3 WHERE id = $1', [vid, b.net_qty || null, b.net_qty ? b.net_unit_id ?? null : null]);
+      if (b.units.length) await drawerLock(c);
       for (const u of b.units) {
         const old = (await c.query('SELECT selling_price FROM variant_units WHERE id = $1 AND variant_id = $2 FOR UPDATE', [u.id, vid])).rows[0]
           ?? fail(400, `Unit ${u.id} is not part of this variant`);
-        await c.query('UPDATE variant_units SET selling_price = $2, barcode = $3, mrp = CASE WHEN $4 THEN $5 ELSE mrp END WHERE id = $1', [u.id, u.selling_price, u.barcode, u.mrp !== undefined, u.mrp ?? null])
+        await c.query('UPDATE variant_units SET barcode = $2, mrp = CASE WHEN $3 THEN $4 ELSE mrp END WHERE id = $1', [u.id, u.barcode, u.mrp !== undefined, u.mrp ?? null])
           .catch((e) => { if ((e as { constraint?: string }).constraint === 'variant_units_barcode_key') fail(409, `Barcode ${u.barcode} is already on another item`); throw e; });
-        if (cents(old.selling_price) !== cents(u.selling_price)) await logPrice(c, u.id, old.selling_price, u.selling_price, 'Edited on Products', by);
+        await setPrice(c, { unitId: u.id, price: u.selling_price, reason: 'Edited on Products', by });
       }
     });
     res.status(204).end();

@@ -203,5 +203,3 @@ export async function reverseDoc(c: Db, o: { docType: string; docId: number; fro
       unitCost: m.unit_cost, batchId: m.batch_id, warehouseId: m.warehouse_id, by: o.by });
 }
 
-export const logPrice = (c: Db, unitId: number, from: number, to: number, reason: string, by: string) =>
-  c.query('INSERT INTO price_changes (variant_unit_id, old_price, new_price, reason, prepared_by) VALUES ($1, $2, $3, $4, $5)', [unitId, from, to, reason, by]);

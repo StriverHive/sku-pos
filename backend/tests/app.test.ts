@@ -21,6 +21,9 @@ before(async () => {
   // Cash for the tests that pay suppliers or refund customers in cash.
   const drawer = (await (await fetch(`${base}/accounts?kind=money`)).json()).find((x: { code: string }) => x.code === '1000').id;
   await fetch(`${base}/owner`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'in', account_id: drawer, amount: 500000 }) });
+
+  // Older tests expect a typed price to start at once; the price test turns these on itself.
+  await pool.query(`UPDATE shop_settings SET features = features || '{"price_wait": false, "price_check": false}'`);
 });
 after(async () => { server.close(); await pool.end(); });
 
@@ -2536,4 +2539,76 @@ test('re-order: What to buy, draft orders keep the suggestion, skips, boosts, su
   for (const o of pos) await call(`/purchase-orders/${o.id}/cancel`, { reason: 'test' });
   await call(`/automations/${nid}`, { ...rule, is_on: false });
   assert.equal((await call('/reorder/summary')).status, 200);
+});
+
+test('prices: a new price waits while a drawer is open, starts at closing or with a delivery at zero stock; sales keep the price charged', async () => {
+  await pool.query(`UPDATE shop_settings SET features = features || '{"price_wait": true, "price_check": true}'`);
+  assert.equal((await call('/features/rules', { key: 'price_wait', rules: { pin_start: false } })).status, 200);
+  if (!(await call('/prices/waiting')).body.drawers.length) {   // a drawer must be open for prices to wait
+    const t = (await pool.query('SELECT id FROM tills WHERE is_active ORDER BY id LIMIT 1')).rows[0].id;
+    await pool.query("INSERT INTO drawer_sessions (cls_no, till_id) VALUES ('CLS-TEST', $1)", [t]);
+  }
+  // Two items in stock, not batch-tracked, not sold by weight.
+  const skus = (await pool.query(`SELECT v.sku FROM variants v JOIN products p ON p.id = v.product_id WHERE v.stock_quantity > 1 AND NOT p.track_batch
+    AND p.measure_unit_id IS NULL AND v.is_active AND p.is_active ORDER BY v.id LIMIT 2`)).rows.map((r) => r.sku);
+  const [a, b] = await Promise.all(skus.map(variant));
+  const ua = a.units[0], price = Number(ua.selling_price);
+  const edit = (v: typeof a, p: number) => call(`/variants/${v.id}`, { units: [{ id: v.units[0].id, selling_price: p, barcode: v.units[0].barcode }] });
+
+  // 1. In stock with a drawer open: the old price stays; the new one waits and shows on Products.
+  assert.equal((await edit(a, price + 10)).status, 204);
+  assert.equal(Number((await variant(a.sku)).units[0].selling_price), price);
+  assert.equal(Number((await variant(a.sku)).units[0].next_price), price + 10);
+  assert.equal((await edit(a, price + 20)).status, 204);   // a newer change replaces the waiting one
+  let w = (await call('/prices/waiting')).body.rows.filter((r: { variant_id: number }) => r.variant_id === a.id);
+  assert.equal(w.length, 1);
+  assert.equal(Number(w[0].new_price), price + 20);
+  const sale = await call('/sales', { payment_method: 'Card', lines: [{ variant_unit_id: ua.id, quantity: 1 }] });
+  assert.equal(sale.status, 201);
+  const charged = async () => Number((await pool.query('SELECT unit_price FROM sale_lines WHERE sale_id = $1', [sale.body.id])).rows[0].unit_price);
+  assert.equal(await charged(), price);
+
+  // 2. Lower prices start at once (the rule's default).
+  const pb = Number(b.units[0].selling_price);
+  assert.equal((await edit(b, pb - 5)).status, 204);
+  assert.equal(Number((await variant(b.sku)).units[0].selling_price), pb - 5);
+
+  // 3. The last drawer closes: waiting prices start for every counter. The old sale keeps the price it was charged.
+  const open = (await pool.query('SELECT id FROM drawer_sessions WHERE closed_at IS NULL')).rows.map((r) => r.id);
+  await pool.query('UPDATE drawer_sessions SET closed_at = now() WHERE id = ANY($1)', [open]);
+  const { startIfAllClosed } = await import('../src/catalog/prices.js');
+  assert.ok(await startIfAllClosed(pool) >= 1);
+  await pool.query('UPDATE drawer_sessions SET closed_at = NULL WHERE id = ANY($1)', [open]);
+  assert.equal(Number((await variant(a.sku)).units[0].selling_price), price + 20);
+  assert.equal(await charged(), price);
+  const hist = (await call(`/variants/${a.id}/prices`)).body;
+  assert.equal(hist[0].started_by, 'drawer_close');
+  assert.equal(hist.filter((h: { status: string }) => h.status === 'cancelled').length, 1);
+
+  // 4. Out of stock everywhere, drawer open: the price waits, and the delivery's cost rise asks; the price starts with the delivery.
+  const left = (await variant(b.sku)).stock_quantity;
+  assert.equal((await call('/adjustments', { reason: 'Damaged', lines: [{ variant_id: b.id, counted: 0 }] })).status, 201, `stock ${left}`);
+  const cost = Number((await variant(b.sku)).cost_price);
+  const buy = { lines: [{ variant_unit_id: b.units[0].id, quantity: 3, unit_cost: Math.round(cost * 1.2 * 100) / 100 }] };
+  const ask = await call('/quick-purchases', buy);
+  assert.equal(ask.status, 409);
+  const row = ask.body.price_check.find((x: { variant_unit_id: number }) => x.variant_unit_id === b.units[0].id);
+  assert.ok(row.change > 19 && row.suggested > pb - 5);
+  assert.equal((await call('/quick-purchases', { ...buy, confirm_price: true, prices: [{ variant_unit_id: b.units[0].id, selling_price: row.suggested }] })).status, 201);
+  assert.equal(Number((await variant(b.sku)).units[0].selling_price), row.suggested);
+  assert.equal((await call(`/variants/${b.id}/prices`)).body[0].started_by, 'delivery');
+  const cc = (await call(`/cost-changes?from=2000-01-01&to=2100-01-01`)).body.find((x: { variant_id: number }) => x.variant_id === b.id);
+  assert.equal(cc.action, 'changed');
+
+  // 5. Start now and Cancel.
+  assert.equal((await edit(a, price + 30)).status, 204);
+  w = (await call('/prices/waiting')).body.rows.find((r: { variant_id: number }) => r.variant_id === a.id);
+  assert.equal((await call(`/prices/${w.id}/start`, {})).status, 204);
+  assert.equal(Number((await variant(a.sku)).units[0].selling_price), price + 30);
+  assert.equal((await edit(a, price + 40)).status, 204);
+  w = (await call('/prices/waiting')).body.rows.find((r: { variant_id: number }) => r.variant_id === a.id);
+  assert.equal((await call(`/prices/${w.id}/cancel`, {})).status, 204);
+  assert.equal((await call(`/prices/${w.id}/start`, {})).status, 409);
+  assert.equal(Number((await variant(a.sku)).units[0].selling_price), price + 30);
+  await pool.query(`UPDATE shop_settings SET features = features || '{"price_wait": false, "price_check": false}'`);
 });

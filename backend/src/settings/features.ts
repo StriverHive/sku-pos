@@ -19,6 +19,8 @@ export const FEATURES = {
   scan_shop: { name: 'Scan as you shop', branch: true, built: true },
   labels: { name: 'Labels', branch: true, built: true },
   reorder: { name: 'Re-order suggestions', branch: false, built: true },
+  price_check: { name: 'Price check on cost change', branch: false, built: true },
+  price_wait: { name: 'New prices wait for drawer closing', branch: false, built: true },
 } as const;
 export type Feature = keyof typeof FEATURES;
 const KEYS = Object.keys(FEATURES) as [Feature, ...Feature[]];
@@ -136,6 +138,16 @@ const RULES = {
     shelf_pct: z.coerce.number().int().min(50).max(100).default(80),                              // short-life: at most this % of what sells before expiry
     dashboard: z.boolean().default(true),
   }),
+  price_check: z.object({
+    rise_pct: z.coerce.number().refine((n) => [0, 2, 5, 10].includes(n)).default(2),            // ask when the cost rises more than this
+    round_to: z.enum(['none', '1', '5', '10', '9']).default('1'),                                // suggested price: as is, whole, …5/…0, …0, …9
+    tell_drop: z.boolean().default(false),                                                       // also ask when the cost falls
+  }),
+  price_wait: z.object({
+    lower: z.enum(['now', 'wait']).default('now'),                                               // lower prices start at once
+    pin_start: z.boolean().default(true),                                                        // "Start now" needs the manager PIN
+    stale_hours: z.coerce.number().int().refine((n) => [12, 18, 24, 36].includes(n)).default(18), // warn when a drawer stays open longer
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
   flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
@@ -153,6 +165,8 @@ const LABEL: Record<string, string> = { at_till: 'Take payments at the till', ov
   words: 'Label words', note: 'Label note', queue: 'Add to Labels to print', layouts: 'Label layouts',
   lookback: 'Look back over (days)', recent: 'Recent days count more', skip_out: 'Leave out sold-out days', safety_days: 'Safety stock (days)', lead_days: 'Default delivery days',
   gap_days: 'Default order gap (days)', new_days: 'New items for (days)', slow_week: 'Slow below (a week)', round: 'Round to packs', shelf_pct: 'Short-life limit (%)', dashboard: 'Running-out card',
+  rise_pct: 'Ask when cost rises over (%)', round_to: 'Round suggested price', tell_drop: 'Also ask when cost falls',
+  lower: 'Lower prices start', pin_start: 'Start now needs PIN', stale_hours: 'Warn when a drawer is open over (h)',
   offer_seconds: 'Seconds per offer', offer_count: 'Offers shown', clock: 'Show the clock', thanks_seconds: 'Thank-you screen (s)' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
@@ -206,6 +220,8 @@ async function impact(c: Db, key: Feature): Promise<string> {
     return `No new baskets can start. ${n} basket${n === 1 ? '' : 's'} already started can still be paid at a till. Baskets, checks and trust levels already recorded stay as they are.`;
   }
   if (key === 'reorder') return 'Buying → What to buy and the running-out card go away, and automations that order stop running. Purchase orders already made stay as they are.';
+  if (key === 'price_check') return 'At receiving, only prices that fall below your minimum profit are asked about, as before. The record of cost changes is kept.';
+  if (key === 'price_wait') return 'New prices start as soon as they are saved. Prices already waiting still start at the next drawer closing or delivery, or with Start now.';
   if (key === 'labels') return 'Label buttons and the Labels to print list go away. Barcodes already given and labels already printed keep working at the till; the print record is kept.';
   return 'Nothing has been recorded with it yet.';
 }

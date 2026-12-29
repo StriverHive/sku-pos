@@ -30,7 +30,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   const [bill, setBill] = useState('');
   const [store, , storePick] = useStore('Into');
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
-  const [check, setCheck] = useState<{ items: PriceItem[]; min: number } | null>(null);
+  const [check, setCheck] = useState<{ items: PriceItem[]; min: number; waits?: boolean } | null>(null);
   // Labels for a delivery: one sticker per piece that arrived.
   const L = useLabels();
   const [labels, setLabels] = useState<PrintItem[] | null>(null);
@@ -65,7 +65,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
       setMsg({ ok: `Saved as ${r.grn_no}: ${lines.length} line(s), ${tk(total)}` }); setLastId(r.id); loadGrns();
       setLines([]); setBill(''); setSupplier(0); search();
     } catch (e) {
-      if (e instanceof ApiError && e.data.price_check) return setCheck({ items: e.data.price_check, min: e.data.min_margin });
+      if (e instanceof ApiError && e.data.price_check) return setCheck({ items: e.data.price_check, min: e.data.min_margin, waits: e.data.waits });
       setMsg({ err: (e as Error).message });
     }
   };
@@ -127,7 +127,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
         <div className="row total" style={{ marginTop: 12 }}>Total <span style={{ marginLeft: 'auto' }}>{tk(total)}</span></div>
         <button className="primary" style={{ width: '100%' }} disabled={!lines.length || batchErr} onClick={() => save()}>Save delivery</button>
         {batchErr && <div className="muted">Enter the expiry dates first</div>}
-        {check && <PriceCheck items={check.items} min={check.min} onCancel={() => setCheck(null)} onSave={(p) => save(p)} />}
+        {check && <PriceCheck items={check.items} min={check.min} waits={check.waits} onCancel={() => setCheck(null)} onSave={(p) => save(p)} />}
         {msg.err && <div className="err">{msg.err}</div>}
         {msg.ok && <div className="ok">{msg.ok}{L && lastId && <> <button onClick={() => deliveryLabels(lastId)}>Print labels for what arrived</button></>}</div>}
       </div>
