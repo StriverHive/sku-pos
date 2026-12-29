@@ -290,9 +290,10 @@ export function Sell() {
   const screenOn = !!till?.features?.customer_display;
   const shown2: DisplayState = moment && !cart.length ? { lines: [], saved: 0, total: 0, credit: 0, due: 0, mode: "idle", ...moment }
     : {
-      mode: cart.length ? "bill" : "idle", saved: disc, total, credit, due,
-      lines: cart.map((l) => ({ name: `${l.v.product_name}${l.v.options ? ` ${l.v.options}` : ""}`, qty: l.qty, unit: unitOf(l).unit, amount: unitOf(l).selling_price * l.qty })),
-      customer: customer ? { first: customer.name.split(" ")[0], points: pts?.points ?? null } : undefined,
+      mode: cart.length ? "bill" : "idle", saved: disc, total, credit, due, subtotal, vat, vat_pct: vatPct,
+      lines: cart.map((l, i) => ({ name: l.v.product_name, options: l.v.options, cat: l.v.category_name, qty: l.qty, unit: unitOf(l).unit, amount: unitOf(l).selling_price * l.qty,
+        offer: offer?.lines[i]?.discount ? { label: offer.lines[i].label ?? "Offer", off: offer.lines[i].discount } : undefined })),
+      customer: customer ? { first: customer.name.split(" ")[0], points: pts?.points ?? null, worth: pts?.rules.on ? Math.floor((pts.points ?? 0) * pts.rules.value) : undefined } : undefined,
       method: method === "Kisti" ? "Installments" : method, method_id: pm?.id,
     };
   const screenLive = useCustomerScreen(screenOn, shown2);

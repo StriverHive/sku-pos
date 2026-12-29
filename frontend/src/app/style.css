@@ -642,3 +642,37 @@ main > .cols:has(> div > .tiles) .cart { height: 100%; }
 .cash-row label { white-space: nowrap; }
 .cash-row button { padding-inline: 10px; white-space: nowrap; }
 @media (max-width: 1599px) { .cash-row button:nth-of-type(3) { display: none; } }
+
+/* Customer screen, bill view: tinted item marks, a receipt-style total under the list, points card. */
+.cs { background: #eef1f4; }
+.cs-list { overflow: hidden; }
+.cs-list h2 { margin-bottom: 12px; }
+.cs-hi { color: var(--accent); }
+.cs-lines { overflow-x: hidden; }
+.cs-lines li { grid-template-columns: 48px minmax(0, 1fr) auto; padding: 14px 12px; margin: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.cs-lines li.new { margin: 0; padding-inline: 12px; border-radius: 14px; }
+.cs-lines li .av { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; font-weight: 600; }
+.cs-lines li .nm { min-width: 0; }
+.cs-lines li .nm b { font-weight: 500; }
+.cs-lines li .nm em { font-style: normal; color: var(--muted); }
+.cs-lines li .nm small { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.cs-lines li .off { color: var(--accent); font-weight: 500; }
+.cs-lines li .amt { font-size: 24px; font-weight: 600; }
+.cs-lines li.new .n { display: none; }
+.cs-sums { border-top: 2px dashed var(--line); margin-top: 8px; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.cs-sums div { display: flex; justify-content: space-between; font-size: 20px; color: var(--muted); }
+.cs-sums b { color: #1c2230; font-weight: 500; }
+.cs-sums .good, .cs-sums .good b { color: var(--accent); }
+.cs-pay { padding: 32px; }
+.cs-pay .amt { font-size: clamp(56px, 7vw, 104px); }
+.cs-points { flex-direction: row; align-items: center; gap: 16px; padding: 20px 24px; }
+.cs-points .star { width: 48px; height: 48px; border-radius: 24px; background: #fdf0e3; color: #c27a1a; display: grid; place-items: center; flex: none; }
+.cs-points b { font-size: 24px; font-weight: 600; display: block; }
+.cs-points small { color: var(--muted); font-size: 16px; }
+.cs-side .cs-offer { border-left: 4px solid var(--accent); padding-left: 16px; }
+.cs-note { margin: auto 0 0; text-align: center; color: var(--muted); font-size: 16px; }
+.cs-ways { gap: 12px; }
+.cs-ways small { color: var(--muted); font-size: 16px; }
+.cs-ways div { display: flex; flex-wrap: wrap; gap: 8px; }
+.cs-ways span { padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); font-size: 18px; }
+.cs-ways span.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 500; }

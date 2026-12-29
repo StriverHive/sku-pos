@@ -26,7 +26,8 @@ export function registerDisplay(app: Express) {
         AND o.code IS NULL AND NOT EXISTS (SELECT 1 FROM offer_codes k WHERE k.offer_id = o.id)
       ORDER BY o.starts_on DESC, o.id DESC LIMIT $1`, [rules.offer_count])).rows.map((o) => ({ name: o.name, describe: describe(o) }));
     const qr = (await pool.query("SELECT id, name, qr FROM payment_methods WHERE is_active AND qr IS NOT NULL ORDER BY position")).rows;
-    res.json({ on: true, rules, shop: shop?.name ?? '', till: t.name, open, offers, qr });
+    const methods = (await pool.query('SELECT name FROM payment_methods WHERE is_active ORDER BY position, id')).rows.map((m) => m.name);
+    res.json({ on: true, rules, shop: shop?.name ?? '', till: t.name, open, offers, qr, methods });
   });
 
   // Setup → Features → Customer display: a payment method's QR picture (null removes it).
