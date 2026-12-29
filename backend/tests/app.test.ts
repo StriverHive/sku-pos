@@ -2161,3 +2161,22 @@ test('customer display: off by default, waiting screen data, offers without code
   assert.equal((await call('/features', { key: 'customer_display', on: false })).status, 204);
   assert.equal((await call('/customer-display')).body.on, false);
 });
+
+test('payment methods: a method never used can be deleted; a used one and Cash cannot', async () => {
+  const acc = ((await call('/accounts?kind=money')).body as { id: number; money_type: string }[]).find((a) => a.money_type !== 'cash')!;
+  const made = await call('/payment-methods', { name: 'Test wallet', kind: 'mobile', account_id: acc.id });
+  assert.ok(made.status < 300, JSON.stringify(made.body));
+  const all = (await call('/payment-methods?all=1')).body as { id: number; name: string; kind: string }[];
+  const t = all.find((m) => m.name === 'Test wallet')!, cash = all.find((m) => m.kind === 'cash')!;
+  assert.equal((await call(`/payment-methods/${t.id}/usage`)).body.can_delete, true);
+  assert.equal((await call(`/payment-methods/${cash.id}/delete`, {})).status, 409);
+  // bKash has sales in the sample data: blocked, with what it was used on.
+  const bk = all.find((m) => m.name === 'bKash');
+  if (bk) {
+    const u = (await call(`/payment-methods/${bk.id}/usage`)).body;
+    if (!u.can_delete) { const r = await call(`/payment-methods/${bk.id}/delete`, {}); assert.equal(r.status, 409); assert.match(r.body.error, /Switch it off/); }
+  }
+  assert.equal((await call(`/payment-methods/${t.id}/delete`, {})).status, 204);
+  assert.equal((await call(`/payment-methods/${t.id}/delete`, {})).status, 404);
+  assert.ok(!((await call('/payment-methods?all=1')).body as { id: number }[]).some((m) => m.id === t.id));
+});

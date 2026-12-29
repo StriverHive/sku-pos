@@ -92,4 +92,32 @@ export function registerPayments(app: Express) {
     });
     res.json(out);
   });
+
+  // How often a method was used; a method never used can be deleted (a used one is only switched off).
+  const usage = async (c: Db, m: Method) => (await c.query(`SELECT
+      (SELECT count(DISTINCT sale_id) FROM sale_payments WHERE method_id = $1)
+        + (SELECT count(*) FROM sales s WHERE s.payment_method = $2 AND NOT EXISTS (SELECT 1 FROM sale_payments p WHERE p.sale_id = s.id)) AS sales,
+      (SELECT count(*) FROM customer_receipts WHERE method_id = $1) AS receipts,
+      (SELECT count(*) FROM returns WHERE refund_method_id = $1 OR refund_method = $2) AS refunds`, [m.id, m.name])).rows[0] as Record<string, string>;
+  const usedText = (u: Record<string, string>) => [['sales', 'sale'], ['receipts', 'customer payment'], ['refunds', 'refund']]
+    .filter(([k]) => Number(u[k])).map(([k, w]) => `${u[k]} ${w}${Number(u[k]) === 1 ? '' : 's'}`).join(', ');
+
+  app.get('/api/payment-methods/:id/usage', async (req, res) => {
+    const m = (await methods(pool)).find((x) => x.id === id.parse(req.params.id)) ?? fail(404, 'Payment method not found');
+    const used = m.kind === 'cash' ? 'Cash is the cash drawer' : usedText(await usage(pool, m));
+    res.json({ can_delete: !used, used });
+  });
+
+  app.post('/api/payment-methods/:id/delete', async (req, res) => {
+    const mid = id.parse(req.params.id);
+    await tx(async (c) => {
+      const m = (await c.query('SELECT * FROM payment_methods WHERE id = $1 FOR UPDATE', [mid])).rows[0] as Method | undefined;
+      if (!m) fail(404, 'Already deleted');
+      if (m!.kind === 'cash') fail(409, 'Cash cannot be deleted; the cash drawer needs it');
+      const used = usedText(await usage(c, m!));
+      if (used) fail(409, `${m!.name} was used on ${used}. Switch it off instead (untick Shown at the till)`);
+      await c.query('DELETE FROM payment_methods WHERE id = $1', [mid]);
+    });
+    res.status(204).end();
+  });
 }

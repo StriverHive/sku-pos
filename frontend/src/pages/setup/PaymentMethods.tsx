@@ -2,6 +2,7 @@
 // account each one pays into. Cash always lands in the counter's own drawer.
 import { useEffect, useState } from 'react';
 import { api, type Account, type PayMethod } from '../../app/api';
+import { ask } from '../../components/Dialog';
 
 const KIND = { cash: 'Cash', mobile: 'Mobile money', card: 'Card', bank: 'Bank transfer' } as const;
 const REF = { off: 'Not asked', optional: 'Optional', required: 'Required' } as const;
@@ -17,6 +18,13 @@ export function PaymentMethods() {
   const name = (id: number | null) => accounts.find((a) => a.id === id)?.name ?? '';
   const save = async () => {
     try { setErr(''); await api('/payment-methods', form); setForm(null); load(); } catch (e) { setErr((e as Error).message); }
+  };
+  // Delete only a method never used; a used one is switched off so old bills stay right.
+  const [use, setUse] = useState<{ can_delete: boolean; used: string } | null>(null);
+  useEffect(() => { setUse(null); if (form?.id && form.kind !== 'cash') api<{ can_delete: boolean; used: string }>(`/payment-methods/${form.id}/usage`).then(setUse).catch(() => {}); }, [form?.id]);
+  const remove = async () => {
+    if (!(await ask(`Delete ${form!.name}? Its till button goes away. This cannot be undone.`, { ok: 'Delete', danger: true }))) return;
+    try { setErr(''); await api(`/payment-methods/${form!.id}/delete`, {}); setForm(null); load(); } catch (e) { setErr((e as Error).message); }
   };
   const set = (p: Form) => setForm((f) => ({ ...f, ...p }));
   return (
@@ -55,6 +63,9 @@ export function PaymentMethods() {
             </>}
             {err && <div className="err">{err}</div>}
             <div className="row tight" style={{ justifyContent: 'flex-end' }}>
+              {form.id && form.kind !== 'cash' && use && (
+                <span style={{ marginRight: 'auto' }} data-tip={use.can_delete ? `${form.name} was never used, so it can be deleted` : `Used on ${use.used}. Untick Shown at the till to switch it off`}>
+                  <button className="danger-btn" disabled={!use.can_delete} onClick={remove}>Delete</button></span>)}
               <button onClick={() => setForm(null)}>Cancel</button>
               <button className="primary" disabled={!form.name?.trim() || (form.kind !== 'cash' && !form.account_id)} onClick={save}>Save</button>
             </div>
