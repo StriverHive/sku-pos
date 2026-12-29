@@ -371,7 +371,8 @@ export function registerAccounting(app: Express) {
       if (cents(b.left_float) > counted) fail(400, 'You cannot leave more than you counted');
       await c.query(`UPDATE drawer_sessions SET expected = $2 / 100.0, counted = $3 / 100.0, notes = $4, left_float = $5, to_safe = ($3 / 100.0) - $5, reason = $6, closed_by = $7 WHERE id = $1`,
         [s.id, expected, counted, JSON.stringify(b.notes), b.left_float, b.reason, by]);
-      await postDoc(c, 'drawer_close', s.id, { by });
+      // No drawer guard: closing is how a drawer left open from an earlier day gets closed.
+      await postDoc(c, 'drawer_close', s.id, { by, guard: false });
       const closed = (await c.query('UPDATE drawer_sessions SET closed_at = now() WHERE id = $1 RETURNING *, counted - expected AS difference', [s.id])).rows[0];
       return { ...closed, holds_waiting: await holdsAtDayEnd(c, t.branch_id, by) };
     });

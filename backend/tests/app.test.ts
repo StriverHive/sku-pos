@@ -2069,6 +2069,13 @@ test('unpaid bill control: drawer closing warns or blocks on this counter\'s hel
   assert.equal((await call('/features', { key: 'unpaid_bills', on: true })).status, 204);
   assert.equal((await call('/drawer/open', { counted: 0 })).status, 201);
   await call(`/holds/${h1.body.id}/delete`, { reason: 'Test done' });
+
+  // A drawer left open from yesterday can still be closed (its cash goes to the safe).
+  await pool.query("UPDATE drawer_sessions SET opened_at = opened_at - interval '1 day' WHERE closed_at IS NULL");
+  const old = (await call('/drawer')).body;
+  const shut = await call('/drawer/close', { counted: old.expected, left_float: 0, unpaid_ok: true });
+  assert.equal(shut.status, 200, JSON.stringify(shut.body));
+  assert.equal((await call('/drawer/open', { counted: 0 })).status, 201);
 });
 
 test('restricted items: age once per bill, prescription, buyer, quantity limit, sale hours; marks on a category cover its products', async () => {
