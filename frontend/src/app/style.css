@@ -806,3 +806,4 @@ button.big { padding: 14px; font-size: 16px; }
 .sh-sum { margin: 0; font-size: 18px; }
 .sh-big { font-size: 32px; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .sh * { transition: none !important; } }
+.sg-progress { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }

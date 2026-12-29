@@ -20,7 +20,7 @@ const T: Record<Lang, Record<string, string>> = {
     off: 'Scan as you shop is not available here today. Please shop as usual and pay at the counter.', type: 'Type the barcode', add: 'Add',
     camera: 'Camera', torch: 'Light', no_camera: 'The camera can\'t open on this page. Type the barcode under it instead, or use a shop scanner.',
     empty: 'Scan your first item', items: '{n} items', total: 'Total', saved: 'You save', finish: 'Finish and pay', back: 'Back to basket', cancel: 'Cancel basket',
-    show: 'Show this at the Scan & go counter', number: 'Basket number', at_till: 'Your basket is at {t}', at_till_any: 'Your basket is at the counter',
+    show: 'Show this at the Scan & go counter', number: 'Basket number', at_till: 'Your basket is at {t}', at_till_any: 'Your basket is at the counter', at_till_note: 'The cashier may check a few items in your bag. Then pay as usual.',
     paid: 'Thank you. Your basket is paid.', new: 'Start a new basket', gone: 'This basket is closed.', check: 'The counter will check this item', tag: 'The counter will take off the security tag',
     remove: 'Remove', confirm_cancel: 'Cancel this basket? Put the items back on the shelf, or pay for them at the counter.', added: 'Added', sure: 'Yes, cancel',
     not_found: 'Not found. Please take it to the counter.', counter: 'Please buy this item at the counter.', weigh: 'Weigh it at the scale and scan the sticker.',
@@ -33,7 +33,7 @@ const T: Record<Lang, Record<string, string>> = {
     off: 'আজ এখানে নিজে স্ক্যান করা যাচ্ছে না। স্বাভাবিকভাবে কেনাকাটা করে কাউন্টারে টাকা দিন।', type: 'বারকোড লিখুন', add: 'যোগ করুন',
     camera: 'ক্যামেরা', torch: 'আলো', no_camera: 'এই পাতায় ক্যামেরা খুলছে না। নিচে বারকোড লিখুন, অথবা দোকানের স্ক্যানার নিন।',
     empty: 'প্রথম পণ্যটি স্ক্যান করুন', items: '{n}টি পণ্য', total: 'মোট', saved: 'আপনার সাশ্রয়', finish: 'শেষ করে টাকা দিন', back: 'বাস্কেটে ফিরে যান', cancel: 'বাস্কেট বাতিল',
-    show: 'Scan & go কাউন্টারে এটি দেখান', number: 'বাস্কেট নম্বর', at_till: 'আপনার বাস্কেট {t}-এ আছে', at_till_any: 'আপনার বাস্কেট কাউন্টারে আছে',
+    show: 'Scan & go কাউন্টারে এটি দেখান', number: 'বাস্কেট নম্বর', at_till: 'আপনার বাস্কেট {t}-এ আছে', at_till_any: 'আপনার বাস্কেট কাউন্টারে আছে', at_till_note: 'ক্যাশিয়ার আপনার ব্যাগের কিছু পণ্য দেখতে পারেন। তারপর যথারীতি টাকা দিন।',
     paid: 'ধন্যবাদ। আপনার বাস্কেটের টাকা দেওয়া হয়েছে।', new: 'নতুন বাস্কেট শুরু করুন', gone: 'এই বাস্কেট বন্ধ হয়ে গেছে।', check: 'কাউন্টার এই পণ্যটি দেখবে', tag: 'কাউন্টার নিরাপত্তা ট্যাগ খুলে দেবে',
     remove: 'বাদ দিন', confirm_cancel: 'বাস্কেট বাতিল করবেন? পণ্যগুলো তাকে রেখে দিন, অথবা কাউন্টারে টাকা দিন।', added: 'যোগ হয়েছে', sure: 'হ্যাঁ, বাতিল',
     not_found: 'পাওয়া যায়নি। কাউন্টারে নিয়ে যান।', counter: 'এই পণ্যটি কাউন্টার থেকে কিনুন।', weigh: 'স্কেলে ওজন করে স্টিকারটি স্ক্যান করুন।',
@@ -46,7 +46,7 @@ const T: Record<Lang, Record<string, string>> = {
     off: 'المسح أثناء التسوق غير متاح هنا اليوم. تسوق كالمعتاد وادفع عند المنضدة.', type: 'اكتب الباركود', add: 'إضافة',
     camera: 'الكاميرا', torch: 'الضوء', no_camera: 'لا يمكن فتح الكاميرا في هذه الصفحة. اكتب الباركود بالأسفل، أو استخدم ماسح المتجر.',
     empty: 'امسح أول منتج', items: '{n} منتجات', total: 'المجموع', saved: 'وفرت', finish: 'إنهاء والدفع', back: 'العودة إلى السلة', cancel: 'إلغاء السلة',
-    show: 'اعرض هذا عند منضدة Scan & go', number: 'رقم السلة', at_till: 'سلتك عند {t}', at_till_any: 'سلتك عند المنضدة',
+    show: 'اعرض هذا عند منضدة Scan & go', number: 'رقم السلة', at_till: 'سلتك عند {t}', at_till_any: 'سلتك عند المنضدة', at_till_note: 'قد يتحقق أمين الصندوق من بعض المنتجات في حقيبتك. ثم ادفع كالمعتاد.',
     paid: 'شكرًا لك. تم دفع سلتك.', new: 'ابدأ سلة جديدة', gone: 'هذه السلة مغلقة.', check: 'ستتحقق المنضدة من هذا المنتج', tag: 'ستزيل المنضدة علامة الأمان',
     remove: 'إزالة', confirm_cancel: 'إلغاء هذه السلة؟ أعد المنتجات إلى الرف، أو ادفع ثمنها عند المنضدة.', added: 'تمت الإضافة', sure: 'نعم، إلغاء',
     not_found: 'غير موجود. خذه إلى المنضدة.', counter: 'يرجى شراء هذا المنتج من المنضدة.', weigh: 'زِنه على الميزان وامسح الملصق.',
@@ -238,6 +238,7 @@ export function Shopper() {
         <div className="sh-mono">{v.code}</div>
         <div className="sh-no"><span>{t('number')}</span><b>{v.basket_no}</b></div>
         <p className="sh-sum">{t('items', { n: v.items })} · <b>{tk(v.total)}</b></p>
+        {v.status === 'at_till' && <p className="sh-sum">{t('at_till_note')}</p>}
         {v.status === 'finished' && <button className="sh-ghost" onClick={() => move('reopen')}>{t('back')}</button>}
       </main>
     </div>

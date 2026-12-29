@@ -595,7 +595,11 @@ export function Sell() {
     try {
       await api(`/baskets/${basket.id}/${how}`, {});
       if (how === "release") { setCart([]); setCustomer(null); setNote(`Basket ${basket.basket_no} sent back to the shopper.`); }
-      else setNote(`Basket ${basket.basket_no} closed: this is now a normal bill.`);
+      else {
+        // During a full check nothing is on the bill yet: bring the shopper's items in, so the counter sale starts from them.
+        if (!cart.length) { const { next, problems } = await toCart(basket.lines, []); setCart(next); if (problems.length) setErr(`Changed since it was scanned: ${problems.join(", ")}`); }
+        setNote(`Basket ${basket.basket_no} closed: this is now a normal bill.`);
+      }
       setBasket(null); setSpot(false);
     } catch (e) { setErr((e as Error).message); }
   };
@@ -874,10 +878,12 @@ export function Sell() {
         {basket && (
           <div className={"sg-bar" + (fullCheck ? " full" : "")}>
             <span className="grow"><b>Scan &amp; go · basket {basket.basket_no}</b> · {trustText(basket)}
-              <span className="muted"> · {basket.check.done ? (basket.check.kind === "none" ? "no check" : "checked") : fullCheck ? "full check" : "spot check"}</span></span>
+              <span className="muted"> · {basket.check.done ? (basket.check.kind === "none" ? "no check" : "checked") : fullCheck ? "full check" : "spot check"}</span>
+              {fullCheck && <span className="sg-progress">Shopper scanned {basket.lines.length} item{basket.lines.length === 1 ? "" : "s"} · {tk(basket.total)}. In the bag so far: {cart.length} · {tk(subtotal)}</span>}</span>
             {!basket.check.done && basket.check.kind === "spot" && <button onClick={() => setSpot(true)}>Spot check</button>}
             {!basket.check.done && !fullCheck && <button onClick={startFull} data-tip="Scan everything in the bag instead">Full check</button>}
-            {fullCheck && <button className="primary" disabled={!cart.length} onClick={finishFull}>Finish full check</button>}
+            {fullCheck && <span data-tip={cart.length ? 'Compare the bag with what the shopper scanned' : 'Scan the items in the bag first'}>
+              <button className="primary" disabled={!cart.length} onClick={finishFull}>Finish full check</button></span>}
             <button onClick={() => leaveBasket("release")} data-tip="The shopper keeps shopping; the basket goes back to their phone">Send back</button>
             <button className="link" onClick={() => leaveBasket("to-counter")} data-tip="Close the basket and sell these items as a normal bill">Sell at counter</button>
           </div>
