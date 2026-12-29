@@ -48,6 +48,18 @@ export function splitPay(all: Method[], due: number, b: { payments?: z.infer<typ
   return { parts, cashIn: hasCash ? cashIn : null, change: hasCash ? cashIn + other - due : null, name: parts.length > 1 ? 'Split' : (parts[0] ?? given[0]).m.name };
 }
 
+/** A wallet, card or bank reference is used once, on bills and customer payments alike (cheque numbers are left out). */
+export async function refsUnused(c: Db, parts: { kind: string; reference: string }[]) {
+  const refs = parts.filter((p) => p.kind !== 'cash' && p.reference).map((p) => p.reference.trim().toLowerCase());
+  if (new Set(refs).size < refs.length) fail(409, 'The same reference is entered twice');
+  for (const r of refs) {
+    const hit = (await c.query(`SELECT s.invoice_no AS no FROM sale_payments p JOIN sales s ON s.id = p.sale_id JOIN payment_methods m ON m.id = p.method_id
+        WHERE lower(p.reference) = $1 AND p.reference <> '' AND m.kind <> 'cash' AND s.voided_at IS NULL
+      UNION ALL SELECT rcv_no FROM customer_receipts WHERE lower(reference) = $1 AND reference <> '' AND voided_at IS NULL AND NOT is_cheque LIMIT 1`, [r])).rows[0];
+    if (hit) fail(409, `Reference ${r} was already used on ${hit.no}`);
+  }
+}
+
 export function registerPayments(app: Express) {
   app.get('/api/payment-methods', async (req, res) => {
     const all = await methods(pool);

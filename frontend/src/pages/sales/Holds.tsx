@@ -8,7 +8,8 @@ export type Hold = { id: number; hold_no: string; label: string; till: string; t
 type GuardMode = 'free' | 'record' | 'pin';
 export type GuardRules = { level: 'off' | 'light' | 'full' | 'custom'; modes: Record<string, GuardMode>; custom: Record<string, GuardMode>;
   discount_pct: number; discount_tk: number; whole_bill: boolean; refund_tk: number | null };
-export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules };
+export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules;
+  features?: Record<string, boolean>; take_payment?: boolean; overpay?: 'advance' | 'ask' | 'change' };
 
 const time = (s: string) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const ago = (s: string) => { const m = Math.round((Date.now() - new Date(s).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };

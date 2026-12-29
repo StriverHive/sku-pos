@@ -1940,3 +1940,85 @@ test('split payment and payment methods: each part lands in its own account; cha
   assert.equal(r.body.return.refund_method, mobile.name);
   await call('/payment-methods', { ...made.body, is_active: false });
 });
+
+test('features and customer payments by method: till cash into the drawer, change rule, one reference once, payments to check', async () => {
+  const f = (await call('/features')).body;
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'customer_payments').on, true); // on by default
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'age_check').on, false);
+  assert.equal((await call('/features', { key: 'age_check', on: true })).status, 409); // not built yet
+  assert.equal((await call('/features/branch', { key: 'customer_payments', branch_id: 1, on: false })).status, 400); // shop-wide only
+  const all = (await call('/payment-methods')).body as { id: number; kind: string; name: string }[];
+  const cash = all.find((m) => m.kind === 'cash')!, mobile = all.find((m) => m.kind === 'mobile')!;
+  const water = ((await call('/variants?all=1')).body as { stock_quantity: number; is_active: boolean; units: { id: number; selling_price: number; quantity: number }[] }[])
+    .find((v) => v.is_active && v.stock_quantity >= 20 && v.units[0].quantity === 1 && Number(v.units[0].selling_price) >= 20)!;
+  const price = Number(water.units[0].selling_price);
+  const cu = (await call('/customers', { name: 'Pays by method', phone: '01888-123450', credit_limit: 100000 })).body;
+  const owe = await call('/sales', { payment_method: 'Cash', cash_received: 0, customer_id: cu.id, on_credit: price * 4,
+    lines: [{ variant_unit_id: water.units[0].id, quantity: 4 }] });
+  assert.equal(owe.status, 201, JSON.stringify(owe.body));
+  const owes = Number((await call(`/customers/${cu.id}/statement`)).body.customer.owes);
+  const drawer = async () => Number((await call('/drawer')).body.expected);
+  const pay = (payments: unknown, extra = {}) => call('/customer-receipts', { customer_id: cu.id, at_till: true, payments, ...extra });
+
+  // Split at the till: cash lands in this counter's drawer, bKash in its account.
+  const d0 = await drawer();
+  const p1 = await pay([{ method_id: cash.id, amount: price }, { method_id: mobile.id, amount: price, reference: 'CP-TRX-1' }]);
+  assert.equal(p1.status, 201, JSON.stringify(p1.body));
+  assert.equal(p1.body.receipts.length, 2);
+  assert.ok(p1.body.receipts.every((r: { group_no: string }) => r.group_no === p1.body.group_no));
+  assert.equal(Math.round((await drawer() - d0) * 100), Math.round(price * 100));
+  assert.equal(p1.body.owes_after, Math.round((owes - price * 2) * 100) / 100);
+  // The same bKash number again (on a bill or a payment) is refused.
+  assert.equal((await pay([{ method_id: mobile.id, amount: 1, reference: 'cp-trx-1' }])).status, 409);
+  assert.equal((await call('/sales', { lines: [{ variant_unit_id: water.units[0].id, quantity: 1 }], payments: [{ method_id: mobile.id, amount: price, reference: 'CP-TRX-1' }] })).status, 409);
+
+  // More than owed: advance by default; "change" hands the extra cash back; "ask" asks.
+  const left = p1.body.owes_after;
+  const rules = (r: object) => call('/features/rules', { key: 'customer_payments', rules: { at_till: true, overpay: 'advance', unique_ref: true, check_mobile: false, ...r } });
+  assert.equal((await rules({ overpay: 'ask' })).status, 200);
+  const asked = await pay([{ method_id: cash.id, amount: left + 10 }]);
+  assert.equal(asked.status, 409); assert.ok(asked.body.overpay);
+  assert.equal((await pay([{ method_id: mobile.id, amount: left + 10, reference: 'CP-TRX-2' }], { extra: 'change' })).status, 400); // only cash gives change
+  const p2 = await pay([{ method_id: cash.id, amount: left + 10 }], { extra: 'change' });
+  assert.equal(p2.status, 201, JSON.stringify(p2.body));
+  assert.equal(p2.body.change, 10); assert.equal(p2.body.owes_after, 0);
+  assert.equal((await pay([{ method_id: cash.id, amount: 5 }], { extra: 'change' })).status, 400); // nothing owed
+
+  // Cancelling a payment brings the debt back; with Light approval it needs the PIN.
+  const f2 = (await call('/foundation')).body;
+  if (!f2.has_pin) await call('/foundation/pin', { new_pin: '4321' });
+  await call('/till-guard/rules', { level: 'light', custom: {}, discount_pct: 5, discount_tk: 200, whole_bill: true });
+  const v = await call(`/customer-receipts/${p2.body.receipts[0].id}/void`, {});
+  assert.equal(v.status, 409); assert.equal(v.body.approval, true);
+  assert.equal((await call(`/customer-receipts/${p2.body.receipts[0].id}/void`, { approval: { pin: '4321', reason: 'Wrong customer' } })).status, 204);
+  await call('/till-guard/rules', { level: 'off', custom: {}, discount_pct: 5, discount_tk: 200, whole_bill: true });
+  assert.equal(Number((await call(`/customers/${cu.id}/statement`)).body.customer.owes), left);
+
+  // Payments to check: a bKash payment not found is cancelled (customer owes again); a bill's goes to the customer's Credit.
+  await rules({ check_mobile: true });
+  const p3 = await pay([{ method_id: mobile.id, amount: 1, reference: 'CP-TRX-3' }]);
+  assert.equal(p3.body.receipts[0].check_status, 'pending');
+  const bill = await call('/sales', { customer_id: cu.id, lines: [{ variant_unit_id: water.units[0].id, quantity: 1 }], payments: [{ method_id: mobile.id, amount: price, reference: 'CP-TRX-4' }] });
+  assert.equal(bill.status, 201, JSON.stringify(bill.body));
+  const list = (await call('/payment-checks')).body as { kind: string; id: number; reference: string }[];
+  const r3 = list.find((x) => x.reference === 'CP-TRX-3')!, s4 = list.find((x) => x.reference === 'CP-TRX-4')!;
+  assert.ok(r3 && s4);
+  assert.equal((await call('/payment-checks', { kind: 'receipt', id: r3.id, ok: false })).status, 200);
+  assert.equal((await call('/payment-checks', { kind: 'receipt', id: r3.id, ok: false })).status, 409); // once
+  const miss = await call('/payment-checks', { kind: 'sale', id: s4.id, ok: false });
+  assert.equal(miss.status, 200, JSON.stringify(miss.body)); assert.match(miss.body.result, /Credit/);
+  assert.equal(Number((await call(`/customers/${cu.id}/statement`)).body.customer.owes), Math.round((left + price) * 100) / 100);
+
+  // Off: the till can't take payments; the back office still can; everything recorded stays.
+  assert.match((await call('/features/customer_payments/impact')).body.text, /stay as they are/);
+  assert.equal((await call('/features', { key: 'customer_payments', on: false })).status, 204);
+  assert.equal((await call('/till')).body.take_payment, false);
+  assert.equal((await pay([{ method_id: cash.id, amount: 1 }])).status, 409);
+  assert.equal((await call('/customer-receipts', { customer_id: cu.id, payments: [{ method_id: cash.id, amount: 1 }] })).status, 201);
+  assert.equal((await call('/features', { key: 'customer_payments', on: true })).status, 204);
+  await rules({});
+  const log = (await call('/features')).body.changes as { feature: string; change: string }[];
+  assert.ok(log.some((x) => x.feature === 'customer_payments' && x.change === 'Turned off'));
+  const chk = (await call('/accounting/check')).body;
+  assert.ok(chk.ok, JSON.stringify(chk.checks.filter((x: { ok: boolean }) => !x.ok)));
+});

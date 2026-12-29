@@ -1,0 +1,100 @@
+// Setup → Features: optional parts of the system. Each one is switched on or off for the shop (and, where it makes
+// sense, per branch), with its own rules. Turning one off only stops new use; nothing recorded is changed.
+import { useEffect, useState } from 'react';
+import { api } from '../../app/api';
+import { ask } from '../../components/Dialog';
+import { Row, Section, Segmented } from './Rules';
+
+type Feature = { key: string; name: string; branch: boolean; built: boolean; on: boolean };
+type PayRules = { at_till: boolean; overpay: 'advance' | 'ask' | 'change'; unique_ref: boolean; check_mobile: boolean };
+type Data = { features: Feature[]; rules: { customer_payments: PayRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+  changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
+
+const ABOUT: Record<string, { about: string; on: string; off: string }> = {
+  customer_payments: { about: 'Customers pay off Credit and installments by cash, bKash or card, at the till or in the back office.',
+    on: 'Cashiers take payments at the till by any payment method', off: 'The till stops taking payments; Sales → Customers still can' },
+  age_check: { about: 'Asks the cashier to confirm the customer is old enough for marked items such as cigarettes.', on: 'Asks at the till for marked items', off: 'Never asks' },
+  customer_display: { about: 'A second screen facing the customer shows the items, the total and the change.', on: 'Counters can open the customer screen', off: 'No customer screen' },
+  weighing_scale: { about: 'Sell loose rice, vegetables and fish by weight with labels printed by a scale.', on: 'Scale labels scan at the till', off: 'Labels are not read' },
+  scan_shop: { about: "Customers scan items on their own phone and pay at the till; later, self-checkout kiosks.", on: 'Customers can use their phone', off: 'Only the till sells' },
+};
+const SOON = 'Comes in a later update';
+const ONOFF = [[true, 'On'], [false, 'Off']] as const;
+const BRANCH = [['shop', 'Same as shop'], ['on', 'On'], ['off', 'Off']] as const;
+
+export function Features() {
+  const [d, setD] = useState<Data | null>(null);
+  const [err, setErr] = useState('');
+  const load = () => api<Data>('/features').then(setD).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  if (!d) return err ? <div className="err">{err}</div> : null;
+  const run = async (f: () => Promise<unknown>) => { setErr(''); try { await f(); await load(); } catch (e) { setErr((e as Error).message); } };
+
+  const turn = (f: Feature, on: boolean) => run(async () => {
+    if (!on) {
+      const { text } = await api<{ text: string }>(`/features/${f.key}/impact`);
+      if (!(await ask(`Turn off ${f.name}? ${text}`, { ok: 'Turn off', danger: true }))) return;
+    }
+    await api('/features', { key: f.key, on });
+  });
+  const branch = (f: Feature, id: number, v: 'shop' | 'on' | 'off') =>
+    run(() => api('/features/branch', { key: f.key, branch_id: id, on: v === 'shop' ? null : v === 'on' }));
+  const pr = d.rules.customer_payments;
+  const setPay = (p: Partial<PayRules>) => run(() => api('/features/rules', { key: 'customer_payments', rules: { ...pr, ...p } }));
+
+  return (
+    <>
+      <div className="page-head"><h1>Features</h1>
+        <div className="muted">Turn on only what your shop uses. Turning a feature off stops new use; sales, stock and reports already recorded stay as they are.</div></div>
+      {err && <div className="err" role="alert">{err}</div>}
+      {d.features.map((f) => (
+        <Section key={f.key} title={f.name} about={ABOUT[f.key]?.about ?? ''}>
+          <Row label={f.built ? (f.on ? 'Turned on' : 'Turned off') : 'Not available yet'} hint={f.built ? (f.on ? ABOUT[f.key].on : ABOUT[f.key].off) : SOON}>
+            <Segmented label={f.name} value={f.on} options={ONOFF} off={f.built ? undefined : [true]}
+              tips={{ true: ABOUT[f.key]?.on, false: ABOUT[f.key]?.off }} onChange={(v) => v !== f.on && turn(f, v)} />
+          </Row>
+          {f.branch && d.branches.length > 1 && d.branches.map((b) => {
+            const own = b.features?.[f.key];
+            return (
+              <Row key={b.id} label={b.name} hint={own === undefined ? `Follows the shop (${f.on ? 'on' : 'off'})` : `This branch only: ${own ? 'on' : 'off'}`}>
+                <Segmented label={`${f.name} at ${b.name}`} value={own === undefined ? 'shop' : own ? 'on' : 'off'} options={BRANCH}
+                  off={f.built ? undefined : ['on', 'off']} onChange={(v) => branch(f, b.id, v)}
+                  tips={{ shop: 'Follows the setting above', on: 'On for this branch only', off: 'Off for this branch only' }} />
+              </Row>
+            );
+          })}
+          {f.key === 'customer_payments' && f.on && <>
+            <Row label="Take payments at the till" hint="Cash goes into that counter's drawer and counts at closing">
+              <Segmented label="Take payments at the till" value={pr.at_till} options={ONOFF} onChange={(v) => setPay({ at_till: v })}
+                tips={{ true: 'A Take payment button on the till', false: 'Only in Sales → Customers' }} />
+            </Row>
+            <Row label="More than owed" hint="What happens to extra money" rec="Keep as advance">
+              <Segmented label="More than owed" value={pr.overpay} onChange={(v) => setPay({ overpay: v })}
+                options={[['advance', 'Keep as advance'], ['ask', 'Ask'], ['change', 'Give change']]}
+                tips={{ advance: 'Used on their next Credit bill', ask: 'The cashier chooses each time', change: 'Extra cash is handed back; bKash and card never pay more than owed' }} />
+            </Row>
+            <Row label="Use a reference only once" hint="Stops the same bKash or card number being used twice" rec="On">
+              <Segmented label="Use a reference only once" value={pr.unique_ref} options={ONOFF} onChange={(v) => setPay({ unique_ref: v })}
+                tips={{ true: 'A repeated transaction ID is refused', false: 'Repeats are allowed' }} />
+            </Row>
+            <Row label="Mobile payments to check" hint="bKash and Nagad payments wait in Sales → Payments to check until ticked">
+              <Segmented label="Mobile payments to check" value={pr.check_mobile} options={ONOFF} onChange={(v) => setPay({ check_mobile: v })}
+                tips={{ true: 'Tick each one against your merchant app', false: 'Trusted as entered' }} />
+            </Row>
+          </>}
+        </Section>
+      ))}
+      {d.changes.length > 0 && <Section title="Changes" about="Who switched what, and when.">
+        <table>
+          <tbody>{d.changes.map((c) => (
+            <tr key={c.id}>
+              <td>{new Date(c.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+              <td>{d.features.find((f) => f.key === c.feature)?.name ?? c.feature}{c.branch && ` · ${c.branch}`}</td>
+              <td>{c.change}</td>
+              <td className="muted">{c.changed_by}</td>
+            </tr>))}</tbody>
+        </table>
+      </Section>}
+    </>
+  );
+}

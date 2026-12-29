@@ -275,38 +275,6 @@ export function registerAccounting(app: Express) {
     res.json({ customer: cu, lines: lines.map((l) => { run += cents(l.debit) - cents(l.credit); return { ...l, balance: run / 100 }; }), sales });
   });
 
-  app.get('/api/customer-receipts', async (_req, res) => {
-    res.json((await pool.query(`SELECT r.*, cu.name AS customer, a.name AS account FROM customer_receipts r JOIN customers cu ON cu.id = r.customer_id
-      JOIN ledger_accounts a ON a.id = r.account_id ORDER BY r.id DESC LIMIT 200`)).rows);
-  });
-
-  app.post('/api/customer-receipts', async (req, res) => {
-    const b = z.object({ customer_id: id, amount: positive, account_id: id, reference: text(60), note: text(200), is_cheque: z.boolean().default(false) }).parse(req.body);
-    const by = preparedBy(req);
-    const out = await tx(async (c) => {
-      await c.query('SELECT 1 FROM customers WHERE id = $1 FOR UPDATE', [b.customer_id]).then((r) => r.rowCount || fail(404, 'Customer not found'));
-      const acc = await moneyAccount(c, b.account_id);
-      if (acc.money_type !== 'cash' && !b.reference) fail(400, 'Add the mobile wallet transaction ID, cheque or card slip number');
-      if (b.is_cheque && acc.money_type !== 'bank') fail(400, 'A cheque goes into a bank account');
-      // More than owed stays as the customer's advance, used on their next credit bill.
-      const no = await nextNo(c, 'RCV');
-      const r = (await c.query(`INSERT INTO customer_receipts (rcv_no, customer_id, amount, account_id, reference, note, prepared_by, is_cheque) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [no, b.customer_id, b.amount, b.account_id, b.reference, b.note, by, b.is_cheque])).rows[0];
-      await postDoc(c, 'customer_receipt', r.id, { by });
-      return { ...r, owes_after: (await customerBalance(c, b.customer_id)) / 100 };
-    });
-    res.status(201).json(out);
-  });
-
-  app.post('/api/customer-receipts/:id/void', async (req, res) => {
-    const rid = id.parse(req.params.id);
-    await tx(async (c) => {
-      (await c.query('UPDATE customer_receipts SET voided_at = now() WHERE id = $1 AND voided_at IS NULL RETURNING id', [rid])).rows[0] ?? fail(409, 'Payment not found or already cancelled');
-      await voidDoc(c, 'customer_receipt', rid, { by: preparedBy(req) });
-    });
-    res.status(204).end();
-  });
-
   // ---------- owner's money ----------
   app.get('/api/owner', async (_req, res) => {
     res.json((await pool.query(`SELECT o.*, a.name AS account FROM owner_entries o JOIN ledger_accounts a ON a.id = o.account_id ORDER BY o.id DESC LIMIT 200`)).rows);
@@ -582,6 +550,7 @@ export function registerAccounting(app: Express) {
       - COALESCE((SELECT sum(amount) FROM supplier_payments WHERE voided_at IS NULL), 0) - COALESCE((SELECT sum(amount) FROM supplier_returns WHERE voided_at IS NULL), 0)`);
     const customerDocs = await one(`SELECT COALESCE((SELECT sum(on_credit + kisti_charge) FROM sales WHERE voided_at IS NULL), 0) - COALESCE((SELECT sum(customer_credit) FROM returns), 0)
       - COALESCE((SELECT sum(amount) FROM customer_receipts WHERE voided_at IS NULL), 0)
+      + COALESCE((SELECT sum(amount) FROM payment_misses WHERE customer_id IS NOT NULL), 0)
       - COALESCE((SELECT sum(amount) FROM customer_adjustments WHERE voided_at IS NULL), 0)
       + COALESCE((SELECT sum((x->>'diff')::numeric) FROM opening_balances, jsonb_array_elements(lines) x WHERE x ? 'customer_id'), 0)`);
     const checks = [

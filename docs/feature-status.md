@@ -22,7 +22,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 |---|---|
 | 1. Selling (till) | 80% |
 | 2. Returns and exchanges | 85% |
-| 3. Customers, credit, installments, loyalty | 80% |
+| 3. Customers, credit, installments, loyalty | 85% |
 | 4. Offers and pricing | 55% |
 | 5. Products (catalog) | 60% |
 | 6. Stock (inventory) | 70% |
@@ -30,13 +30,13 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 8. Money and accounting | 85% |
 | 9. Reports | 70% |
 | 10. Branches, stores, counters | 90% |
-| 11. Setup, rules, backups | 85% |
+| 11. Setup, rules, backups | 88% |
 | 12. Hardware and payments | 25% |
-| 13. Security, users, fraud control | 35% |
+| 13. Security, users, fraud control | 40% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
-| **Whole system** | **about 60%** |
+| **Whole system** | **about 61%** |
 
 For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
@@ -60,11 +60,12 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Split payment (up to 4 parts, change only from cash) | ✅ | |
 | Payment methods you manage (bKash, Nagad, each card machine, bank transfer) with reference no. | ✅ | Setup → Payment methods |
 | Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
-| Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next |
-| Age check flag (cigarettes) | ❌ | Next, small |
+| Take a customer's Credit or installment payment at the till (cash into the drawer, split, receipt) | ✅ | Setup → Features → Customer payments |
+| Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next; switch ready in Setup → Features |
+| Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |
 | Shift handover (cashier changes mid-day) | ❌ | Next |
-| Customer display (second screen) | ❌ | Later |
-| Self-checkout, scan as you shop | ❌ | Maybe never |
+| Customer display (second screen) | ❌ | Planned; switch ready in Setup → Features |
+| Self-checkout, scan as you shop | ❌ | Planned: phone first, kiosk later; switch ready in Setup → Features |
 
 ## 2. Returns and exchanges — 85%
 
@@ -79,12 +80,16 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Manager PIN or record for refunds (over an amount you set) | ✅ | |
 | Return without a receipt | ❌ | Later; would use the same PIN |
 
-## 3. Customers, credit, installments, loyalty — 80%
+## 3. Customers, credit, installments, loyalty — 85%
 
 | Feature | Status | Note |
 |---|---|---|
 | Customer list, phone search, quick add at the till | ✅ | |
 | Credit limit, overdue days | ✅ | |
+| Customer payments by method (cash, bKash, card, split), at the till or back office | ✅ | More than owed: advance, ask or change |
+| One bKash / card reference used only once | ✅ | On by default |
+| Payments to check (bKash/Nagad ticked against the merchant app; not received → Credit or counter shortage) | ✅ | Off by default |
+| Cancel a customer payment with manager approval | ✅ | |
 | Installments with plans, down payment, NID, guarantor | ✅ | |
 | WhatsApp due reminders (Bangla or English) | ✅ | |
 | Loyalty points: earn, spend, expire, per department | ✅ | |
@@ -263,6 +268,8 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 ## Suggested next 10, in order
 1. ~~Supervisor PIN at the till~~ ✅
 2. ~~Split payment~~ ✅
+2b. ~~Setup → Features and customer payments by method~~ ✅ (stages 0 and 1)
+2c. Unpaid bills at drawer closing, age check, customer display, weighing scale, scan as you shop (stages 2–8)
 3. Size and colour grid
 4. IMEI and serial numbers
 5. Weighing scale and scale barcodes

@@ -9,17 +9,17 @@ import { type Db, preparedBy } from '../inventory/stock.js';
 import { checkPin } from '../settings/foundation.js';
 import { cents, fail, fmtMoney } from '../core/util.js';
 
-export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired', 'refund'] as const;
+export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired', 'refund', 'void_payment'] as const;
 export type Action = typeof ACTIONS[number];
 type Mode = 'free' | 'record' | 'pin';
 const LEVELS: Record<'off' | 'light' | 'full', Record<Action, Mode>> = {
-  off: { remove_item: 'free', clear_bill: 'free', void_sale: 'free', discount: 'free', delete_hold: 'free', credit_over: 'free', expired: 'free', refund: 'free' },
-  light: { remove_item: 'record', clear_bill: 'record', void_sale: 'pin', discount: 'pin', delete_hold: 'record', credit_over: 'free', expired: 'free', refund: 'record' },
-  full: { remove_item: 'pin', clear_bill: 'pin', void_sale: 'pin', discount: 'pin', delete_hold: 'pin', credit_over: 'pin', expired: 'pin', refund: 'pin' },
+  off: { remove_item: 'free', clear_bill: 'free', void_sale: 'free', discount: 'free', delete_hold: 'free', credit_over: 'free', expired: 'free', refund: 'free', void_payment: 'free' },
+  light: { remove_item: 'record', clear_bill: 'record', void_sale: 'pin', discount: 'pin', delete_hold: 'record', credit_over: 'free', expired: 'free', refund: 'record', void_payment: 'pin' },
+  full: { remove_item: 'pin', clear_bill: 'pin', void_sale: 'pin', discount: 'pin', delete_hold: 'pin', credit_over: 'pin', expired: 'pin', refund: 'pin', void_payment: 'pin' },
 };
 const WHAT: Record<Action, string> = {
   remove_item: 'Remove an item', clear_bill: 'Clear the bill', void_sale: 'Cancel a sale', discount: 'Discount',
-  delete_hold: 'Delete a held bill', credit_over: 'Credit over the limit', expired: 'Sell expired goods', refund: 'Refund',
+  delete_hold: 'Delete a held bill', credit_over: 'Credit over the limit', expired: 'Sell expired goods', refund: 'Refund', void_payment: 'Cancel a customer payment',
 };
 
 export const approval = z.object({ pin: z.string().max(8), reason: z.string().trim().max(300).default('') }).optional();

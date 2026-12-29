@@ -11,7 +11,8 @@ import { priceCart } from '../offers/engine.js';
 import { checkVoidPoints, pointBalance, pointRules, pointsEarned, pointsOnReturn, usePoints } from '../customers/points.js';
 import { customerBalance } from '../accounting/engine.js';
 import { postDoc, voidDoc } from '../accounting/postings.js';
-import { methodOf, methods, paymentsBody, splitPay } from './payments.js';
+import { methodOf, methods, paymentsBody, refsUnused, splitPay } from './payments.js';
+import { paymentRules } from '../settings/features.js';
 import { approval, bigDiscount, guardRules, tillGuard, type Action } from './guard.js';
 import { cents, fail, fmtMoney, id, money, pageOf, sendPage } from '../core/util.js';
 const lines = z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive() })).min(1);
@@ -115,8 +116,10 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit, till_id, branch_id)
      VALUES ($9, $10, $1/100.0, $2/100.0, $7/100.0, $3/100.0, $8/100.0, $4, $5/100.0, $6/100.0, $11, $12/100.0, $13, $14) RETURNING *`,
     [subtotal, discount, total, pay.name, pay.cashIn, change, vat, credit, no, by, customer?.id ?? null, onCredit, till.id, till.branch_id])).rows[0];
-  for (const p of pay.parts) await c.query('INSERT INTO sale_payments (sale_id, method_id, amount, reference) VALUES ($1, $2, $3 / 100.0, $4)',
-    [s.id, p.m.id, p.amount, p.reference]);
+  const pr = await paymentRules(c); // Setup → Features → Customer payments: one reference used once; mobile payments to check
+  if (pr?.unique_ref) await refsUnused(c, pay.parts.map((p) => ({ kind: p.m.kind, reference: p.reference })));
+  for (const p of pay.parts) await c.query('INSERT INTO sale_payments (sale_id, method_id, amount, reference, check_status) VALUES ($1, $2, $3 / 100.0, $4, $5)',
+    [s.id, p.m.id, p.amount, p.reference, pr?.check_mobile && p.m.kind === 'mobile' ? 'pending' : null]);
   for (const g of guards) await tillGuard(c, { ...g, by, doc: { type: 'sale', id: s.id, no }, approval: b.approval });
   // Same variant on two lines (bottle + carton) is summed by sequential updates in one transaction.
   for (const [i, l] of priced.entries()) {

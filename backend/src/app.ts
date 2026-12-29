@@ -21,6 +21,8 @@ import { tillMiddleware } from './core/till.js';
 import { registerHolds } from './sales/holds.js';
 import { registerGuard } from './sales/guard.js';
 import { registerPayments } from './sales/payments.js';
+import { registerFeatures } from './settings/features.js';
+import { registerCustomerPayments } from './customers/receipts.js';
 import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
@@ -39,6 +41,8 @@ registerSales(app);
 registerHolds(app);
 registerGuard(app);
 registerPayments(app);
+registerFeatures(app);
+registerCustomerPayments(app);
 registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);

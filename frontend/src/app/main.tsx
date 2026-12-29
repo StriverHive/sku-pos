@@ -1,4 +1,6 @@
 import { KistiPage } from '../pages/sales/Installments';
+import { Features } from '../pages/setup/Features';
+import { PaymentChecks } from '../pages/sales/PaymentChecks';
 import { OffersPage, OfferReport } from '../pages/sales/Offers';
 import { CustomerReport } from '../pages/reports/CustomerReport';
 import { Rules } from '../pages/setup/Rules';
@@ -69,6 +71,7 @@ const NAV: Group[] = [
     { key: 'till-approvals', label: 'Approvals at the till', page: ApprovalsReport },
     { key: 'customers', label: 'Customers', page: Customers },
     { key: 'installments', label: 'Installments', page: KistiPage },
+    { key: 'payment-checks', label: 'Payments to check', page: PaymentChecks },
     { key: 'offers', label: 'Offers', page: OffersPage },
   ] },
   { key: 'purchasing', label: 'Buying', items: [
@@ -110,6 +113,7 @@ const NAV: Group[] = [
     { key: 'shop', label: 'Shop details', page: () => <Setup tab="shop" /> },
     { key: 'structure', label: 'Product structure', page: () => <Setup tab="structure" /> },
     { key: 'rules', label: 'Rules', page: Rules },
+    { key: 'features', label: 'Features', page: Features },
     { key: 'branches', label: 'Branches & counters', page: Branches },
     { key: 'foundation', label: 'Foundation', page: Foundation },
     { key: 'payment-methods', label: 'Payment methods', page: PaymentMethods },

@@ -8,6 +8,7 @@ import { fail, id, money } from '../core/util.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
 import { mustTill, type Till } from '../core/till.js';
+import { featuresFor, paymentRules } from '../settings/features.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 
 const RULES = 'hold_enabled, hold_limit, hold_hours, hold_recall, hold_slip, hold_on_close';
@@ -29,7 +30,9 @@ export function registerHolds(app: Express) {
   app.get('/api/till', async (_req, res) => {
     const t = await mustTill(pool);
     const r = (await pool.query(`SELECT COALESCE(b.vat_percent, s.vat_percent)::float AS vat_percent, ${RULES} FROM shop_settings s, branches b WHERE b.id = $1`, [t.branch_id])).rows[0];
-    res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r, guard: await guardRules(pool) });
+    const pay = await paymentRules(pool);
+    res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r, guard: await guardRules(pool),
+      features: await featuresFor(pool, t.branch_id), take_payment: Boolean(pay?.at_till), overpay: pay?.overpay ?? 'advance' });
   });
 
   app.get('/api/holds', async (req, res) => {

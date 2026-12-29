@@ -1,5 +1,5 @@
 // Sales → Customers: the customer list, each customer's profile (purchases, favourites) and their credit (baki) statement.
-import { askText } from '../../components/Dialog';
+import { askText, withPin } from '../../components/Dialog';
 import { useEffect, useState } from 'react';
 import { api, apiAll, day, payLabel, tk, type Account, type Customer, type Sale, cur, today } from '../../app/api';
 import { ReceiptModal } from '../../components/Receipt';
@@ -7,9 +7,13 @@ import { ago as agoShort, Remind, ReminderLog } from './Reminders';
 import { KistiList } from './Installments';
 import { Aging } from './Aging';
 import { SpecialForm } from './Offers';
+import { TakePayment } from './TakePayment';
+const ReceivePayment = TakePayment;
 
+type Rcv = { id: number; rcv_no: string; group_no: string | null; amount: string; reference: string; method: string | null; account: string; till: string | null;
+  prepared_by: string; created_at: string; voided_at: string | null; check_status: string | null };
 const GROUPS = ['Regular', 'Wholesale', 'Walk-in'] as const;
-const DOC: Record<string, string> = { sale: 'Credit sale', return: 'Return', customer_receipt: 'Payment', opening: 'Opening balance', customer_adjustment: 'Credit note / write-off' };
+const DOC: Record<string, string> = { sale: 'Credit sale', return: 'Return', customer_receipt: 'Payment', opening: 'Opening balance', customer_adjustment: 'Credit note / write-off', payment_miss: 'bKash / card not received' };
 const docLabel = (t: string, no: string) => t === 'customer_adjustment' ? (no.startsWith('WO') ? 'Written off' : 'Credit note') : DOC[t] ?? t;
 
 // Search by phone or name at the till; "+ New" adds one in a few seconds.
@@ -85,37 +89,7 @@ function CustomerForm({ c, start, onClose }: { c?: Customer; start?: Partial<Cus
   );
 }
 
-export function ReceivePayment({ c, start, onClose }: { c: Customer; start?: number; onClose: (done: boolean) => void }) {
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [amount, setAmount] = useState(String(start ?? Math.max(0, Number(c.owes))));
-  const [acc, setAcc] = useState(0);
-  const [ref, setRef] = useState('');
-  const [isCheque, setIsCheque] = useState(false);
-  const [err, setErr] = useState('');
-  useEffect(() => { api<Account[]>('/accounts?kind=money').then((a) => { const l = a.filter((x) => x.is_active); setAccounts(l); setAcc(l[0]?.id ?? 0); }); }, []);
-  const chosen = accounts.find((a) => a.id === acc);
-  const n = Number(amount) || 0;
-  return (
-    <div className="backdrop"><div className="modal" style={{ maxWidth: 440 }} role="dialog" aria-labelledby="rp-title">
-      <h2 id="rp-title">Payment from {c.name}</h2>
-      <p className="muted">Owes {tk(Number(c.owes))}. The payment clears the oldest bills first; more than owed is kept as an advance.</p>
-      <div className="pair">
-        <label className="stack">Amount ({cur()})<input autoFocus className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        <label className="stack">Received in<select value={acc} onChange={(e) => setAcc(Number(e.target.value))}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-      </div>
-      {chosen && chosen.money_type !== 'cash' && <label className="stack">Transaction ID / cheque no.<input value={ref} onChange={(e) => setRef(e.target.value)} /></label>}
-      {chosen?.money_type === 'bank' && <label className="row tight" style={{ marginBottom: 12 }}><input type="checkbox" checked={isCheque} onChange={(e) => setIsCheque(e.target.checked)} /> Paid by cheque (follow it in Cash &amp; bank → Cheques until the bank clears it)</label>}
-      {n > Number(c.owes) && <p className="muted">{tk(n - Math.max(0, Number(c.owes)))} becomes an advance.</p>}
-      {err && <div className="err">{err}</div>}
-      <div className="row end">
-        <button onClick={() => onClose(false)}>Cancel</button>
-        <button className="primary" disabled={n <= 0 || !acc} onClick={async () => {
-          try { await api('/customer-receipts', { customer_id: c.id, amount: n, account_id: acc, reference: ref, is_cheque: isCheque && chosen?.money_type === 'bank' }); onClose(true); } catch (e) { setErr((e as Error).message); }
-        }}>Save payment</button>
-      </div>
-    </div></div>
-  );
-}
+export { ReceivePayment };
 
 export function Customers({ sub }: { sub: string }) {
   if (sub === 'aging') return <Aging kind="customer" />;
@@ -279,7 +253,9 @@ function Statement({ id }: { id: number }) {
   const [adjust, setAdjust] = useState<'writeoff' | 'credit' | null>(null);
   const [adjs, setAdjs] = useState<Adj[]>([]);
   const [err, setErr] = useState('');
-  const load = () => { api<Stmt>(`/customers/${id}/statement`).then(setS); api<Adj[]>(`/customer-adjustments?customer_id=${id}`).then(setAdjs); };
+  const [rcv, setRcv] = useState<Rcv[]>([]);
+  const load = () => { api<Stmt>(`/customers/${id}/statement`).then(setS); api<Adj[]>(`/customer-adjustments?customer_id=${id}`).then(setAdjs);
+    api<Rcv[]>(`/customer-receipts?customer_id=${id}`).then(setRcv); };
   useEffect(() => { load(); }, [id]);
   if (!s) return null;
   const c = s.customer;
@@ -328,6 +304,29 @@ function Statement({ id }: { id: number }) {
                 try { setErr(''); await api(`/customer-adjustments/${a.id}/void`, { reason: why }); load(); } catch (e) { setErr((e as Error).message); }
               }}>Cancel</button>}</span>
           </div>))}
+      </div>}
+      {rcv.length > 0 && <div className="card no-print">
+        <h2>Payments</h2>
+        <table>
+          <thead><tr><th>Date</th><th>Number</th><th>Paid by</th><th>Where</th><th className="r">Amount</th><th>Status</th><th /></tr></thead>
+          <tbody>{rcv.map((r) => (
+            <tr key={r.id} className={r.voided_at ? 'void' : ''}>
+              <td>{day(r.created_at)}</td>
+              <td className="mono">{r.rcv_no}</td>
+              <td>{r.method ?? r.account}{r.reference && <div className="muted">{r.reference}</div>}</td>
+              <td>{r.till ?? 'Back office'}<div className="muted">{r.prepared_by}</div></td>
+              <td className="r">{tk(Number(r.amount))}</td>
+              <td>{r.voided_at ? 'Cancelled' : r.check_status === 'pending' ? <span className="badge low" data-tip="Waiting to be ticked in Sales → Payments to check">To check</span>
+                : r.check_status === 'missing' ? 'Not received' : r.check_status === 'ok' ? 'Checked' : ''}</td>
+              <td className="r">{!r.voided_at && (r.group_no === r.rcv_no || !r.group_no) && <button className="link" data-tip="The customer owes this again. Asks the manager PIN if your Rules say so"
+                onClick={async () => {
+                  setErr('');
+                  const why = await askText(`Cancel payment ${r.group_no ?? r.rcv_no}? Reason`, '', { ok: 'Cancel payment', placeholder: 'e.g. Wrong customer' });
+                  if (why === null) return;
+                  try { if (await withPin((approval) => api(`/customer-receipts/${r.id}/void`, { reason: why, approval }))) load(); } catch (e) { setErr((e as Error).message); }
+                }}>Cancel</button>}</td>
+            </tr>))}</tbody>
+        </table>
       </div>}
       {adjust && <AdjustModal c={c} kind={adjust} onClose={(d) => { setAdjust(null); if (d) load(); }} />}
     </>

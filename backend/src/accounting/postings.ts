@@ -159,9 +159,16 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     return { no: e.exp_no, date: e.d, memo: `Paid: ${e.payee || 'expense'}`, branch: e.branch_id, lines: [{ code: '2200', amount: net }, { accountId: e.paid_account_id, amount: -net }] };
   },
   async customer_receipt(c, id) {
-    const r = await row(c, `SELECT *, branch_day(created_at, NULL)::text AS d FROM customer_receipts WHERE id = $1`, id);
-    return { no: r.rcv_no, date: r.d, memo: 'Payment from customer', lines: [
+    const r = await row(c, `SELECT *, branch_day(created_at, (to_jsonb(customer_receipts) ->> 'branch_id')::int)::text AS d FROM customer_receipts WHERE id = $1`, id);
+    return { no: r.rcv_no, date: r.d, memo: 'Payment from customer', branch: r.branch_id ?? null, lines: [
       { accountId: r.account_id, amount: cents(r.amount) }, { code: '1500', amount: -cents(r.amount), party: cus(r.customer_id) }] };
+  },
+  // A bill's mobile payment that never arrived: the customer owes it, or the counter is short (walk-in customer).
+  async payment_miss(c, id) {
+    const m = await row(c, `SELECT *, branch_day(created_at, branch_id)::text AS d FROM payment_misses WHERE id = $1`, id);
+    const a = cents(m.amount);
+    return { no: m.miss_no, date: m.d, memo: m.note, branch: m.branch_id, lines: [
+      m.customer_id ? { code: '1500', amount: a, party: cus(m.customer_id) } : { code: '5900', amount: a }, { accountId: m.account_id, amount: -a }] };
   },
   // A write-off is an expense (bad debt); a credit note is money off the sale, like a discount given later.
   async customer_adjustment(c, id) {
@@ -289,7 +296,9 @@ export async function rebuildBooks(c: Db) {
     ? `UNION ALL SELECT 'stock_transfer', id, received_at, false FROM stock_transfers WHERE value IS NOT NULL` : '';
   const branchMoney = (await c.query(`SELECT to_regclass('branch_entries') IS NOT NULL AS t`)).rows[0].t
     ? `UNION ALL SELECT 'branch_entry', id, created_at, false FROM branch_entries` : '';
-  for (const h of (await c.query(HISTORY.replace('ORDER BY at', `${way2} ${branchMoney}\n  ORDER BY at`))).rows) {
+  const misses = (await c.query(`SELECT to_regclass('payment_misses') IS NOT NULL AS t`)).rows[0].t
+    ? `UNION ALL SELECT 'payment_miss', id, created_at, false FROM payment_misses` : '';
+  for (const h of (await c.query(HISTORY.replace('ORDER BY at', `${way2} ${branchMoney} ${misses}\n  ORDER BY at`))).rows) {
     if (!h.v) await postDoc(c, h.t, h.id, { guard: false });
     else for (const t of h.t === 'expense' ? ['expense', 'expense_pay'] : [h.t]) await voidDoc(c, t, h.id, { guard: false, date: day(h.at) });
   }

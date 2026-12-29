@@ -506,3 +506,26 @@ main > .cols:has(> div > .tiles) { flex: 1; min-height: 0; }
 .cols > div:has(> .tiles) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .cols > div > .tiles { flex: 1; min-height: 0; max-height: none; grid-auto-rows: max-content; align-content: start; }
 main > .cols:has(> div > .tiles) .cart { max-height: 100%; top: 0; }
+
+/* Short hint box on hover or keyboard focus: data-tip="…" on any control (or a span around a disabled one). */
+[data-tip] { position: relative; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 240px; padding: 6px 8px; border-radius: 6px; background: #1c2230; color: #fff;
+  font-size: 12px; font-weight: 400; line-height: 1.35; text-align: left; white-space: normal; z-index: 60; pointer-events: none;
+  animation: tip-in .12s ease-out .4s both;
+}
+[data-tip=""]::after { display: none; }
+@keyframes tip-in { from { opacity: 0; } to { opacity: 1; } }
+/* Controls on the right edge open their hint leftwards, so it never runs off the screen. */
+.seg [data-tip]::after, .rule-control [data-tip]::after, .row.end [data-tip]::after, td.r [data-tip]::after { left: auto; right: 0; transform: none; }
+@media (prefers-reduced-motion: reduce) { [data-tip]::after { animation: none; } }
+
+/* Customer payment */
+.pay-summary { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 4px 0 12px; }
+.pay-summary > div { display: flex; flex-direction: column; }
+.pay-summary b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.rule-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
+.change-due { font-size: 16px; margin: 8px 0; }
+.change-due b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.take-pay { justify-content: space-between; margin: -4px 0 10px; }

@@ -23,6 +23,7 @@ import {
 } from "../../app/api";
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
+import { TakePayment } from "./TakePayment";
 import { KistiPanel, kistiProblem, newKisti, type KistiForm, type KistiRules } from "./Installments";
 
 type Line = { v: Variant; unitId: number; qty: number };
@@ -61,6 +62,7 @@ export function Sell() {
   const [split, setSplit] = useState<{ id: number; amount: string; ref: string }[]>([]);
   useEffect(() => { api<PayMethod[]>("/payment-methods").then(setPms).catch(() => {}); }, []);
   const [customer, setCustomer] = useState<Customer | null>(null);
+  const [takePay, setTakePay] = useState(false);
   // Loyalty points of the picked customer, and whether the cashier is using them on this bill.
   const [pts, setPts] = useState<{ points: number; rules: { on: boolean; value: number; min: number } } | null>(null);
   const [usePts, setUsePts] = useState(false);
@@ -516,6 +518,16 @@ export function Sell() {
             if (!c && method === "Credit") setMethod("Cash");
           }}
         />
+        {customer && till?.take_payment && !ex && (
+          <div className="row tight take-pay">
+            <span className="muted">{Number(customer.owes) > 0 ? <>Owes <b>{tk(Number(customer.owes))}</b></> : Number(customer.owes) < 0 ? <>Advance {tk(-Number(customer.owes))}</> : "Owes nothing"}</span>
+            <button onClick={() => setTakePay(true)} data-tip="The customer pays off Credit or an installment. Cash goes into this drawer">Take payment</button>
+          </div>
+        )}
+        {takePay && customer && <TakePayment c={customer} atTill onClose={(d) => {
+          setTakePay(false);
+          if (d) api<{ customer: Customer }>(`/customers/${customer.id}/statement`).then((s) => setCustomer({ ...customer, owes: s.customer.owes })).catch(() => {});
+        }} />}
         <div className="spread">
           <h2>Current bill</h2>
           <div className="row tight">

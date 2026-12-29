@@ -1,0 +1,129 @@
+// Setup → Features: optional parts of the system, each switched on or off for the shop, optionally per branch,
+// with its own rules. Off only stops new use; nothing recorded is changed. Tables: shop_settings.features /
+// feature_rules, branches.features, feature_changes (migration 013).
+import type { Express } from 'express';
+import { z } from 'zod';
+import { pool, tx } from '../core/db.js';
+import { type Db, preparedBy } from '../inventory/stock.js';
+import { fail, id } from '../core/util.js';
+
+// built: false = shown as coming in a later update. branch: a branch may differ from the shop.
+export const FEATURES = {
+  customer_payments: { name: 'Customer payments', branch: false, built: true },
+  age_check: { name: 'Age check', branch: true, built: false },
+  customer_display: { name: 'Customer display', branch: true, built: false },
+  weighing_scale: { name: 'Weighing scale', branch: true, built: false },
+  scan_shop: { name: 'Scan as you shop', branch: true, built: false },
+} as const;
+export type Feature = keyof typeof FEATURES;
+const KEYS = Object.keys(FEATURES) as [Feature, ...Feature[]];
+
+const RULES = {
+  customer_payments: z.object({
+    at_till: z.boolean().default(true),                                  // cashiers take payments at the till
+    overpay: z.enum(['advance', 'ask', 'change']).default('advance'),    // more than owed: keep, ask, or give change
+    unique_ref: z.boolean().default(true),                               // one bKash / card number used once
+    check_mobile: z.boolean().default(false),                            // mobile payments wait to be ticked
+  }),
+} satisfies Partial<Record<Feature, z.ZodTypeAny>>;
+const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check' };
+export type PaymentRules = z.infer<typeof RULES.customer_payments>;
+
+async function state(c: Db) {
+  return (await c.query('SELECT features, feature_rules FROM shop_settings')).rows[0] as { features: Record<string, boolean>; feature_rules: Record<string, unknown> };
+}
+
+/** Whether a feature is on for a branch (its own setting, else the shop's). Unbuilt features are always off. */
+export async function featureOn(c: Db, key: Feature, branchId?: number | null) {
+  if (!FEATURES[key].built) return false;
+  const s = await state(c);
+  if (branchId && FEATURES[key].branch) {
+    const own = (await c.query('SELECT features -> $2 AS v FROM branches WHERE id = $1', [branchId, key])).rows[0]?.v;
+    if (typeof own === 'boolean') return own;
+  }
+  return Boolean(s.features[key]);
+}
+
+export async function featureRules<K extends keyof typeof RULES>(c: Db, key: K): Promise<z.infer<typeof RULES[K]>> {
+  return RULES[key].parse((await state(c)).feature_rules[key] ?? {});
+}
+
+/** The payment rules when the feature is on, else null (none of them apply). */
+export const paymentRules = async (c: Db) => (await featureOn(c, 'customer_payments')) ? featureRules(c, 'customer_payments') : null;
+
+/** Every feature as one branch sees it (the till uses this). */
+export async function featuresFor(c: Db, branchId: number | null) {
+  return Object.fromEntries(await Promise.all(KEYS.map(async (k) => [k, await featureOn(c, k, branchId)]))) as Record<Feature, boolean>;
+}
+
+// What stops, and what stays, if a feature is turned off: shown before the switch moves.
+async function impact(c: Db, key: Feature): Promise<string> {
+  if (key === 'customer_payments') {
+    const n = Number((await c.query('SELECT count(*) AS n FROM customer_receipts WHERE till_id IS NOT NULL AND voided_at IS NULL')).rows[0].n);
+    const p = Number((await c.query(`SELECT (SELECT count(*) FROM customer_receipts WHERE check_status = 'pending' AND voided_at IS NULL)
+      + (SELECT count(*) FROM sale_payments WHERE check_status = 'pending') AS n`)).rows[0].n);
+    return `Cashiers stop taking payments at the till and the payment rules stop. ${n} payment${n === 1 ? '' : 's'} already taken stay as they are`
+      + `${p ? `, and ${p} waiting to be checked stay in the list` : ''}. Customers can still pay in Sales → Customers.`;
+  }
+  return 'Nothing has been recorded with it yet.';
+}
+
+const log = (c: Db, feature: string, change: string, by: string, branchId: number | null = null) =>
+  c.query('INSERT INTO feature_changes (feature, branch_id, change, changed_by) VALUES ($1, $2, $3, $4)', [feature, branchId, change.slice(0, 200), by]);
+
+export function registerFeatures(app: Express) {
+  app.get('/api/features', async (_req, res) => {
+    const s = await state(pool);
+    res.json({
+      features: KEYS.map((k) => ({ key: k, ...FEATURES[k], on: FEATURES[k].built && Boolean(s.features[k]) })),
+      rules: Object.fromEntries(Object.entries(RULES).map(([k, r]) => [k, r.parse(s.feature_rules[k] ?? {})])),
+      branches: (await pool.query('SELECT id, name, features FROM branches WHERE is_active ORDER BY id')).rows,
+      changes: (await pool.query(`SELECT f.*, b.name AS branch FROM feature_changes f LEFT JOIN branches b ON b.id = f.branch_id ORDER BY f.id DESC LIMIT 30`)).rows,
+    });
+  });
+
+  app.get('/api/features/:key/impact', async (req, res) => {
+    res.json({ text: await impact(pool, z.enum(KEYS).parse(req.params.key)) });
+  });
+
+  // Shop-wide on/off.
+  app.post('/api/features', async (req, res) => {
+    const b = z.object({ key: z.enum(KEYS), on: z.boolean() }).parse(req.body);
+    if (!FEATURES[b.key].built) fail(409, `${FEATURES[b.key].name} comes in a later update`);
+    await tx(async (c) => {
+      const was = Boolean((await state(c)).features[b.key]);
+      if (was === b.on) return;
+      await c.query(`UPDATE shop_settings SET features = features || jsonb_build_object($1::text, $2::boolean)`, [b.key, b.on]);
+      await log(c, b.key, `Turned ${b.on ? 'on' : 'off'}`, preparedBy(req));
+    });
+    res.status(204).end();
+  });
+
+  // One branch: follow the shop (null), or on / off there only.
+  app.post('/api/features/branch', async (req, res) => {
+    const b = z.object({ key: z.enum(KEYS), branch_id: id, on: z.boolean().nullable() }).parse(req.body);
+    if (!FEATURES[b.key].built) fail(409, `${FEATURES[b.key].name} comes in a later update`);
+    if (!FEATURES[b.key].branch) fail(400, `${FEATURES[b.key].name} is the same in every branch`);
+    await tx(async (c) => {
+      const r = await c.query(`UPDATE branches SET features = CASE WHEN $3::boolean IS NULL THEN features - $2::text ELSE features || jsonb_build_object($2::text, $3::boolean) END
+        WHERE id = $1 RETURNING name`, [b.branch_id, b.key, b.on]);
+      if (!r.rowCount) fail(404, 'Branch not found');
+      await log(c, b.key, b.on === null ? 'Same as shop' : `Turned ${b.on ? 'on' : 'off'} for this branch`, preparedBy(req), b.branch_id);
+    });
+    res.status(204).end();
+  });
+
+  app.post('/api/features/rules', async (req, res) => {
+    const key = z.enum(Object.keys(RULES) as [keyof typeof RULES]).parse(req.body?.key);
+    const rules = RULES[key].parse(req.body?.rules ?? {});
+    await tx(async (c) => {
+      const was = RULES[key].parse((await state(c)).feature_rules[key] ?? {}) as Record<string, unknown>;
+      const changed = Object.keys(rules).filter((k) => (rules as Record<string, unknown>)[k] !== was[k]);
+      if (!changed.length) return;
+      await c.query(`UPDATE shop_settings SET feature_rules = feature_rules || jsonb_build_object($1::text, $2::jsonb)`, [key, JSON.stringify(rules)]);
+      const say = (v: unknown) => v === true ? 'on' : v === false ? 'off' : String(v);
+      await log(c, key, changed.map((k) => `${LABEL[k] ?? k}: ${say((rules as Record<string, unknown>)[k])}`).join(', '), preparedBy(req));
+    });
+    res.json(rules);
+  });
+}

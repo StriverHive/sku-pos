@@ -6,7 +6,7 @@ import { Cheques, Reconcile } from './Reconcile';
 import { api, ApiError, day, today, tk, type Account, type Customer, type Settings, type Variant, cur } from '../../app/api';
 
 const FLOW: Record<string, string> = {
-  sale: 'Cash sales', return: 'Cash refunds', customer_receipt: 'Customer credit payments', expense: 'Expenses paid', expense_pay: 'Expenses paid',
+  sale: 'Cash sales', return: 'Cash refunds', customer_receipt: 'Customer credit payments', payment_miss: 'Payments not received', expense: 'Expenses paid', expense_pay: 'Expenses paid',
   transfer: 'Moved to / from safe or bank', supplier_payment: 'Paid to suppliers', supplier_refund: 'Refunds from suppliers', owner: "Owner's money", opening: 'Opening balance',
 };
 const n = (s: string) => Number(s) || 0;
@@ -126,7 +126,7 @@ function AddAccount({ onClose, expense }: { onClose: (done: boolean) => void; ex
 }
 
 const DOCNAME: Record<string, string> = { ...FLOW, sale: 'Sale', return: 'Customer return', receipt: 'Goods received', supplier_bill: 'Supplier bill', supplier_return: 'Return to supplier',
-  adjustment: 'Stock adjustment', expense: 'Expense', expense_pay: 'Expense paid', drawer_open: 'Drawer opened', drawer_close: 'Drawer closed', transfer: 'Transfer', customer_receipt: 'Customer payment' };
+  adjustment: 'Stock adjustment', expense: 'Expense', expense_pay: 'Expense paid', drawer_open: 'Drawer opened', drawer_close: 'Drawer closed', transfer: 'Transfer', customer_receipt: 'Customer payment', payment_miss: 'Payment not received' };
 
 function AccountStatement({ id }: { id: number }) {
   const [from, setFrom] = useState(today().slice(0, 8) + '01');

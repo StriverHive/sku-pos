@@ -19,7 +19,7 @@ export function Segmented<T extends string | number | boolean>({ value, options,
     <div className="seg" role="radiogroup" aria-label={label}>
       {options.map(([v, l]) => (
         <button type="button" key={String(v)} role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} disabled={off?.includes(v)}
-          title={off?.includes(v) ? 'Comes in a later update' : tips?.[String(v)]} onClick={() => onChange(v)}>{l}</button>
+          data-tip={off?.includes(v) ? 'Comes in a later update' : tips?.[String(v)]} onClick={() => onChange(v)}>{l}</button>
       ))}
     </div>
   );
@@ -294,4 +294,5 @@ const GUARD_ACTIONS = [
   ['credit_over', 'Credit over the limit', 'Only when the credit rule is Warn'],
   ['expired', 'Sell expired goods', 'Only when the expired rule is Warn'],
   ['refund', 'Return or refund', 'Money paid back to a customer. An even exchange is always free'],
+  ['void_payment', 'Cancel a customer payment', 'A Credit or installment payment taken by mistake'],
 ] as const;
