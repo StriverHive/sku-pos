@@ -8,7 +8,8 @@ import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 import { cents, fail, id, money } from '../core/util.js';
 import { accountId, balance, customerBalance, moneyAccount } from './engine.js';
 import { currentTill, mustTill } from '../core/till.js';
-import { holdsAtDayEnd } from '../sales/holds.js';
+import { branchUnpaid, holdsAtDayEnd, tillHolds } from '../sales/holds.js';
+import { unpaidRules } from '../settings/features.js';
 import { pinIfSet } from '../settings/foundation.js';
 import { postDoc, voidDoc } from './postings.js';
 import { registerReconcile } from './reconcile.js';
@@ -78,7 +79,8 @@ async function drawerState(c: Db) {
     WHERE l.account_id = $1 AND e.id > (SELECT max(id) FROM journal_entries WHERE doc_type = 'drawer_open' AND doc_id = $2) GROUP BY e.doc_type ORDER BY 2 DESC`,
     [drawer, open.id])).rows : [];
   const settings = (await c.query('SELECT drawer_required, cash_short_flag, drawer_float, cash_notes, currency_symbol FROM shop_settings')).rows[0];
-  return { till: { id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, cash_code: t.cash_code }, open, last: s, expected: expected / 100, flows, stale: open ? shopToday(new Date(open.opened_at)) !== shopToday() : false, ...settings };
+  const unpaid = open && (await unpaidRules(c)) ? await tillHolds(c, t.id) : [];
+  return { unpaid, unpaid_rule: (await unpaidRules(c))?.on_close ?? null, till: { id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, cash_code: t.cash_code }, open, last: s, expected: expected / 100, flows, stale: open ? shopToday(new Date(open.opened_at)) !== shopToday() : false, ...settings };
 }
 
 export function registerAccounting(app: Express) {
@@ -342,12 +344,24 @@ export function registerAccounting(app: Express) {
   app.post('/api/drawer/close', async (req, res) => {
     const b = z.object({
       notes: z.record(z.string().regex(/^\d+(\.\d{1,2})?$/), z.coerce.number().int().min(0)).default({}),
-      counted: money.optional(), left_float: money, reason: text(200),
+      counted: money.optional(), left_float: money, reason: text(200), unpaid_ok: z.boolean().default(false),
     }).parse(req.body);
     const by = preparedBy(req);
     const out = await tx(async (c) => {
       const t = await mustTill(c);
       const s = (await c.query('SELECT * FROM drawer_sessions WHERE closed_at IS NULL AND till_id = $1 FOR UPDATE', [t.id])).rows[0] ?? fail(409, 'The drawer is not open');
+      // Setup → Features → Unpaid bill control: this counter's held bills are charged or cancelled first (Block),
+      // or the cashier confirms and it is recorded (Warn).
+      const ur = await unpaidRules(c);
+      const waiting = ur ? await tillHolds(c, t.id) : [];
+      if (waiting.length) {
+        const value = waiting.reduce((x, h) => x + cents(Number(h.total)), 0);
+        const what = `${waiting.length} unpaid bill${waiting.length > 1 ? 's' : ''} (${tk(value)})`;
+        if (ur!.on_close === 'block') fail(409, `This counter has ${what}. Charge or cancel them before closing`, { unpaid: true, block: true });
+        if (!b.unpaid_ok) fail(409, `This counter has ${what}. Close anyway?`, { unpaid: true });
+        await c.query(`INSERT INTO approvals (action, value, requested_by, approved_by, reason, status, till_id, branch_id, detail)
+          VALUES ('close_unpaid', $1 / 100.0, $2, '', '', 'recorded', $3, $4, $5)`, [value, by, t.id, t.branch_id, waiting.map((h) => h.hold_no).join(', ').slice(0, 200)]);
+      }
       const fromNotes = Object.entries(b.notes).reduce((t, [note, n]) => t + Math.round(Number(note) * 100) * n, 0);
       const counted = b.counted !== undefined ? cents(b.counted) : fromNotes;
       if (b.counted !== undefined && Object.keys(b.notes).length && fromNotes !== counted) fail(400, 'The notes do not add up to the amount counted');
@@ -577,6 +591,7 @@ export function registerAccounting(app: Express) {
     res.json({
       customers: { owe: owing.reduce((t, d) => t + Number(d.owes), 0), count: owing.length, overdue: dues.filter((d) => d.overdue).reduce((t, d) => t + Number(d.owes), 0) },
       drawer: await drawerState(pool), month_profit: pl, unpaid_expenses: unpaid,
+      unpaid_bills: (await unpaidRules(pool)) ? await branchUnpaid(pool, (await currentTill(pool))?.branch_id ?? null) : null,
     });
   });
 }

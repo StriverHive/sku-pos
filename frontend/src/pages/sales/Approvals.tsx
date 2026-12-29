@@ -4,10 +4,11 @@ import { api, tk, today } from '../../app/api';
 
 type Row = { id: number; action: string; status: 'approved' | 'recorded' | 'denied'; value: number; doc_no: string | null; detail: string;
   reason: string; requested_by: string; created_at: string; till: string | null; branch: string | null };
+type Cashier = { cashier: string; n: number; value: number };
 type Total = { action: string; status: Row['status']; n: number; value: number };
 const ACTION: Record<string, string> = {
   remove_item: 'Item removed', clear_bill: 'Bill cleared', void_sale: 'Sale cancelled', discount: 'Big discount',
-  delete_hold: 'Held bill deleted', void_payment: 'Customer payment cancelled', credit_over: 'Credit over the limit', expired: 'Expired goods sold', refund: 'Refund',
+  delete_hold: 'Held bill deleted', close_unpaid: 'Drawer closed with unpaid bills', void_payment: 'Customer payment cancelled', credit_over: 'Credit over the limit', expired: 'Expired goods sold', refund: 'Refund',
 };
 const STATUS = { approved: 'PIN given', recorded: 'Recorded', denied: 'Wrong PIN' } as const;
 
@@ -15,9 +16,10 @@ export function ApprovalsReport() {
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
   const [only, setOnly] = useState('');
-  const [data, setData] = useState<{ rows: Row[]; totals: Total[] } | null>(null);
-  useEffect(() => { api<{ rows: Row[]; totals: Total[] }>(`/till-guard/report?from=${from}&to=${to}`).then(setData); }, [from, to]);
-  const rows = (data?.rows ?? []).filter((r) => !only || r.action === only);
+  const [data, setData] = useState<{ rows: Row[]; totals: Total[]; cashiers?: Cashier[] } | null>(null);
+  useEffect(() => { api<{ rows: Row[]; totals: Total[]; cashiers?: Cashier[] }>(`/till-guard/report?from=${from}&to=${to}`).then(setData); }, [from, to]);
+  const CANCELLED = ['clear_bill', 'delete_hold', 'close_unpaid'];
+  const rows = (data?.rows ?? []).filter((r) => !only || (only === 'cancelled' ? CANCELLED.includes(r.action) : r.action === only));
   const byAction = Object.keys(ACTION).map((a) => ({ a, t: (data?.totals ?? []).filter((t) => t.action === a) })).filter((x) => x.t.length);
   return (
     <>
@@ -26,7 +28,7 @@ export function ApprovalsReport() {
           <label className="row tight">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
           <label className="row tight">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
           <select value={only} onChange={(e) => setOnly(e.target.value)} aria-label="Action">
-            <option value="">All actions</option>{Object.entries(ACTION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <option value="">All actions</option><option value="cancelled">Cancelled bills</option>{Object.entries(ACTION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         </div></div>
       {byAction.length > 0 && (
         <div className="card">
@@ -34,6 +36,13 @@ export function ApprovalsReport() {
             <tr key={a}><td>{ACTION[a]}</td>
               <td className="r">{t.map((x) => <span key={x.status} className={x.status === 'denied' ? 'bad-text' : ''} style={{ marginLeft: 16 }}>
                 {STATUS[x.status]}: {x.n}{Number(x.value) > 0 && ` · ${tk(Number(x.value))}`}</span>)}</td></tr>))}</tbody></table>
+        </div>
+      )}
+      {(data?.cashiers ?? []).length > 0 && (
+        <div className="card">
+          <h2>Cancelled bills by cashier</h2>
+          <table className="ledger pl"><tbody>{data!.cashiers!.map((c) => (
+            <tr key={c.cashier}><td>{c.cashier || 'No name'}</td><td className="r">{c.n} bill{c.n > 1 ? 's' : ''}</td><td className="r"><b>{tk(Number(c.value))}</b></td></tr>))}</tbody></table>
         </div>
       )}
       <div className="card">

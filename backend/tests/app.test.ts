@@ -2022,3 +2022,51 @@ test('features and customer payments by method: till cash into the drawer, chang
   const chk = (await call('/accounting/check')).body;
   assert.ok(chk.ok, JSON.stringify(chk.checks.filter((x: { ok: boolean }) => !x.ok)));
 });
+
+test('unpaid bill control: drawer closing warns or blocks on this counter\'s held bills; cancelled bills always recorded with a reason', async () => {
+  const f = (await call('/features')).body;
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'unpaid_bills').on, true); // on by default, Warn mode
+  assert.equal(f.rules.unpaid_bills.on_close, 'warn');
+  const rules = (r: object) => call('/features/rules', { key: 'unpaid_bills', rules: { flag_minutes: 30, on_close: 'warn', reason_required: true, record_always: true, ...r } });
+  const v = ((await call('/variants?all=1')).body as { stock_quantity: number; is_active: boolean; units: { id: number }[] }[]).find((x) => x.is_active && x.stock_quantity > 5)!;
+  const hold = () => call('/holds', { label: 'Unpaid test', lines: [{ variant_unit_id: v.units[0].id, quantity: 1 }], total: 50 });
+  if (!(await call('/drawer')).body.open) assert.equal((await call('/drawer/open', { counted: 0 })).status, 201);
+  const h1 = await hold(); assert.equal(h1.status, 201, JSON.stringify(h1.body));
+  assert.ok((await call('/drawer')).body.unpaid.some((x: { id: number }) => x.id === h1.body.id));
+  const today = (await pool.query('SELECT current_date::text AS d')).rows[0].d;
+
+  // Cancelling needs a reason, and is recorded even with manager approval Off.
+  await call('/till-guard/rules', { level: 'off', custom: {}, discount_pct: 5, discount_tk: 200, whole_bill: true });
+  assert.equal((await call('/till-guard', { action: 'clear_bill', value: 120, detail: '2 items' })).status, 400);
+  assert.equal((await call('/till-guard', { action: 'clear_bill', value: 120, detail: '2 items', reason: 'Customer left' })).status, 204);
+  const h2 = await hold();
+  assert.equal((await call(`/holds/${h2.body.id}/delete`, {})).status, 400);
+  assert.equal((await call(`/holds/${h2.body.id}/delete`, { reason: 'Changed mind' })).status, 204);
+
+  // Block: can't close; Warn: asks, then closes and records it.
+  const drawer = (await call('/drawer')).body;
+  const close = (extra = {}) => call('/drawer/close', { counted: drawer.expected, left_float: 0, ...extra });
+  await rules({ on_close: 'block' });
+  const blocked = await close({ unpaid_ok: true });
+  assert.equal(blocked.status, 409); assert.equal(blocked.body.block, true);
+  await rules({});
+  const warn = await close();
+  assert.equal(warn.status, 409); assert.equal(warn.body.unpaid, true);
+  assert.equal((await close({ unpaid_ok: true })).status, 200);
+  const rep = (await call(`/till-guard/report?from=${today}&to=${today}`)).body;
+  for (const a of ['clear_bill', 'delete_hold', 'close_unpaid']) assert.ok(rep.rows.some((r: { action: string }) => r.action === a), a);
+  assert.ok(rep.rows.find((r: { action: string }) => r.action === 'clear_bill').reason === 'Customer left');
+  assert.ok(rep.cashiers.length > 0);
+  assert.ok((await call('/accounting/summary')).body.unpaid_bills.n >= 1);
+
+  // Off: no check at closing, no forced records; what was recorded stays.
+  assert.equal((await call('/drawer/open', { counted: 0 })).status, 201);
+  assert.equal((await call('/features', { key: 'unpaid_bills', on: false })).status, 204);
+  assert.equal((await call('/till-guard', { action: 'clear_bill', value: 10, detail: '1 item' })).status, 204); // free, no reason
+  const d2 = (await call('/drawer')).body;
+  assert.deepEqual(d2.unpaid, []);
+  assert.equal((await call('/drawer/close', { counted: d2.expected, left_float: 0 })).status, 200);
+  assert.equal((await call('/features', { key: 'unpaid_bills', on: true })).status, 204);
+  assert.equal((await call('/drawer/open', { counted: 0 })).status, 201);
+  await call(`/holds/${h1.body.id}/delete`, { reason: 'Test done' });
+});

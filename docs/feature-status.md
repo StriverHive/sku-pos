@@ -20,7 +20,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 
 | Area | Done |
 |---|---|
-| 1. Selling (till) | 80% |
+| 1. Selling (till) | 82% |
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 85% |
 | 4. Offers and pricing | 55% |
@@ -32,7 +32,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 88% |
 | 12. Hardware and payments | 25% |
-| 13. Security, users, fraud control | 40% |
+| 13. Security, users, fraud control | 45% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
@@ -60,6 +60,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Split payment (up to 4 parts, change only from cash) | ✅ | |
 | Payment methods you manage (bKash, Nagad, each card machine, bank transfer) with reference no. | ✅ | Setup → Payment methods |
 | Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
+| Unpaid bill control: long-waiting held bills flagged, drawer closing warns or blocks, every cancelled bill recorded with a reason, dashboard tile | ✅ | Setup → Features, on in Warn mode |
 | Take a customer's Credit or installment payment at the till (cash into the drawer, split, receipt) | ✅ | Setup → Features → Customer payments |
 | Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next; switch ready in Setup → Features |
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |
@@ -269,7 +270,8 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 1. ~~Supervisor PIN at the till~~ ✅
 2. ~~Split payment~~ ✅
 2b. ~~Setup → Features and customer payments by method~~ ✅ (stages 0 and 1)
-2c. Unpaid bills at drawer closing, age check, customer display, weighing scale, scan as you shop (stages 2–8)
+2c. ~~Unpaid bills at drawer closing~~ ✅ (stage 2)
+2d. Age check, customer display, weighing scale, scan as you shop (stages 2–8)
 3. Size and colour grid
 4. IMEI and serial numbers
 5. Weighing scale and scale barcodes

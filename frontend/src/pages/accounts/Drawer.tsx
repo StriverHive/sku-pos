@@ -4,13 +4,17 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, cur, day, iso, tillId, tk, today } from '../../app/api';
 import { TransferModal } from './Money';
 import { askClearHolds } from '../sales/Holds';
+import { ask, askText, withPin } from '../../components/Dialog';
 
 type Session = { id: number; cls_no: string; opened_at: string; opened_by: string; open_expected: number; open_counted: number; open_reason: string;
   expected: number | null; counted: number | null; left_float: number | null; to_safe: number | null; reason: string; closed_by: string | null; closed_at: string | null;
   difference?: number; notes?: Record<string, number> | null; till?: string; holds_waiting?: number };
 type Counter = { id: number; name: string; code: string; branch: string; opened_at: string | null; opened_by: string | null; expected: number };
 export type DrawerState = { till: { id: number; name: string; code: string; cash_code: string }; open: Session | null; last: Session | null; expected: number; flows: { doc_type: string; amount: number; n: number }[]; stale: boolean;
-  drawer_required: boolean; cash_short_flag: number; drawer_float: number; cash_notes: string; currency_symbol: string };
+  drawer_required: boolean; cash_short_flag: number; drawer_float: number; cash_notes: string; currency_symbol: string;
+  unpaid?: Unpaid[]; unpaid_rule?: 'warn' | 'block' | null };
+// This counter's held bills still waiting (Setup → Features → Unpaid bill control).
+type Unpaid = { id: number; hold_no: string; label: string; items: number; total: number; held_at: string; held_by: string };
 
 const FLOW: Record<string, string> = {
   sale: 'Cash sales', return: 'Cash refunds', customer_receipt: 'Customers paying what they owe', expense: 'Expenses paid', expense_pay: 'Expenses paid',
@@ -214,6 +218,7 @@ function CloseDrawerDialog({ d, onClose }: { d: DrawerState; onClose: (s: Sessio
   const [left, setLeft] = useState(String(Number(d.drawer_float)));
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [unpaid, setUnpaid] = useState<Unpaid[]>(d.unpaid ?? []);
   const fromNotes = NOTES.reduce((t, x) => t + Math.round(x * 100) * n(notes[String(x)]), 0) / 100;
   const counted = byNotes ? fromNotes : n(total);
   const entered = byNotes ? Object.values(notes).some((v) => v !== '') : total !== '';
@@ -222,17 +227,37 @@ function CloseDrawerDialog({ d, onClose }: { d: DrawerState; onClose: (s: Sessio
   const close = async () => {
     setBusy(true); setErr('');
     try {
-      const s = await api<Session>('/drawer/close', {
-        counted, left_float: keep, reason: reason.trim(),
+      const send = (unpaid_ok = false) => api<Session>('/drawer/close', {
+        counted, left_float: keep, reason: reason.trim(), unpaid_ok,
         notes: byNotes ? Object.fromEntries(NOTES.filter((x) => n(notes[String(x)])).map((x) => [String(x), n(notes[String(x)])])) : {},
       });
-      onClose(s);
+      try { onClose(await send()); } catch (e) {
+        const x = e as ApiError & { data?: { unpaid?: boolean; block?: boolean } };
+        if (!x.data?.unpaid || x.data.block || !(await ask(`${x.message} It is kept in Approvals at the till.`, { ok: 'Close anyway' }))) throw e;
+        onClose(await send(true));
+      }
     } catch (e) { setErr((e as ApiError).message); setBusy(false); }
   };
   return (
     <div className="backdrop" onClick={() => onClose(null)}>
       <div className="modal" style={{ maxWidth: 520 }} role="dialog" aria-modal="true" aria-labelledby="cd-title" onClick={(e) => e.stopPropagation()}>
         <div className="spread"><h2 id="cd-title">Close the drawer</h2><span className="muted">Step {step} of 2</span></div>
+        {unpaid.length > 0 && <div className="unpaid-box" role="region" aria-label="Unpaid bills">
+          <div className="spread"><b>{unpaid.length} unpaid bill{unpaid.length > 1 ? 's' : ''} at this counter</b>
+            <span className="muted">{d.unpaid_rule === 'block' ? 'Charge or cancel them first' : 'Charge or cancel them, or close anyway'}</span></div>
+          {unpaid.map((h) => (
+            <div key={h.id} className="spread unpaid-row">
+              <span><span className="mono">{h.hold_no}</span>{h.label && ` · ${h.label}`}<div className="muted">{h.items} item{h.items > 1 ? 's' : ''} · held {new Date(h.held_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}{h.held_by && ` by ${h.held_by}`}</div></span>
+              <span className="row tight"><b>{tk(Number(h.total))}</b>
+                <button type="button" className="link" data-tip="Go to the till; recall it from Held bills" onClick={() => { location.hash = 'pos'; }}>Charge</button>
+                <button type="button" className="link danger" data-tip="Recorded with your name and the reason" onClick={async () => {
+                  const why = await askText(`Cancel held bill ${h.hold_no}? Reason`, '', { ok: 'Cancel bill', placeholder: 'e.g. Customer left' });
+                  if (why === null) return;
+                  try { if (await withPin((approval) => api(`/holds/${h.id}/delete`, { reason: why, approval }))) setUnpaid(unpaid.filter((u) => u.id !== h.id)); }
+                  catch (e) { setErr((e as Error).message); }
+                }}>Cancel</button></span>
+            </div>))}
+        </div>}
         {step === 1 ? (
           <form onSubmit={(e) => { e.preventDefault(); if (entered && (diff >= 0 || reason.trim())) setStep(2); }}>
             <p className="muted">Count all the cash in the drawer. Should be: <b>{tk(d.expected)}</b></p>

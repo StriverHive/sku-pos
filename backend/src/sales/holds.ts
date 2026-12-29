@@ -8,7 +8,7 @@ import { fail, id, money } from '../core/util.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
 import { mustTill, type Till } from '../core/till.js';
-import { featuresFor, paymentRules } from '../settings/features.js';
+import { featuresFor, paymentRules, unpaidRules } from '../settings/features.js';
 import { nextNo, preparedBy, type Db } from '../inventory/stock.js';
 
 const RULES = 'hold_enabled, hold_limit, hold_hours, hold_recall, hold_slip, hold_on_close';
@@ -32,7 +32,8 @@ export function registerHolds(app: Express) {
     const r = (await pool.query(`SELECT COALESCE(b.vat_percent, s.vat_percent)::float AS vat_percent, ${RULES} FROM shop_settings s, branches b WHERE b.id = $1`, [t.branch_id])).rows[0];
     const pay = await paymentRules(pool);
     res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r, guard: await guardRules(pool),
-      features: await featuresFor(pool, t.branch_id), take_payment: Boolean(pay?.at_till), overpay: pay?.overpay ?? 'advance' });
+      features: await featuresFor(pool, t.branch_id), take_payment: Boolean(pay?.at_till), overpay: pay?.overpay ?? 'advance',
+      unpaid: await unpaidRules(pool) });
   });
 
   app.get('/api/holds', async (req, res) => {
@@ -96,7 +97,7 @@ export function registerHolds(app: Express) {
         WHERE h.id = $5 AND ${OPEN} AND ${MINE} RETURNING h.hold_no, h.total`, [t.branch_id, t.id, preparedBy(req), b.reason, hid])).rows[0];
       if (!r) fail(409, 'That held bill is no longer waiting');
       await tillGuard(c, { action: 'delete_hold', value: Number(r.total), by: preparedBy(req), doc: { type: 'hold', id: hid, no: r.hold_no },
-        detail: b.reason, approval: b.approval });
+        detail: b.reason, reason: b.reason, approval: b.approval });
     });
     res.status(204).end();
   });
@@ -131,3 +132,13 @@ export async function holdsAtDayEnd(c: Db, branchId: number, by: string) {
   if (r.rule === 'delete') { await clearHolds(c, branchId, by); return 0; }
   return r.holds as number;
 }
+
+/** This counter's own held bills still waiting (checked when its drawer closes). */
+export const tillHolds = async (c: Db, tillId: number) => (await c.query(`SELECT h.id, h.hold_no, h.label, h.items, h.total, h.held_at, h.held_by
+  FROM held_bills h CROSS JOIN shop_settings s WHERE h.till_id = $1 AND ${OPEN} ORDER BY h.held_at`, [tillId])).rows;
+
+/** Open held bills of a branch, all counters (the dashboard tile). */
+export const branchUnpaid = async (c: Db, branchId: number | null) => (await c.query(`SELECT count(*)::int AS n, COALESCE(sum(h.total), 0)::float AS value,
+  count(*) FILTER (WHERE h.held_at < now() - make_interval(mins => $2))::int AS old
+  FROM held_bills h CROSS JOIN shop_settings s WHERE ($1::int IS NULL OR h.branch_id = $1) AND ${OPEN}`,
+  [branchId, (await unpaidRules(c))?.flag_minutes ?? 30])).rows[0] as { n: number; value: number; old: number };

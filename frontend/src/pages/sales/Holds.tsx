@@ -7,9 +7,12 @@ export type Hold = { id: number; hold_no: string; label: string; till: string; t
   lines: { variant_unit_id: number; quantity: number }[]; discount: number; promo_code: string; items: number; total: number; held_by: string; held_at: string };
 type GuardMode = 'free' | 'record' | 'pin';
 export type GuardRules = { level: 'off' | 'light' | 'full' | 'custom'; modes: Record<string, GuardMode>; custom: Record<string, GuardMode>;
-  discount_pct: number; discount_tk: number; whole_bill: boolean; refund_tk: number | null };
+  discount_pct: number; discount_tk: number; whole_bill: boolean; refund_tk: number | null; reason_required?: boolean };
 export type TillInfo = { id: number; name: string; code: string; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules;
-  features?: Record<string, boolean>; take_payment?: boolean; overpay?: 'advance' | 'ask' | 'change' };
+  features?: Record<string, boolean>; take_payment?: boolean; overpay?: 'advance' | 'ask' | 'change';
+  unpaid?: { flag_minutes: number; on_close: 'warn' | 'block'; reason_required: boolean; record_always: boolean } | null };
+/** Minutes a held bill has been waiting. */
+export const waited = (h: { held_at: string }) => (Date.now() - new Date(h.held_at).getTime()) / 60000;
 
 const time = (s: string) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const ago = (s: string) => { const m = Math.round((Date.now() - new Date(s).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
@@ -62,14 +65,14 @@ export function HoldSlip({ h, onClose }: { h: Hold; onClose: () => void }) {
 }
 
 // "Held (n)": bills waiting in this branch. Recall one into the till, or delete it.
-export function HeldList({ onRecall, onClose }: { onRecall: (h: Hold) => void; onClose: () => void }) {
+export function HeldList({ onRecall, onClose, flagMin }: { onRecall: (h: Hold) => void; onClose: () => void; flagMin?: number }) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<Hold[] | null>(null);
   const [err, setErr] = useState('');
   const load = () => api<Hold[]>(`/holds?q=${encodeURIComponent(q)}`).then(setRows).catch((e) => setErr((e as Error).message));
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q]);
   const del = async (h: Hold) => {
-    const why = await askText(`Delete held bill ${h.hold_no}${h.label ? ` (${h.label})` : ''}? It is kept in the record.`, '', { ok: 'Delete', placeholder: 'Why (optional), e.g. customer left' });
+    const why = await askText(`Delete held bill ${h.hold_no}${h.label ? ` (${h.label})` : ''}? It is kept in the record.`, '', { ok: 'Delete', placeholder: 'Why, e.g. customer left' });
     if (why === null) return;
     try { if (await withPin((approval) => api(`/holds/${h.id}/delete`, { reason: why, approval })) === null) return; load(); } catch (e) { setErr((e as ApiError).message); }
   };
@@ -84,12 +87,12 @@ export function HeldList({ onRecall, onClose }: { onRecall: (h: Hold) => void; o
           <table className="ledger pl">
             <thead><tr><th>Bill</th><th>Customer</th><th className="r">Items</th><th className="r">Total</th><th>Held</th><th /></tr></thead>
             <tbody>{rows.map((h) => (
-              <tr key={h.id}>
+              <tr key={h.id} className={flagMin && waited(h) > flagMin ? 'held-old' : ''}>
                 <td>{h.label || <span className="muted">No name</span>}<div className="mono muted">{h.hold_no}</div></td>
                 <td>{h.customer_name ?? <span className="muted">Walk-in</span>}{h.customer_phone && <div className="muted">{h.customer_phone}</div>}</td>
                 <td className="r">{h.items}</td>
                 <td className="r">{tk(Number(h.total))}</td>
-                <td>{ago(h.held_at)}<div className="muted">{h.till}{h.held_by && ` · ${h.held_by}`}</div></td>
+                <td>{flagMin && waited(h) > flagMin ? <span className="badge low" data-tip={`Waiting over ${flagMin} min`}>{ago(h.held_at)}</span> : ago(h.held_at)}<div className="muted">{h.till}{h.held_by && ` · ${h.held_by}`}</div></td>
                 <td className="r"><div className="row tight"><button className="link" onClick={() => del(h)}>Delete</button><button className="primary" onClick={() => onRecall(h)}>Recall</button></div></td>
               </tr>))}</tbody>
           </table>

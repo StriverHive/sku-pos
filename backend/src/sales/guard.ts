@@ -8,6 +8,7 @@ import { currentTill, mustTill } from '../core/till.js';
 import { type Db, preparedBy } from '../inventory/stock.js';
 import { checkPin } from '../settings/foundation.js';
 import { cents, fail, fmtMoney } from '../core/util.js';
+import { unpaidRules } from '../settings/features.js';
 
 export const ACTIONS = ['remove_item', 'clear_bill', 'void_sale', 'discount', 'delete_hold', 'credit_over', 'expired', 'refund', 'void_payment'] as const;
 export type Action = typeof ACTIONS[number];
@@ -27,10 +28,13 @@ export const approval = z.object({ pin: z.string().max(8), reason: z.string().tr
 /** The mode of every action, and the discount limits, as the till needs them. */
 export async function guardRules(c: Db) {
   const s = (await c.query('SELECT till_guard, till_guard_custom, till_discount_pct, till_discount_tk, till_guard_whole_bill, till_refund_tk FROM shop_settings')).rows[0];
-  const modes = s.till_guard === 'custom' ? Object.fromEntries(ACTIONS.map((a) => [a, s.till_guard_custom[a] ?? 'free'])) as Record<Action, Mode> : LEVELS[s.till_guard as 'off'];
+  const modes = { ...(s.till_guard === 'custom' ? Object.fromEntries(ACTIONS.map((a) => [a, s.till_guard_custom[a] ?? 'free'])) as Record<Action, Mode> : LEVELS[s.till_guard as 'off']) };
+  // Setup → Features → Unpaid bill control: a cleared or deleted bill is always kept in the report.
+  const unpaid = await unpaidRules(c);
+  if (unpaid?.record_always) for (const a of ['clear_bill', 'delete_hold'] as const) if (modes[a] === 'free') modes[a] = 'record';
   return { level: s.till_guard as string, modes, custom: s.till_guard_custom as Partial<Record<Action, Mode>>,
     discount_pct: Number(s.till_discount_pct), discount_tk: Number(s.till_discount_tk), whole_bill: s.till_guard_whole_bill as boolean,
-    refund_tk: s.till_refund_tk === null ? null : Number(s.till_refund_tk) };
+    refund_tk: s.till_refund_tk === null ? null : Number(s.till_refund_tk), reason_required: Boolean(unpaid?.reason_required) };
 }
 
 /** A manual discount is big when it is over the % of the bill or over the amount, whichever comes first. */
@@ -42,14 +46,17 @@ export const bigDiscount = (r: { discount_pct: number; discount_tk: number }, di
  * 409 { approval: true } so the till asks the manager and sends it again; a wrong PIN is kept as denied.
  */
 export async function tillGuard(c: Db, o: { action: Action; value: number; by: string; detail?: string;
-  doc?: { type: string; id: number; no: string }; approval?: z.infer<typeof approval>; atMost?: Mode }) {
-  let mode = (await guardRules(c)).modes[o.action];
+  doc?: { type: string; id: number; no: string }; approval?: z.infer<typeof approval>; atMost?: Mode; reason?: string }) {
+  const rules = await guardRules(c);
+  let mode = rules.modes[o.action];
+  if (rules.reason_required && (o.action === 'clear_bill' || o.action === 'delete_hold') && !o.reason?.trim() && !o.approval?.reason?.trim())
+    fail(400, 'Write why this bill is cancelled', { reason: true });
   if (o.atMost === 'record' && mode === 'pin') mode = 'record'; // e.g. a small refund: kept in the report, no PIN
   if (mode === 'free') return;
   const t = await currentTill(c);
   const log = (db: Db, status: string) => db.query(`INSERT INTO approvals (action, doc_type, doc_id, doc_no, value, requested_by, approved_by, reason, status, till_id, branch_id, detail)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, [o.action, o.doc?.type ?? null, o.doc?.id ?? null, o.doc?.no ?? null, o.value, o.by,
-    status === 'approved' ? 'Manager' : '', o.approval?.reason ?? '', status, t?.id ?? null, t?.branch_id ?? null, (o.detail ?? '').slice(0, 200)]);
+    status === 'approved' ? 'Manager' : '', o.approval?.reason || o.reason || '', status, t?.id ?? null, t?.branch_id ?? null, (o.detail ?? '').slice(0, 200)]);
   if (mode === 'pin') {
     if (!o.approval?.pin) fail(409, `${WHAT[o.action]}${o.value ? ` (${fmtMoney(o.value)})` : ''} needs the manager's PIN`, { approval: true, action: o.action });
     try { await checkPin(c, o.approval!.pin); } catch (e) {
@@ -64,7 +71,8 @@ export async function tillGuard(c: Db, o: { action: Action; value: number; by: s
 export function registerGuard(app: Express) {
   // Actions that happen on the till screen only (removing an item, clearing the bill): checked and recorded here.
   app.post('/api/till-guard', async (req, res) => {
-    const b = z.object({ action: z.enum(['remove_item', 'clear_bill']), value: z.coerce.number().min(0).max(1e9), detail: z.string().trim().max(200).default(''), approval })
+    const b = z.object({ action: z.enum(['remove_item', 'clear_bill']), value: z.coerce.number().min(0).max(1e9), detail: z.string().trim().max(200).default(''),
+      reason: z.string().trim().max(200).default(''), approval })
       .parse(req.body);
     await mustTill(pool);
     await tx((c) => tillGuard(c, { ...b, by: preparedBy(req) }));
@@ -97,6 +105,9 @@ export function registerGuard(app: Express) {
       WHERE a.till_id IS NOT NULL AND branch_day(a.created_at, a.branch_id) BETWEEN $1 AND $2 ORDER BY a.id DESC LIMIT 500`, [q.from, q.to])).rows;
     const totals = (await pool.query(`SELECT action, status, count(*)::int AS n, sum(value) AS value FROM approvals
       WHERE till_id IS NOT NULL AND branch_day(created_at, branch_id) BETWEEN $1 AND $2 GROUP BY 1, 2 ORDER BY 1, 2`, [q.from, q.to])).rows;
-    res.json({ rows, totals });
+    const cashiers = (await pool.query(`SELECT requested_by AS cashier, count(*)::int AS n, sum(value) AS value FROM approvals
+      WHERE till_id IS NOT NULL AND action IN ('clear_bill', 'delete_hold', 'close_unpaid') AND branch_day(created_at, branch_id) BETWEEN $1 AND $2
+      GROUP BY 1 ORDER BY 3 DESC`, [q.from, q.to])).rows;
+    res.json({ rows, totals, cashiers });
   });
 }

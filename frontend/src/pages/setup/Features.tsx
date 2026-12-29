@@ -7,12 +7,15 @@ import { Row, Section, Segmented } from './Rules';
 
 type Feature = { key: string; name: string; branch: boolean; built: boolean; on: boolean };
 type PayRules = { at_till: boolean; overpay: 'advance' | 'ask' | 'change'; unique_ref: boolean; check_mobile: boolean };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_required: boolean; record_always: boolean };
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
   customer_payments: { about: 'Customers pay off Credit and installments by cash, bKash or card, at the till or in the back office.',
     on: 'Cashiers take payments at the till by any payment method', off: 'The till stops taking payments; Sales → Customers still can' },
+  unpaid_bills: { about: 'Catches bills that were started but never paid: long-waiting held bills, bills cleared at the till, and drawers closed with bills still open.',
+    on: 'Flags, checks at closing and records cancelled bills', off: 'No flags or checks; cancelled bills recorded only when approval asks' },
   age_check: { about: 'Asks the cashier to confirm the customer is old enough for marked items such as cigarettes.', on: 'Asks at the till for marked items', off: 'Never asks' },
   customer_display: { about: 'A second screen facing the customer shows the items, the total and the change.', on: 'Counters can open the customer screen', off: 'No customer screen' },
   weighing_scale: { about: 'Sell loose rice, vegetables and fish by weight with labels printed by a scale.', on: 'Scale labels scan at the till', off: 'Labels are not read' },
@@ -40,6 +43,8 @@ export function Features() {
   const branch = (f: Feature, id: number, v: 'shop' | 'on' | 'off') =>
     run(() => api('/features/branch', { key: f.key, branch_id: id, on: v === 'shop' ? null : v === 'on' }));
   const pr = d.rules.customer_payments;
+  const ur = d.rules.unpaid_bills;
+  const setUnpaid = (p: Partial<UnpaidRules>) => run(() => api('/features/rules', { key: 'unpaid_bills', rules: { ...ur, ...p } }));
   const setPay = (p: Partial<PayRules>) => run(() => api('/features/rules', { key: 'customer_payments', rules: { ...pr, ...p } }));
 
   return (
@@ -80,6 +85,26 @@ export function Features() {
             <Row label="Mobile payments to check" hint="bKash and Nagad payments wait in Sales → Payments to check until ticked">
               <Segmented label="Mobile payments to check" value={pr.check_mobile} options={ONOFF} onChange={(v) => setPay({ check_mobile: v })}
                 tips={{ true: 'Tick each one against your merchant app', false: 'Trusted as entered' }} />
+            </Row>
+          </>}
+          {f.key === 'unpaid_bills' && f.on && <>
+            <Row label="Flag held bills after" hint="An amber mark on bills waiting longer" rec="30 minutes">
+              <Segmented label="Flag held bills after" value={ur.flag_minutes} onChange={(v) => setUnpaid({ flag_minutes: v })}
+                options={[[15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours']]}
+                tips={{ 15: 'Busy counters', 30: 'Most shops', 60: 'Customers often come back', 120: 'Bills wait long, e.g. tailoring' }} />
+            </Row>
+            <Row label="At drawer closing" hint="This counter's held bills still waiting" rec="Warn">
+              <Segmented label="At drawer closing" value={ur.on_close} onChange={(v) => setUnpaid({ on_close: v })}
+                options={[['warn', 'Warn'], ['block', 'Block']]}
+                tips={{ warn: 'Can close after confirming; it is recorded', block: 'Must charge or cancel them first' }} />
+            </Row>
+            <Row label="Reason needed to cancel" hint="The cashier types why a bill is cleared or deleted" rec="On">
+              <Segmented label="Reason needed to cancel" value={ur.reason_required} options={ONOFF} onChange={(v) => setUnpaid({ reason_required: v })}
+                tips={{ true: 'Asked every time', false: 'Not asked' }} />
+            </Row>
+            <Row label="Record cancelled bills" hint="Kept in Sales → Approvals at the till, even when approval is Off" rec="On">
+              <Segmented label="Record cancelled bills" value={ur.record_always} options={ONOFF} onChange={(v) => setUnpaid({ record_always: v })}
+                tips={{ true: 'Every cleared or deleted bill is kept', false: 'Only when manager approval asks' }} />
             </Row>
           </>}
         </Section>

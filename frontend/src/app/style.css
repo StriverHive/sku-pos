@@ -529,3 +529,10 @@ main > .cols:has(> div > .tiles) .cart { max-height: 100%; top: 0; }
 .change-due { font-size: 16px; margin: 8px 0; }
 .change-due b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .take-pay { justify-content: space-between; margin: -4px 0 10px; }
+
+/* Unpaid bill control */
+.held-flag { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.unpaid-box { border: 1px solid #fedf89; background: #fffaeb; border-radius: 10px; padding: 10px 12px; margin: 8px 0 12px; }
+.unpaid-row { padding: 8px 0; border-top: 1px solid #fde9b3; gap: 12px; }
+.unpaid-box .spread:first-child { flex-wrap: wrap; gap: 4px 12px; }
+.link.danger { color: var(--bad); }

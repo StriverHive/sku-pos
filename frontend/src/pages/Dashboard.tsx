@@ -7,6 +7,7 @@ type Data = { days: Day[]; low: Variant[]; top: { name: string; sku: string; sol
   expiry: { expired_value: number; expired: number; soon_value: number; soon: number; unknown: number } };
 
 type Money = { customers: { owe: number; count: number; overdue: number }; month_profit: number; unpaid_expenses: { n: number; v: number };
+  unpaid_bills?: { n: number; value: number; old: number } | null;
   drawer: { open: { opened_at: string } | null; expected: number; stale: boolean } };
 
 const plural = (n: number) => `${n} batch${n === 1 ? '' : 'es'}`;
@@ -41,6 +42,9 @@ export function Dashboard() {
             <div className="muted">after expenses</div></div>
           <div className="card stat click" onClick={() => { location.hash = 'customers'; }}><div className="label">Customers owe you</div><div className="value">{tk(Math.round(m.customers.owe))}</div>
             <div className="muted">{m.customers.count} customers{m.customers.overdue > 0 && <> · <span className="bad-text">{tk(Math.round(m.customers.overdue))} overdue</span></>}{m.unpaid_expenses.n > 0 && ` · ${m.unpaid_expenses.n} expense${m.unpaid_expenses.n === 1 ? "" : "s"} to pay`}</div></div>
+          {m.unpaid_bills && m.unpaid_bills.n > 0 && <div className="card stat click" onClick={() => { location.hash = 'held-bills'; }} data-tip="Held bills waiting to be charged in this branch">
+            <div className="label">Unpaid now</div><div className="value">{tk(Math.round(m.unpaid_bills.value))}</div>
+            <div className="muted">{m.unpaid_bills.n} held bill{m.unpaid_bills.n > 1 ? 's' : ''}{m.unpaid_bills.old > 0 && <> · <span className="bad-text">{m.unpaid_bills.old} waiting long</span></>}</div></div>}
         </>}
         {(d.expiry.expired + d.expiry.soon + d.expiry.unknown) > 0 && (
           <div className="card stat click" style={{ gridColumn: '1 / -1' }} onClick={() => { location.hash = 'expiry'; }}>

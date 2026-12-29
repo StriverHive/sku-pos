@@ -1,5 +1,5 @@
 import { ask, askText, withPin, type TillApproval } from '../../components/Dialog';
-import { HeldList, HoldSlip, type Hold, type TillInfo } from './Holds';
+import { HeldList, HoldSlip, waited, type Hold, type TillInfo } from './Holds';
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -90,10 +90,11 @@ export function Sell() {
   const search = useRef<HTMLInputElement>(null);
   const [till, setTill] = useState<TillInfo | null>(null);
   const [held, setHeld] = useState(0);
+  const [heldOld, setHeldOld] = useState(0); // waiting longer than Unpaid bill control's flag time
   const [showHeld, setShowHeld] = useState(false);
   const [slip, setSlip] = useState<Hold | null>(null);
   const [note, setNote] = useState("");
-  const countHeld = () => api<Hold[]>("/holds").then((h) => setHeld(h.length)).catch(() => {});
+  const countHeld = () => api<Hold[]>("/holds").then((h) => { setHeld(h.length); setHeldOld(till?.unpaid ? h.filter((x) => waited(x) > till.unpaid!.flag_minutes).length : 0); }).catch(() => {});
 
   const load = () => apiAll<Variant>("/variants?q=").then(setItems);
   useEffect(() => {
@@ -168,7 +169,14 @@ export function Sell() {
   const keep = () => (till?.guard?.whole_bill ? pinKeep : undefined);
   const guardCut = async (action: "remove_item" | "clear_bill", value: number, detail: string) => {
     if ((till?.guard?.modes[action] ?? "free") === "free" || value <= 0) return true;
-    try { return (await withPin((approval) => api("/till-guard", { action, value, detail, approval }), keep())) !== null; }
+    // Unpaid bill control: the cashier says why a bill with items is cleared.
+    let reason = "";
+    if (action === "clear_bill" && till?.guard?.reason_required) {
+      const why = await askText(`Clear this bill (${detail}, ${tk(value)})? Reason`, "", { ok: "Clear bill", placeholder: "e.g. Customer left" });
+      if (why === null) return false;
+      reason = why;
+    }
+    try { return (await withPin((approval) => api("/till-guard", { action, value, detail, reason, approval }), keep())) !== null; }
     catch (e) { setErr((e as Error).message); return false; }
   };
 
@@ -531,7 +539,7 @@ export function Sell() {
         <div className="spread">
           <h2>Current bill</h2>
           <div className="row tight">
-            {held > 0 && <button onClick={() => setShowHeld(true)}>Held ({held})</button>}
+            {held > 0 && <button className={heldOld ? "held-flag" : ""} onClick={() => setShowHeld(true)} data-tip={heldOld ? `${heldOld} waiting over ${till?.unpaid?.flag_minutes} min` : undefined}>Held ({held})</button>}
             {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer">Hold (F8)</button>}
             {cart.length > 0 && (
               <button className="link" onClick={async () => {
@@ -839,7 +847,7 @@ export function Sell() {
         </div>
       </div>
 
-      {showHeld && <HeldList onRecall={(h) => recall({ id: h.id })} onClose={() => setShowHeld(false)} />}
+      {showHeld && <HeldList flagMin={till?.unpaid?.flag_minutes} onRecall={(h) => recall({ id: h.id })} onClose={() => setShowHeld(false)} />}
       {slip && <HoldSlip h={slip} onClose={() => { setSlip(null); search.current?.focus(); }} />}
       {receipt && (
         <ReceiptModal

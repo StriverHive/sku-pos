@@ -10,6 +10,7 @@ import { fail, id } from '../core/util.js';
 // built: false = shown as coming in a later update. branch: a branch may differ from the shop.
 export const FEATURES = {
   customer_payments: { name: 'Customer payments', branch: false, built: true },
+  unpaid_bills: { name: 'Unpaid bill control', branch: false, built: true },
   age_check: { name: 'Age check', branch: true, built: false },
   customer_display: { name: 'Customer display', branch: true, built: false },
   weighing_scale: { name: 'Weighing scale', branch: true, built: false },
@@ -25,8 +26,15 @@ const RULES = {
     unique_ref: z.boolean().default(true),                               // one bKash / card number used once
     check_mobile: z.boolean().default(false),                            // mobile payments wait to be ticked
   }),
+  unpaid_bills: z.object({
+    flag_minutes: z.coerce.number().int().min(10).max(240).default(30),  // a held bill older than this is flagged
+    on_close: z.enum(['warn', 'block']).default('warn'),               // this counter's unpaid bills at drawer closing
+    reason_required: z.boolean().default(true),                         // why a bill is cleared or deleted
+    record_always: z.boolean().default(true),                           // record cancelled bills even when approval is Off
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
-const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check' };
+const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
+  flag_minutes: 'Flag held bills after (min)', on_close: 'At drawer closing', reason_required: 'Reason needed', record_always: 'Record cancelled bills' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
 async function state(c: Db) {
@@ -49,6 +57,7 @@ export async function featureRules<K extends keyof typeof RULES>(c: Db, key: K):
 }
 
 /** The payment rules when the feature is on, else null (none of them apply). */
+export const unpaidRules = async (c: Db) => (await featureOn(c, 'unpaid_bills')) ? featureRules(c, 'unpaid_bills') : null;
 export const paymentRules = async (c: Db) => (await featureOn(c, 'customer_payments')) ? featureRules(c, 'customer_payments') : null;
 
 /** Every feature as one branch sees it (the till uses this). */
@@ -65,6 +74,7 @@ async function impact(c: Db, key: Feature): Promise<string> {
     return `Cashiers stop taking payments at the till and the payment rules stop. ${n} payment${n === 1 ? '' : 's'} already taken stay as they are`
       + `${p ? `, and ${p} waiting to be checked stay in the list` : ''}. Customers can still pay in Sales → Customers.`;
   }
+  if (key === 'unpaid_bills') return 'Held bills are no longer flagged or checked at drawer closing, and cleared bills are recorded only when manager approval asks. Records already made stay in Approvals at the till.';
   return 'Nothing has been recorded with it yet.';
 }
 
