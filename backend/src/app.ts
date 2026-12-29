@@ -24,10 +24,11 @@ import { registerPayments } from './sales/payments.js';
 import { registerFeatures } from './settings/features.js';
 import { registerCustomerPayments } from './customers/receipts.js';
 import { registerRestricted } from './sales/restricted.js';
+import { registerDisplay } from './sales/display.js';
 import { registerBranchMoney } from './accounting/branches.js';
 
 export const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '1mb' })); // room for a payment QR picture
 app.use(tillMiddleware);
 app.use((_req, res, next) => { if (restoring) res.status(503).json({ error: 'A backup is being restored. Wait a minute, then reload' }); else next(); });
 
@@ -45,6 +46,7 @@ registerPayments(app);
 registerFeatures(app);
 registerCustomerPayments(app);
 registerRestricted(app);
+registerDisplay(app);
 registerBranchMoney(app);
 registerInventory(app);
 registerSettings(app);

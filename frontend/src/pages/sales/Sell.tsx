@@ -24,6 +24,7 @@ import {
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
 import { TakePayment } from "./TakePayment";
+import { openCustomerScreen, useCustomerScreen, type DisplayState } from "./CustomerScreen";
 import { needsOf, RestrictedDialog, type Check, type Need } from "./Restricted";
 import { KistiPanel, kistiProblem, newKisti, type KistiForm, type KistiRules } from "./Installments";
 
@@ -82,6 +83,8 @@ export function Sell() {
   }, [customer?.id]);
   const [err, setErr] = useState("");
   const [receipt, setReceipt] = useState<Sale | null>(null);
+  // Customer display: a short "Thank you" or "Next customer" moment after a sale or a hold.
+  const [moment, setMoment] = useState<Partial<DisplayState> | null>(null);
   const [refunded, setRefunded] = useState(0);
   const [ex, setEx] = useState<PendingExchange | null>(exchange.pending);
   const dropExchange = () => {
@@ -284,6 +287,16 @@ export function Sell() {
     ]),
   ].filter((x) => x > 0);
 
+  const screenOn = !!till?.features?.customer_display;
+  const shown2: DisplayState = moment && !cart.length ? { lines: [], saved: 0, total: 0, credit: 0, due: 0, mode: "idle", ...moment }
+    : {
+      mode: cart.length ? "bill" : "idle", saved: disc, total, credit, due,
+      lines: cart.map((l) => ({ name: `${l.v.product_name}${l.v.options ? ` ${l.v.options}` : ""}`, qty: l.qty, unit: unitOf(l).unit, amount: unitOf(l).selling_price * l.qty })),
+      customer: customer ? { first: customer.name.split(" ")[0], points: pts?.points ?? null } : undefined,
+      method: method === "Kisti" ? "Installments" : method, method_id: pm?.id,
+    };
+  const screenLive = useCustomerScreen(screenOn, shown2);
+
   const pay = async (
     flags: { confirm_expired?: boolean; confirm_credit?: boolean; approval?: TillApproval } = {},
   ): Promise<void> => {
@@ -335,6 +348,8 @@ export function Sell() {
         s = await api<Sale>("/sales", bill);
         setRefunded(0);
       }
+      setMoment({ mode: "paid", at: Date.now(), total: s.total, paid: method === "Split" ? splitPaid : isCash && due > 0 ? Number(cash) || due : due,
+        change: Math.max(0, change), customer: customer ? { first: customer.name.split(" ")[0], points: s.points_balance ?? null } : undefined });
       clearBill();
       setReceipt(s);
       load();
@@ -399,6 +414,7 @@ export function Sell() {
         label, customer_id: customer?.id, lines: cart.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty })),
         discount: manualLocked ? 0 : Number(discount) || 0, promo_code: promo, total, checks: checksRef.current,
       });
+      setMoment({ mode: "held", at: Date.now() });
       clearBill();
       countHeld();
       if (till?.hold_slip) setSlip({ ...h, till: till.name });
@@ -578,6 +594,9 @@ export function Sell() {
         <div className="spread">
           <h2>Current bill</h2>
           <div className="row tight">
+            {screenOn && <button onClick={openCustomerScreen} className={screenLive ? "screen-on" : ""}
+              data-tip={screenLive ? "The customer screen is showing this bill" : "Opens the screen facing the customer; drag it to that monitor and press F11"}>
+              {screenLive ? "Customer screen: on" : "Customer screen"}</button>}
             {held > 0 && <button className={heldOld ? "held-flag" : ""} onClick={() => setShowHeld(true)} data-tip={heldOld ? `${heldOld} waiting over ${till?.unpaid?.flag_minutes} min` : undefined}>Held ({held})</button>}
             {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer">Hold (F8)</button>}
             {cart.length > 0 && (

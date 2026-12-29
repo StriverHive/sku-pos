@@ -6,6 +6,7 @@ import { CustomerReport } from '../pages/reports/CustomerReport';
 import { Rules } from '../pages/setup/Rules';
 import { StrictMode, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
+import { CustomerScreen } from '../pages/sales/CustomerScreen';
 import './style.css';
 import { Backups } from '../pages/setup/Backups';
 import { PaymentMethods } from '../pages/setup/PaymentMethods';
@@ -231,4 +232,5 @@ function App() {
 
 // The shop's currency is needed by every amount on screen, so it loads before the first render.
 fetch('/api/settings').then((r) => r.json()).then(setCurrency).catch(() => {})
-  .finally(() => createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>));
+  // The customer display is its own window with no menu (Setup → Features → Customer display).
+  .finally(() => createRoot(document.getElementById('root')!).render(<StrictMode>{location.hash === '#customer-screen' ? <CustomerScreen /> : <App />}</StrictMode>));

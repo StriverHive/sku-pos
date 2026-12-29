@@ -12,7 +12,7 @@ export const FEATURES = {
   customer_payments: { name: 'Customer payments', branch: false, built: true },
   unpaid_bills: { name: 'Unpaid bill control', branch: false, built: true },
   restricted_items: { name: 'Restricted items', branch: true, built: true },
-  customer_display: { name: 'Customer display', branch: true, built: false },
+  customer_display: { name: 'Customer display', branch: true, built: true },
   weighing_scale: { name: 'Weighing scale', branch: true, built: false },
   scan_shop: { name: 'Scan as you shop', branch: true, built: false },
 } as const;
@@ -41,10 +41,23 @@ const RULES = {
     once_per_bill: z.boolean().default(true),           // one age answer covers every item on the bill
     qty_per_day: z.boolean().default(false),            // the quantity limit also counts the customer's other bills today
   }),
+  customer_display: z.object({
+    lines: z.boolean().default(true),                     // each item line, or the total only
+    savings: z.boolean().default(true),                   // money saved by offers and discounts
+    name_points: z.boolean().default(true),               // the customer's first name and points
+    welcome: z.string().trim().max(80).default('Welcome'),
+    offers: z.boolean().default(true),                    // today's offers while nobody is buying
+    offer_seconds: z.coerce.number().int().min(3).max(30).default(5),
+    offer_count: z.coerce.number().int().min(1).max(10).default(5),
+    clock: z.boolean().default(true),
+    thanks_seconds: z.coerce.number().int().min(3).max(60).default(10),
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
   flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
-  confirm: 'Confirm by', once_per_bill: 'Ask once per bill', qty_per_day: 'Count the whole day', on_close: 'At drawer closing', reason_required: 'Reason needed', record_always: 'Record cancelled bills' };
+  confirm: 'Confirm by', once_per_bill: 'Ask once per bill', qty_per_day: 'Count the whole day', on_close: 'At drawer closing', reason_required: 'Reason needed', record_always: 'Record cancelled bills',
+  lines: 'Show item lines', savings: 'Show money saved', name_points: 'Show name and points', welcome: 'Welcome line', offers: "Show today's offers",
+  offer_seconds: 'Seconds per offer', offer_count: 'Offers shown', clock: 'Show the clock', thanks_seconds: 'Thank-you screen (s)' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
 async function state(c: Db) {
@@ -86,6 +99,7 @@ async function impact(c: Db, key: Feature): Promise<string> {
   }
   if (key === 'unpaid_bills') return 'Held bills are no longer flagged or checked at drawer closing, and cleared bills are recorded only when manager approval asks. Records already made stay in Approvals at the till.';
   if (key === 'restricted_items') return 'The till stops asking. The marks on categories and products are kept, so turning it back on works at once. Checks already recorded stay in Approvals at the till.';
+  if (key === 'customer_display') return 'The Customer screen button goes away and open customer screens show that it is off. Nothing recorded changes; the payment QR pictures are kept.';
   return 'Nothing has been recorded with it yet.';
 }
 

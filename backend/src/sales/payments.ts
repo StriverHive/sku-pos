@@ -11,7 +11,9 @@ const LEGACY: Record<string, Method['kind']> = { Mobile: 'mobile', Card: 'card' 
 
 export const paymentsBody = z.array(z.object({ method_id: id, amount: money, reference: z.string().trim().max(40).default('') })).max(4).optional();
 
-export const methods = async (c: Db) => (await c.query('SELECT * FROM payment_methods ORDER BY position, id')).rows as Method[];
+// The QR picture (customer display) stays out: only has_qr comes back.
+export const methods = async (c: Db) => (await c.query('SELECT *, qr IS NOT NULL AS has_qr FROM payment_methods ORDER BY position, id')).rows
+  .map(({ qr: _qr, ...m }) => m) as Method[];
 
 /** A method by id, or by name ('Cash', 'bKash'; the old 'Mobile' / 'Card' mean the first active one of that kind). */
 export function methodOf(all: Method[], m: number | string): Method {

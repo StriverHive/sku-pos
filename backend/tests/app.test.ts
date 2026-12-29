@@ -1944,8 +1944,8 @@ test('split payment and payment methods: each part lands in its own account; cha
 test('features and customer payments by method: till cash into the drawer, change rule, one reference once, payments to check', async () => {
   const f = (await call('/features')).body;
   assert.equal(f.features.find((x: { key: string }) => x.key === 'customer_payments').on, true); // on by default
-  assert.equal(f.features.find((x: { key: string }) => x.key === 'customer_display').on, false);
-  assert.equal((await call('/features', { key: 'customer_display', on: true })).status, 409); // not built yet
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'weighing_scale').on, false);
+  assert.equal((await call('/features', { key: 'weighing_scale', on: true })).status, 409); // not built yet
   assert.equal((await call('/features/branch', { key: 'customer_payments', branch_id: 1, on: false })).status, 400); // shop-wide only
   const all = (await call('/payment-methods')).body as { id: number; kind: string; name: string }[];
   const cash = all.find((m) => m.kind === 'cash')!, mobile = all.find((m) => m.kind === 'mobile')!;
@@ -2136,4 +2136,28 @@ test('restricted items: age once per bill, prescription, buyer, quantity limit, 
   await call(`/categories/${a.category_id}/restrictions`, { restrictions: {} });
   await call(`/products/${b.product_id}/restrictions`, { restrictions: null });
   await rules({ confirm: 'ask' });
+});
+
+test('customer display: off by default, waiting screen data, offers without codes, payment QR pictures', async () => {
+  assert.equal((await call('/customer-display')).body.on, false);
+  assert.equal((await call('/features', { key: 'customer_display', on: true })).status, 204);
+  const rules = await call('/features/rules', { key: 'customer_display', rules: { welcome: 'Welcome to the test shop', offer_count: 3 } });
+  assert.equal(rules.status, 200, JSON.stringify(rules.body));
+  const d = (await call('/customer-display')).body;
+  assert.equal(d.on, true); assert.equal(d.rules.welcome, 'Welcome to the test shop'); assert.equal(d.rules.lines, true);
+  assert.ok(d.shop && d.till); assert.ok(d.offers.length <= 3);
+  for (const o of d.offers) assert.ok(o.name && o.describe);
+  // A QR picture on a mobile method; cash can't have one; a non-picture is refused.
+  const pm = ((await call('/payment-methods')).body as { id: number; kind: string }[]);
+  const mob = pm.find((m) => m.kind === 'mobile')!, cash = pm.find((m) => m.kind === 'cash')!;
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.equal((await call(`/payment-methods/${mob.id}/qr`, { qr: png })).status, 204);
+  assert.equal((await call(`/payment-methods/${cash.id}/qr`, { qr: png })).status, 404);
+  assert.equal((await call(`/payment-methods/${mob.id}/qr`, { qr: 'javascript:alert(1)' })).status, 400);
+  assert.ok((await call('/customer-display')).body.qr.some((q: { id: number; qr: string }) => q.id === mob.id && q.qr === png));
+  const listed = ((await call('/payment-methods')).body as { id: number; qr?: string; has_qr: boolean }[]).find((m) => m.id === mob.id)!;
+  assert.equal(listed.qr, undefined); assert.equal(listed.has_qr, true); // the till list stays small
+  assert.equal((await call(`/payment-methods/${mob.id}/qr`, { qr: null })).status, 204);
+  assert.equal((await call('/features', { key: 'customer_display', on: false })).status, 204);
+  assert.equal((await call('/customer-display')).body.on, false);
 });

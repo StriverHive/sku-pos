@@ -20,7 +20,7 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 
 | Area | Done |
 |---|---|
-| 1. Selling (till) | 85% |
+| 1. Selling (till) | 87% |
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 85% |
 | 4. Offers and pricing | 55% |
@@ -31,12 +31,12 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 9. Reports | 70% |
 | 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 88% |
-| 12. Hardware and payments | 25% |
+| 12. Hardware and payments | 32% |
 | 13. Security, users, fraud control | 45% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
 | 16. Online selling and apps | 0% |
-| **Whole system** | **about 62%** |
+| **Whole system** | **about 63%** |
 
 For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 
@@ -62,11 +62,11 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Manager approval at the till (Off / Light / Full / Custom) | ✅ | Big discount, remove item, clear bill, cancel sale, delete hold, credit over limit, expired goods |
 | Unpaid bill control: long-waiting held bills flagged, drawer closing warns or blocks, every cancelled bill recorded with a reason, dashboard tile | ✅ | Setup → Features, on in Warn mode |
 | Restricted items: age check (cigarettes), prescription (medicines), buyer recorded (chemicals), limit per bill or per customer per day, selling hours, cashier note; set on a category or a product; refusals and checks kept in Approvals; presets Superstore / Pharmacy / Hardware | ✅ | Setup → Features, off by default |
+| Customer display: second screen facing the customer (live items, savings, total, bKash QR, thank-you with change; waiting screen with welcome line and today's offers); opens from the till or Setup | ✅ | Setup → Features, off by default; tablet display comes with the kiosk stage |
 | Take a customer's Credit or installment payment at the till (cash into the drawer, split, receipt) | ✅ | Setup → Features → Customer payments |
 | Weighing scale and scale barcode labels (rice, vegetables) | ❌ | Next; switch ready in Setup → Features |
 | Age check flag (cigarettes) | ❌ | Next, small; switch ready in Setup → Features |
 | Shift handover (cashier changes mid-day) | ❌ | Next |
-| Customer display (second screen) | ❌ | Planned; switch ready in Setup → Features |
 | Self-checkout, scan as you shop | ❌ | Planned: phone first, kiosk later; switch ready in Setup → Features |
 
 ## 2. Returns and exchanges — 85%

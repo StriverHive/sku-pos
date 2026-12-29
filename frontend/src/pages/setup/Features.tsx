@@ -4,13 +4,16 @@ import { useEffect, useState } from 'react';
 import { api } from '../../app/api';
 import { ask } from '../../components/Dialog';
 import { Row, Section, Segmented } from './Rules';
+import { openCustomerScreen } from '../sales/CustomerScreen';
 
 type Feature = { key: string; name: string; branch: boolean; built: boolean; on: boolean };
 type PayRules = { at_till: boolean; overpay: 'advance' | 'ask' | 'change'; unique_ref: boolean; check_mobile: boolean };
 type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_required: boolean; record_always: boolean };
 type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
 type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type DisplayRules = { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; offer_count: number; clock: boolean; thanks_seconds: number };
+type Method = { id: number; name: string; kind: string; is_active: boolean; has_qr?: boolean };
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
@@ -20,7 +23,8 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'Flags, checks at closing and records cancelled bills', off: 'No flags or checks; cancelled bills recorded only when approval asks' },
   restricted_items: { about: 'Items that need a check before they are sold: an age check for cigarettes, a prescription for medicines, the buyer recorded for chemicals, a limit per bill. Mark them in Setup → Product structure or on the product.',
     on: 'The till asks for marked items', off: 'The till never asks; marks on items are kept' },
-  customer_display: { about: 'A second screen facing the customer shows the items, the total and the change.', on: 'Counters can open the customer screen', off: 'No customer screen' },
+  customer_display: { about: 'A second screen facing the customer shows each item as it is scanned, the money saved, the total, a QR to pay by bKash and the change. While nobody is buying it shows your shop name, a welcome line and today\'s offers.',
+    on: 'The till has a Customer screen button', off: 'No customer screen' },
   weighing_scale: { about: 'Sell loose rice, vegetables and fish by weight with labels printed by a scale.', on: 'Scale labels scan at the till', off: 'Labels are not read' },
   scan_shop: { about: "Customers scan items on their own phone and pay at the till; later, self-checkout kiosks.", on: 'Customers can use their phone', off: 'Only the till sells' },
 };
@@ -58,6 +62,8 @@ export function Features() {
   const setUnpaid = (p: Partial<UnpaidRules>) => run(() => api('/features/rules', { key: 'unpaid_bills', rules: { ...ur, ...p } }));
   const rr = d.rules.restricted_items;
   const setRes = (p: Partial<RestrictRules>) => run(() => api('/features/rules', { key: 'restricted_items', rules: { ...rr, ...p } }));
+  const dr = d.rules.customer_display;
+  const setDisplay = (p: Partial<DisplayRules>) => run(() => api('/features/rules', { key: 'customer_display', rules: { ...dr, ...p } }));
   const setPay = (p: Partial<PayRules>) => run(() => api('/features/rules', { key: 'customer_payments', rules: { ...pr, ...p } }));
 
   return (
@@ -120,6 +126,7 @@ export function Features() {
                 tips={{ true: 'Every cleared or deleted bill is kept', false: 'Only when manager approval asks' }} />
             </Row>
           </>}
+          {f.key === 'customer_display' && f.on && <DisplayCard r={dr} set={setDisplay} />}
           {f.key === 'restricted_items' && f.on && <>
             <Row label="Start from" hint="Sets the checks below; change any of them after">
               <span className="row tight">{PRESETS.map(([n, tip, t]) => <span key={n} data-tip={tip}>
@@ -172,4 +179,74 @@ export function Features() {
       </Section>}
     </>
   );
+}
+
+// A picture shrunk in the browser to at most 512 px, so it stays small (a QR stays sharp at that size).
+const shrink = (file: File) => new Promise<string>((ok, bad) => {
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 512 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    const g = cv.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(img.src); ok(cv.toDataURL('image/png'));
+  };
+  img.onerror = () => bad(new Error('That file is not a picture'));
+  img.src = URL.createObjectURL(file);
+});
+
+function DisplayCard({ r, set }: { r: DisplayRules; set: (p: Partial<DisplayRules>) => void }) {
+  const [welcome, setWelcome] = useState(r.welcome);
+  const [pms, setPms] = useState<Method[]>([]);
+  const [err, setErr] = useState('');
+  const loadPms = () => api<Method[]>('/payment-methods?all=1').then((m) => setPms(m.filter((x) => x.kind === 'mobile' && x.is_active))).catch(() => {});
+  useEffect(() => { loadPms(); }, []);
+  const putQr = async (m: Method, file: File | null) => {
+    setErr('');
+    try { await api(`/payment-methods/${m.id}/qr`, { qr: file ? await shrink(file) : null }); loadPms(); } catch (e) { setErr((e as Error).message); }
+  };
+  const ONOFF2 = [[true, 'On'], [false, 'Off']] as const;
+  return <>
+    <Row label="Open on this computer" hint="Drag the window to the customer's monitor once, then press F11">
+      <button onClick={openCustomerScreen}>Open customer screen</button>
+    </Row>
+    <Row label="Show each item line" hint="Off shows only the number of items and the total" rec="On">
+      <Segmented label="Show each item line" value={r.lines} options={ONOFF2} onChange={(v) => set({ lines: v })} tips={{ true: 'Every scan appears', false: 'Total only' }} />
+    </Row>
+    <Row label="Show money saved" hint="Offers and discounts on this bill" rec="On">
+      <Segmented label="Show money saved" value={r.savings} options={ONOFF2} onChange={(v) => set({ savings: v })} tips={{ true: '"You save Tk 40"', false: 'Not shown' }} />
+    </Row>
+    <Row label="Show name and points" hint="First name only; phone and dues are never shown" rec="On">
+      <Segmented label="Show name and points" value={r.name_points} options={ONOFF2} onChange={(v) => set({ name_points: v })} tips={{ true: '"Hello, Rahim" and points', false: 'Not shown' }} />
+    </Row>
+    <Row label="Welcome line" hint="Shown under your shop name while nobody is buying">
+      <span className="row tight"><input value={welcome} maxLength={80} onChange={(e) => setWelcome(e.target.value)} />
+        <button disabled={welcome.trim() === r.welcome || !welcome.trim()} onClick={() => set({ welcome: welcome.trim() })}>Save</button></span>
+    </Row>
+    <Row label="Show today's offers while waiting" hint="Running offers that need no promo code, one after another" rec="On">
+      <Segmented label="Show today's offers" value={r.offers} options={ONOFF2} onChange={(v) => set({ offers: v })} tips={{ true: 'Free advertising for your offers', false: 'Shop name and welcome line only' }} />
+    </Row>
+    {r.offers && <Row label="Each offer shows for" hint="And how many offers take turns">
+      <span className="row tight">
+        <Segmented label="Seconds per offer" value={r.offer_seconds} options={[[5, '5 s'], [8, '8 s'], [12, '12 s']]} onChange={(v) => set({ offer_seconds: v })} tips={{ 5: 'Quick', 8: 'Relaxed', 12: 'Slow' }} />
+        <Segmented label="Offers shown" value={r.offer_count} options={[[3, '3'], [5, '5'], [10, '10']]} onChange={(v) => set({ offer_count: v })} tips={{ 3: 'Up to 3 offers', 5: 'Up to 5 offers', 10: 'Up to 10 offers' }} />
+      </span>
+    </Row>}
+    <Row label="Show the clock" hint="Small, in a corner">
+      <Segmented label="Show the clock" value={r.clock} options={ONOFF2} onChange={(v) => set({ clock: v })} tips={{ true: 'Shown', false: 'Hidden' }} />
+    </Row>
+    <Row label="Thank-you screen stays" hint="Paid amount and change, then back to the waiting screen" rec="10 seconds">
+      <Segmented label="Thank-you screen stays" value={r.thanks_seconds} options={[[5, '5 s'], [10, '10 s'], [20, '20 s']]} onChange={(v) => set({ thanks_seconds: v })}
+        tips={{ 5: 'Busy counters', 10: 'Most shops', 20: 'Customers count their change' }} />
+    </Row>
+    {pms.map((m) => (
+      <Row key={m.id} label={`${m.name} QR`} hint={m.has_qr ? 'Shown when the customer pays by this method' : 'Your merchant QR picture, so customers scan and pay'}>
+        <span className="row tight">
+          <label className="btn-like" data-tip="PNG or JPEG of your merchant QR">{m.has_qr ? 'Change picture' : 'Add picture'}
+            <input type="file" accept="image/png,image/jpeg,image/webp" style={{ position: "absolute", opacity: 0, width: 1, height: 1 }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) putQr(m, f); }} /></label>
+          {m.has_qr && <button className="link" onClick={() => putQr(m, null)}>Remove</button>}
+        </span>
+      </Row>))}
+    {err && <div className="err" role="alert">{err}</div>}
+  </>;
 }
