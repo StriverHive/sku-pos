@@ -236,3 +236,20 @@ export async function priceCart(c: Db, cart: CartLine[], o: { customerId: number
   return result(plain, cart.map(() => ''), [], [{ o: co, amount: r.amount, hit: chit, code }]);
 }
 
+
+/** Shelf price of each line for labels: the best item offer anyone gets all day today (no codes, members, days or hours).
+ *  Returns the discount in paisa and the last day of that offer. */
+export async function shelfOffers(c: Db, cart: CartLine[]) {
+  if (!cart.length) return [];
+  const offers = await liveOffers(c, null, `o.code_mode = 'none' AND o.kind IN ('pct', 'amount', 'price') AND o.days IS NULL AND o.time_from IS NULL AND o.time_to IS NULL`, []);
+  const info = offers.length ? await variantInfo(c, [...new Set(cart.map((l) => l.variant_id))]) : new Map();
+  return cart.map((l) => {
+    let best = { discount: 0, until: null as string | null };
+    for (const o of offers) {
+      if (!matches(o, l.variant_id, info)) continue;
+      const d = itemOffer(o, [l], [true]).out[0];
+      if (d > best.discount) best = { discount: d, until: String((o as unknown as { ends_on: string }).ends_on) };
+    }
+    return best;
+  });
+}

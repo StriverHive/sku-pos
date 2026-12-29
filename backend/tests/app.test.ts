@@ -452,7 +452,8 @@ test('batches: FEFO split, returns, voids, expired rule, write-off, price check,
   assert.ok((await call(`/variants/${v.id}/prices`)).body.length > 0);
 
   // Switching tracking on for old stock makes an "expiry unknown" batch, which can be dated later.
-  const shirt = await variant('XS-TSH-CREW-BLK-M');
+  // Any crew shirt still in stock (the seeded month sells some sizes out, depending on the day).
+  const shirt = (await call('/variants?q=XS-TSH-CREW')).body.find((v: { stock_quantity: number; track_batch: boolean }) => v.stock_quantity > 0 && !v.track_batch);
   const pid = (await pool.query('SELECT product_id FROM variants WHERE id = $1', [shirt.id])).rows[0].product_id;
   assert.equal((await call(`/products/${pid}`, { track_batch: true })).status, 200);
   const unknown = (await variant(shirt.sku)).batches[0];
@@ -2367,4 +2368,74 @@ test('scan as you shop: approved devices, shopper basket, spot and full check, p
   assert.equal((await phone('/shop/start', { branch_id: branch })).body.reason, 'off');
   assert.equal((await main('/features', { key: 'device_lock', on: false })).status, 204);
   assert.equal((await call('/variants?q=')).status, 200);
+});
+
+test('labels: barcodes given on save, printed at the system price, recorded, and Labels to print follows price changes, offers and deliveries', async () => {
+  const f = (await call('/features')).body;
+  assert.equal(f.features.find((x: { key: string }) => x.key === 'labels').on, true);
+  const attrs = (await call('/attributes')).body;
+  const val = (a: string, v: string) => attrs.find((x: { name: string }) => x.name === a).values.find((x: { value: string }) => x.value === v).id;
+  const cat = (await call('/categories')).body.find((c: { code: string }) => c.code === 'SNKR').id;
+  const units = (await call('/units')).body;
+  const pairU = units.find((u: { name: string }) => u.name === 'Pair').id;
+  const boxU = units.find((u: { name: string; measure: string }) => u.measure === 'count' && u.name !== 'Pair').id;
+  const mk = await call('/products', { category_id: cat, name: 'Label runner', model_code: 'LBL9', variants: ['41', '42'].map((s) => (
+    { value_ids: [val('Size', s)], cost_price: 1000, units: [{ unit_id: pairU, quantity: 1, selling_price: 2000, mrp: 2200 }, { unit_id: boxU, quantity: 6, selling_price: 11000 }] })) });
+  assert.equal(mk.status, 201, JSON.stringify(mk.body));
+  const v41 = await variant('XS-SNKR-LBL9-41'), v42 = await variant('XS-SNKR-LBL9-42');
+  const codes = [...v41.units, ...v42.units].map((u: { barcode: string }) => u.barcode);
+  assert.equal(new Set(codes).size, 4, 'one barcode per size and pack');
+  for (const c of codes) {
+    assert.match(c, /^21\d{11}$/);
+    const d = [...c].map(Number);
+    assert.equal(d[12], (10 - d.slice(0, 12).reduce((t, x, i) => t + x * (i % 2 ? 3 : 1), 0) % 10) % 10, 'EAN-13 check digit');
+  }
+  assert.equal((await call(`/lookup/${v42.units[1].barcode}`)).body.variant_unit_id, v42.units[1].id);
+  const pair = v41.units[0];
+
+  const queue = async () => (await call('/labels/queue')).body as { id: number; reason: string; copies: number; old: number | null; label: { price: number } }[];
+  assert.equal((await queue()).filter((q) => [pair.id, v41.units[1].id].includes(q.id) && q.reason === 'new').length, 2);
+
+  // Preview records nothing; printing records the price from the system.
+  const dry = await call('/labels/print', { kind: 'sticker', dry: true, items: [{ variant_unit_id: pair.id, copies: 3 }] });
+  assert.equal(dry.body.labels[0].price, 2000);
+  assert.equal(dry.body.labels[0].mrp, 2200);
+  assert.equal(dry.body.labels[0].options, '41');
+  assert.ok((await queue()).some((q) => q.id === pair.id));
+  const p = await call('/labels/print', { kind: 'sticker', items: [{ variant_unit_id: pair.id, copies: 3 }] });
+  assert.equal(p.body.labels[0].copies, 3);
+  assert.equal(p.body.labels[0].barcode, pair.barcode);
+  assert.ok(!(await queue()).some((q) => q.id === pair.id));
+
+  // Price change → to print, with the old price.
+  await call(`/variants/${v41.id}`, { units: [{ id: pair.id, selling_price: 2100, barcode: pair.barcode }] });
+  let q = (await queue()).find((x) => x.id === pair.id)!;
+  assert.equal(q.reason, 'price'); assert.equal(q.old, 2000); assert.equal(q.label.price, 2100);
+  await call('/labels/print', { kind: 'shelf', skip: true, reason: 'price', items: [{ variant_unit_id: pair.id }] });
+  assert.ok(!(await queue()).some((x) => x.id === pair.id), 'done without printing');
+
+  // An offer starts → to print at the offer price, with the old one shown.
+  const today = new Date().toLocaleDateString('en-CA');
+  const o = await call('/offers', { name: 'Runner week', kind: 'pct', value: 10, all_items: false, targets: [{ kind: 'variant', ref_id: v41.id }], starts_on: today, ends_on: today });
+  assert.equal(o.status, 201, JSON.stringify(o.body));
+  q = (await queue()).find((x) => x.id === pair.id)!;
+  assert.equal(q.reason, 'offer'); assert.equal(q.label.price, 1890);
+  const shelf = (await call('/labels/print', { kind: 'shelf', items: [{ variant_unit_id: pair.id }] })).body.labels[0];
+  assert.equal(shelf.offer, true); assert.equal(shelf.normal_price, 2100); assert.equal(shelf.until, today);
+  await call(`/offers/${o.body.id}/stop`, {});
+  assert.equal((await queue()).find((x) => x.id === pair.id)!.reason, 'offer', 'offer ended: back to the normal price');
+  await call('/labels/print', { kind: 'shelf', items: [{ variant_unit_id: pair.id }] });
+
+  // A delivery: one sticker per piece received (2 boxes of 6 = 12 pairs of size 42).
+  const g = await call('/receipts', { lines: [{ variant_unit_id: v42.units[1].id, quantity: 2, unit_cost: 6000 }] });
+  assert.equal(g.status, 201);
+  assert.deepEqual((await call(`/labels/receipt/${g.body.id}`)).body.map((x: { variant_unit_id: number; copies: number }) => [x.variant_unit_id, x.copies]), [[v42.units[0].id, 12]]);
+  assert.ok((await queue()).some((x) => x.id === v42.units[0].id && x.reason === 'new'));
+
+  // Record, and the feature switch.
+  const rec = (await call(`/labels/prints?from=${today}&to=${today}`)).body.filter((x: { variant_unit_id: number }) => x.variant_unit_id === pair.id);
+  assert.deepEqual(rec.map((x: { copies: number }) => x.copies).sort(), [0, 1, 1, 3]);
+  assert.equal((await call('/features', { key: 'labels', on: false })).status, 204);
+  assert.equal((await call('/labels/print', { kind: 'sticker', items: [{ variant_unit_id: pair.id }] })).status, 409);
+  assert.equal((await call('/features', { key: 'labels', on: true })).status, 204);
 });

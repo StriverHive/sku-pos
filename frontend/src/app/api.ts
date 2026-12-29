@@ -7,7 +7,7 @@ export type MeasureKind = 'count' | 'weight' | 'length' | 'volume';
 export type Unit = { id: number; name: string; code: string; used?: number; measure: MeasureKind; size: number | string };
 /** The unit an item sold by measure is priced in (e.g. kg); its amounts are in the smallest unit (g). */
 export type Measure = { unit_id: number; name: string; code: string; measure: MeasureKind; size: number };
-export type VUnit = { id: number; unit_id: number; unit: string; unit_code: string; quantity: number; selling_price: number; barcode: string | null };
+export type VUnit = { id: number; unit_id: number; unit: string; unit_code: string; quantity: number; selling_price: number; barcode: string | null; mrp?: number | null };
 export type Variant = {
   id: number; sku: string; cost_price: number; stock_quantity: number; reorder_level: number; is_active: boolean; product_active: boolean;
   product_id: number; supplier_id: number | null; category_id: number; product_name: string; category_name: string; options: string; units: VUnit[];
@@ -16,6 +16,7 @@ export type Variant = {
   stores?: { warehouse_id: number; name: string; quantity: number }[] | null; // stock per store, only where there is some
   restrict?: Restriction | null; own_restrict?: Restriction | null; // in force (own or from category) / the product's own (null = as category)
   measure?: Measure | null; scale_code?: string | null; tare?: number; min_qty?: number; confirm_qty?: number | null; quick_qty?: number[]; shelf_hours?: number | null;
+  label_name?: string; net_qty?: number | null; net_unit_id?: number | null;
 };
 
 /** Setup → Features → Weighing scale, as the till and the Weigh & label counter use them. */

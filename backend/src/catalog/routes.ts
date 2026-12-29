@@ -8,6 +8,7 @@ import { cents, code, fail, id, money, pageOf, sendPage } from '../core/util.js'
 import { currentTill } from '../core/till.js';
 import { featureOn, featureRules } from '../settings/features.js';
 import { readSticker, type Sticker } from '../sales/scale.js';
+import { barcodesOnSave } from './labels.js';
 
 const SHOP = process.env.SHOP_CODE ?? 'XS';
 // Sold by measure (weighing scale): the price is per measure_unit (e.g. per kg), amounts are in the measure's smallest unit (g).
@@ -40,6 +41,7 @@ const productBody = z.object({
       quantity: z.coerce.number().int().positive(),
       selling_price: money,
       barcode: z.string().trim().max(50).optional().transform((s) => s || null),
+      mrp: money.nullish(),
     })).min(1),
   })).min(1),
 });
@@ -48,7 +50,7 @@ export const variantSelect = `
   SELECT v.id, v.sku, v.cost_price, v.stock_quantity, v.reorder_level, v.is_active, p.is_active AS product_active,
          p.id AS product_id, p.name AS product_name, p.supplier_id, p.category_id, c.name AS category_name,
          p.track_batch, p.expiry_warn_days, p.restrictions AS own_restrict, v.scale_code,
-         p.tare, p.min_qty, p.confirm_qty, p.quick_qty, p.shelf_hours,
+         p.tare, p.min_qty, p.confirm_qty, p.quick_qty, p.shelf_hours, p.label_name, v.net_qty, v.net_unit_id,
          (SELECT json_build_object('unit_id', mu.id, 'name', mu.name, 'code', mu.code, 'measure', mu.measure, 'size', mu.size::float) FROM units mu WHERE mu.id = p.measure_unit_id) AS measure, restriction_of(p.id) AS restrict,
          CASE WHEN p.track_batch THEN (SELECT json_agg(json_build_object('id', b.id, 'batch_no', b.batch_no, 'expiry_date', b.expiry_date,
              'quantity', b.quantity, 'expired', b.expiry_date < current_date, 'warehouse_id', b.warehouse_id) ORDER BY b.expiry_date NULLS FIRST, b.id)
@@ -60,7 +62,7 @@ export const variantSelect = `
                    FROM variant_values vv JOIN attribute_values av ON av.id = vv.attribute_value_id
                    JOIN attributes a ON a.id = vv.attribute_id WHERE vv.variant_id = v.id), '') AS options,
          (SELECT json_agg(json_build_object('id', vu.id, 'unit_id', u.id, 'unit', u.name, 'unit_code', u.code,
-                   'quantity', vu.quantity, 'selling_price', vu.selling_price, 'barcode', vu.barcode, 'measure', u.measure) ORDER BY vu.quantity)
+                   'quantity', vu.quantity, 'selling_price', vu.selling_price, 'barcode', vu.barcode, 'mrp', vu.mrp, 'measure', u.measure) ORDER BY vu.quantity)
           FROM variant_units vu JOIN units u ON u.id = vu.unit_id WHERE vu.variant_id = v.id) AS units
   FROM variants v JOIN products p ON p.id = v.product_id JOIN categories c ON c.id = p.category_id`;
 
@@ -257,6 +259,7 @@ export function registerCatalog(app: Express) {
           `SELECT v.id, v.attribute_id, v.code, a.position FROM attribute_values v JOIN attributes a ON a.id = v.attribute_id WHERE v.id = ANY($1)`,
           [allIds])).rows.map((r) => [r.id, r]));
 
+      const unitIds: number[] = [];
       let usedAttrs: string | null = null;
       const combos = new Set<string>();
       for (const v of b.variants) {
@@ -280,9 +283,10 @@ export function registerCatalog(app: Express) {
           await c.query('INSERT INTO variant_values (variant_id, attribute_id, attribute_value_id) VALUES ($1, $2, $3)',
             [variant.id, x.attribute_id, x.id]);
         for (const u of v.units)
-          await c.query('INSERT INTO variant_units (variant_id, unit_id, quantity, selling_price, barcode) VALUES ($1, $2, $3, $4, $5)',
-            [variant.id, u.unit_id, u.quantity, u.selling_price, u.barcode]);
+          unitIds.push(Number((await c.query('INSERT INTO variant_units (variant_id, unit_id, quantity, selling_price, barcode, mrp) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+            [variant.id, u.unit_id, u.quantity, u.selling_price, u.barcode, u.mrp ?? null])).rows[0].id));
       }
+      await barcodesOnSave(c, unitIds);
       return p;
     });
     res.status(201).json(product);
@@ -306,7 +310,7 @@ export function registerCatalog(app: Express) {
     const b = z.object({ name: z.string().trim().min(1).max(150).optional(), description: z.string().optional(), is_active: z.boolean().optional(),
       supplier_id: id.nullable().optional(), track_batch: z.boolean().optional(), expiry_warn_days: z.coerce.number().int().min(1).max(365).optional(),
       tare: qty.optional(), min_qty: qty.optional(), confirm_qty: qty.positive().nullish(), quick_qty: z.array(qty.positive()).max(6).optional(),
-      shelf_hours: z.coerce.number().int().min(1).max(8760).nullish() }).parse(req.body);
+      shelf_hours: z.coerce.number().int().min(1).max(8760).nullish(), label_name: z.string().trim().max(150).optional() }).parse(req.body);
     const pid = id.parse(req.params.id);
     const out = await tx(async (c) => {
       const was = (await c.query('SELECT track_batch FROM products WHERE id = $1 FOR UPDATE', [pid])).rows[0] ?? fail(404, 'Product not found');
@@ -314,10 +318,10 @@ export function registerCatalog(app: Express) {
         is_active = COALESCE($4, is_active), supplier_id = CASE WHEN $5 THEN $6 ELSE supplier_id END,
         track_batch = COALESCE($7, track_batch), expiry_warn_days = COALESCE($8, expiry_warn_days),
         tare = COALESCE($9, tare), min_qty = COALESCE($10, min_qty), confirm_qty = CASE WHEN $11 THEN $12 ELSE confirm_qty END,
-        quick_qty = COALESCE($13, quick_qty), shelf_hours = CASE WHEN $14 THEN $15 ELSE shelf_hours END WHERE id = $1 RETURNING *`,
+        quick_qty = COALESCE($13, quick_qty), shelf_hours = CASE WHEN $14 THEN $15 ELSE shelf_hours END, label_name = COALESCE($16, label_name) WHERE id = $1 RETURNING *`,
         [pid, b.name ?? null, b.description ?? null, b.is_active ?? null, b.supplier_id !== undefined, b.supplier_id ?? null,
           b.track_batch ?? null, b.expiry_warn_days ?? null, b.tare ?? null, b.min_qty ?? null, b.confirm_qty !== undefined, b.confirm_qty ?? null,
-          b.quick_qty ?? null, b.shelf_hours !== undefined, b.shelf_hours ?? null])).rows[0];
+          b.quick_qty ?? null, b.shelf_hours !== undefined, b.shelf_hours ?? null, b.label_name ?? null])).rows[0];
       if (b.track_batch === true && !was.track_batch) {
         // Switched on: what is already on the shelf becomes one "expiry unknown" batch per variant, to be dated on the Expiry page.
         await c.query('UPDATE batches SET quantity = 0 WHERE variant_id IN (SELECT id FROM variants WHERE product_id = $1)', [pid]);
@@ -346,17 +350,20 @@ export function registerCatalog(app: Express) {
       reorder_level: z.coerce.number().int().min(0).optional(),
       is_active: z.boolean().optional(),
       scale_code: z.string().trim().regex(/^[0-9]{0,6}$/, 'Scale code is up to 6 digits').nullish(),
-      units: z.array(z.object({ id, selling_price: money, barcode: z.string().trim().max(50).nullish().transform((s) => s || null) })).default([]),
+      units: z.array(z.object({ id, selling_price: money, barcode: z.string().trim().max(50).nullish().transform((s) => s || null), mrp: money.nullish() })).default([]),
+      net_qty: z.coerce.number().positive().max(1e7).nullish(), net_unit_id: id.nullish(),
     }).parse(req.body);
     await tx(async (c) => {
       const r = await c.query('UPDATE variants SET reorder_level = COALESCE($2, reorder_level), is_active = COALESCE($3, is_active) WHERE id = $1',
         [vid, b.reorder_level ?? null, b.is_active ?? null]);
       if (!r.rowCount) fail(404, 'Variant not found');
       if (b.scale_code !== undefined) await c.query('UPDATE variants SET scale_code = $2 WHERE id = $1', [vid, b.scale_code || null]).catch(scaleTaken);
+      if (b.net_qty !== undefined) await c.query('UPDATE variants SET net_qty = $2, net_unit_id = $3 WHERE id = $1', [vid, b.net_qty || null, b.net_qty ? b.net_unit_id ?? null : null]);
       for (const u of b.units) {
         const old = (await c.query('SELECT selling_price FROM variant_units WHERE id = $1 AND variant_id = $2 FOR UPDATE', [u.id, vid])).rows[0]
           ?? fail(400, `Unit ${u.id} is not part of this variant`);
-        await c.query('UPDATE variant_units SET selling_price = $2, barcode = $3 WHERE id = $1', [u.id, u.selling_price, u.barcode]);
+        await c.query('UPDATE variant_units SET selling_price = $2, barcode = $3, mrp = CASE WHEN $4 THEN $5 ELSE mrp END WHERE id = $1', [u.id, u.selling_price, u.barcode, u.mrp !== undefined, u.mrp ?? null])
+          .catch((e) => { if ((e as { constraint?: string }).constraint === 'variant_units_barcode_key') fail(409, `Barcode ${u.barcode} is already on another item`); throw e; });
         if (cents(old.selling_price) !== cents(u.selling_price)) await logPrice(c, u.id, old.selling_price, u.selling_price, 'Edited on Products', by);
       }
     });

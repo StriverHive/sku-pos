@@ -4,6 +4,7 @@ import { HistoryModal } from './History';
 import { showDate } from './Batches';
 import { RestrictionFields, useRestrictedRules } from '../setup/RestrictionEdit';
 import type { Restriction } from '../../app/api';
+import { PrintLabels, useLabels, type PrintItem } from './Labels';
 import { api, apiAll, packs, pathOf, qtyText, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
 
 // Amounts typed in the selling unit (0.25 kg) ↔ kept in the smallest unit (250 g).
@@ -18,6 +19,9 @@ export function Products({ sub = '' }: { sub?: string }) {
   const [editing, setEditing] = useState<Variant | null>(null);
   const [q, setQ] = useState(decodeURIComponent(sub)); // #products/<sku> opens filtered (from Search)
   const [filter, setFilter] = useState<Filter>('all');
+  const L = useLabels();
+  const [pick, setPick] = useState<Set<number>>(new Set());
+  const [printing, setPrinting] = useState<PrintItem[] | null>(null);
   const load = () => apiAll<Variant>('/variants?all=1').then(setList);
   useEffect(() => { load(); }, []);
 
@@ -32,7 +36,11 @@ export function Products({ sub = '' }: { sub?: string }) {
   return (
     <>
       <div className="spread"><h1>Products</h1>
-        {!adding && <button className="primary" onClick={() => setAdding(true)}>+ Add product</button>}</div>
+        <span className="row tight">
+          {L && <span data-tip={pick.size ? undefined : 'Tick items in the list first'}><button disabled={!pick.size} onClick={() => setPrinting(list.filter((v) => pick.has(v.id)).map((v) => (
+            { variant_unit_id: v.units[0].id, copies: 1, batches: v.batches ?? undefined })))}>Print labels{pick.size ? ` (${pick.size})` : ''}</button></span>}
+          {!adding && <button className="primary" onClick={() => setAdding(true)}>+ Add product</button>}</span></div>
+      {printing && <PrintLabels items={printing} onClose={(ok) => { setPrinting(null); if (ok) setPick(new Set()); }} />}
       {adding && <AddProduct done={() => { setAdding(false); load(); }} />}
       <div className="row">
         <input className="grow" placeholder="Search name, SKU or category" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -44,11 +52,14 @@ export function Products({ sub = '' }: { sub?: string }) {
       </div>
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <table>
-          <thead><tr><th>Product</th><th>SKU</th><th>Category</th><th>Sells as</th><th className="r">Cost / piece</th><th className="r">Margin</th><th className="r">Stock</th></tr></thead>
+          <thead><tr>{L && <th><input type="checkbox" aria-label="Select all shown" checked={shown.length > 0 && shown.every((v) => pick.has(v.id))}
+            onChange={(e) => setPick(e.target.checked ? new Set(shown.map((v) => v.id)) : new Set())} /></th>}<th>Product</th><th>SKU</th><th>Category</th><th>Sells as</th><th className="r">Cost / piece</th><th className="r">Margin</th><th className="r">Stock</th></tr></thead>
           <tbody>{shown.map((v) => {
             const base = v.units[0], m = v.measure;
             return (
               <tr key={v.id} className={'click' + (active(v) ? '' : ' void')} onClick={() => setEditing(v)} title="Click to edit">
+                {L && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${v.product_name} ${v.options}`} checked={pick.has(v.id)}
+                  onChange={() => setPick((s) => { const n = new Set(s); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n; })} /></td>}
                 <td><b>{v.product_name}</b>{v.restrict && Object.keys(v.restrict).length > 0 && <span className="badge low" style={{ marginLeft: 6 }} title="Restricted item">{v.restrict.age !== undefined ? `${v.restrict.age || 18}+` : v.restrict.rx ? 'Rx' : 'Restricted'}</span>}<div className="muted">{v.options}</div></td>
                 <td className="mono">{v.sku}</td>
                 <td>{v.category_name}</td>
@@ -80,7 +91,21 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
   const [track, setTrack] = useState(!!v.track_batch);
   const [warn, setWarn] = useState(String(v.expiry_warn_days ?? 30));
   const [prices, setPrices] = useState<{ id: number; unit: string; pack: number; old_price: number; new_price: number; reason: string; prepared_by: string; created_at: string }[] | null>(null);
-  const [units, setUnits] = useState(v.units.map((u) => ({ id: u.id, selling_price: String(u.selling_price), barcode: u.barcode ?? '' })));
+  const [units, setUnits] = useState(v.units.map((u) => ({ id: u.id, selling_price: String(u.selling_price), barcode: u.barcode ?? '', mrp: u.mrp == null ? '' : String(u.mrp) })));
+  // Labels (Setup → Features): MRP, the name in a 2nd language, net content for the price per kg / litre.
+  const L = useLabels();
+  const [labelName, setLabelName] = useState(v.label_name ?? '');
+  const [net, setNet] = useState({ qty: v.net_qty ? String(v.net_qty) : '', unit: v.net_unit_id ?? 0 });
+  const [measures, setMeasures] = useState<Unit[]>([]);
+  useEffect(() => { api<Unit[]>('/units').then((u) => setMeasures(u.filter((x) => x.measure !== 'count'))).catch(() => {}); }, []);
+  const [printing, setPrinting] = useState(false);
+  const makeCodes = async () => {
+    try {
+      await api('/labels/barcodes', { variant_ids: [v.id] });
+      const now = (await api<Variant[]>(`/variants?all=1&q=${encodeURIComponent(v.sku)}`)).find((x) => x.id === v.id);
+      if (now) setUnits((x) => x.map((y) => ({ ...y, barcode: y.barcode || (now.units.find((u) => u.id === y.id)?.barcode ?? '') })));
+    } catch (e) { setErr((e as Error).message); }
+  };
   // Sold by measure (weighing scale): amounts are shown in the selling unit (kg) and kept in the smallest (g).
   const m = v.measure, size = m?.size ?? 1;
   const [ms, setMs] = useState({ scale: v.scale_code ?? '', tare: fromBase(v.tare, size), min: fromBase(v.min_qty, size), confirm: fromBase(v.confirm_qty, size),
@@ -94,18 +119,21 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
 
   const save = () => run(async () => {
     if (!track && v.track_batch && !await ask(`Stop tracking batches for every variant of ${v.product_name}? Its expiry dates are forgotten.`)) throw new Error('Not saved');
-    if (name !== v.product_name || sup !== (v.supplier_id ?? 0) || track !== !!v.track_batch || Number(warn) !== v.expiry_warn_days || m)
-      await api(`/products/${v.product_id}`, { name, supplier_id: sup || null, track_batch: track, expiry_warn_days: Number(warn) || 30,
+    if (name !== v.product_name || sup !== (v.supplier_id ?? 0) || track !== !!v.track_batch || Number(warn) !== v.expiry_warn_days || m || labelName !== (v.label_name ?? ''))
+      await api(`/products/${v.product_id}`, { name, supplier_id: sup || null, track_batch: track, expiry_warn_days: Number(warn) || 30, label_name: labelName,
         ...(m ? { tare: toBase(ms.tare, size), min_qty: toBase(ms.min, size), confirm_qty: toBase(ms.confirm, size) || null,
           quick_qty: ms.quick.split(',').map((x) => toBase(x.trim(), size)).filter((x) => x > 0), shelf_hours: Number(ms.shelf) || null } : {}) });
     if (JSON.stringify(rs) !== JSON.stringify(v.own_restrict ?? null)) await api(`/products/${v.product_id}/restrictions`, { restrictions: rs });
-    await api(`/variants/${v.id}`, { reorder_level: m ? toBase(reorder, size) : Number(reorder), ...(m ? { scale_code: ms.scale } : {}), units: units.map((u) => ({ ...u, selling_price: Number(u.selling_price) })) });
+    await api(`/variants/${v.id}`, { reorder_level: m ? toBase(reorder, size) : Number(reorder), ...(m ? { scale_code: ms.scale } : {}), units: units.map((u) => ({ ...u, selling_price: Number(u.selling_price), mrp: u.mrp === '' ? null : Number(u.mrp) })),
+      ...(!m && net.qty && !net.unit ? (() => { throw new Error('Pick the unit of the net content'); })() : {}),
+      ...(!m ? { net_qty: Number(net.qty) || null, net_unit_id: net.unit || null } : {}) });
   });
 
   return (
     <div className="backdrop" onClick={() => close(false)}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="spread"><h2>Edit {v.product_name} {v.options}</h2><span><span className="mono">{v.sku}</span> <button onClick={() => { location.hash = `stock-count/${v.sku}`; }}>Count this item</button> <button onClick={() => setHist(true)}>Stock history</button></span></div>
+        <div className="spread"><h2>Edit {v.product_name} {v.options}</h2><span><span className="mono">{v.sku}</span> <button onClick={() => { location.hash = `stock-count/${v.sku}`; }}>Count this item</button> <button onClick={() => setHist(true)}>Stock history</button>{L && <> <button onClick={() => setPrinting(true)}>Print labels</button></>}</span></div>
+        {printing && <PrintLabels items={v.units.map((u, i) => ({ variant_unit_id: u.id, copies: i === 0 ? 1 : 0, batches: v.batches ?? undefined }))} onClose={() => setPrinting(false)} />}
         {hist && <HistoryModal v={v} onClose={() => setHist(false)} />}
         <p className="muted">The SKU and pack sizes are fixed once saved. Cost is the average of all deliveries and changes when you receive stock. To change the stock number, use Stock count.</p>
         <div className="row"><span style={{ width: 150 }}>Product name</span><input className="grow" value={name} onChange={(e) => setName(e.target.value)} /></div>
@@ -114,6 +142,13 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
             <option value={0}>None</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
         <div className="row"><span style={{ width: 150 }}>Reorder when at or below</span>
           <input className="num" value={reorder} onChange={(e) => setReorder(e.target.value.replace(m ? /[^\d.]/g : /\D/g, ''))} /> {m ? m.code.toLowerCase() : v.units[0].unit}</div>
+        {L?.rules.second_name && <div className="row"><span style={{ width: 150 }}>Name on labels, 2nd language</span>
+          <input className="grow" value={labelName} maxLength={150} placeholder="e.g. মিনিকেট চাল" onChange={(e) => setLabelName(e.target.value)} /></div>}
+        {L && L.rules.unit_price !== 'off' && !m && <div className="row"><span style={{ width: 150 }} data-tip="For the price per kg or litre on shelf labels">Net content of one {v.units[0].unit.toLowerCase()}</span>
+          <input className="num" aria-label="Net content" value={net.qty} onChange={(e) => setNet((x) => ({ ...x, qty: e.target.value.replace(/[^\d.]/g, '') }))} />
+          <select aria-label="Net content unit" value={net.unit} onChange={(e) => setNet((x) => ({ ...x, unit: Number(e.target.value) }))}>
+            <option value={0}>unit…</option>{measures.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+          <span className="muted">e.g. 500 Gram, 1.5 Litre</span></div>}
         {m && <MeasureRows unit={m.code.toLowerCase()} value={ms} onChange={(p) => setMs((x) => ({ ...x, ...p }))} fixed={`Sold by ${m.name}, price per ${m.code.toLowerCase()}. Fixed once saved`} />}
         <div className="row"><span style={{ width: 150 }}>Batches and expiry</span>
           <label><input type="checkbox" checked={track} onChange={(e) => setTrack(e.target.checked)} /> Track expiry dates (all variants of this product)</label>
@@ -137,7 +172,8 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
                 <td className="r">{b.quantity}</td></tr>))}</tbody>
           </table>)}
         <table style={{ margin: '8px 0 12px' }}>
-          <thead><tr><th>Sold as</th><th>Price ({cur()})</th><th>Barcode</th><th className="r">Margin</th></tr></thead>
+          <thead><tr><th>Sold as</th><th>Price ({cur()})</th>{L?.rules.mrp && <th data-tip="The printed maximum price, where the law asks for it">MRP</th>}
+            <th>Barcode{L && units.some((u) => !u.barcode.trim()) && <> <button className="link" onClick={makeCodes}>Make barcodes</button></>}</th><th className="r">Margin</th></tr></thead>
           <tbody>{v.units.map((u, i) => {
             const price = Number(units[i].selling_price);
             const cost = v.cost_price * (m && u.quantity === 1 ? size : u.quantity);
@@ -145,6 +181,7 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
               <tr key={u.id}>
                 <td>{m && u.quantity === 1 ? `Per ${m.code.toLowerCase()}` : <>{u.unit}{u.quantity > 1 && ` of ${qtyText(u.quantity, m)}`}</>}<div className="muted">cost {tk(cost)}</div></td>
                 <td><input className="num" value={units[i].selling_price} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, selling_price: e.target.value } : y)))} /></td>
+                {L?.rules.mrp && <td><input className="num" aria-label="MRP" value={units[i].mrp} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, mrp: e.target.value.replace(/[^\d.]/g, '') } : y)))} /></td>}
                 <td><input value={units[i].barcode} onChange={(e) => setUnits((x) => x.map((y, j) => (j === i ? { ...y, barcode: e.target.value } : y)))} /></td>
                 <td className={'r ' + (price < cost ? 'err' : '')}>{price ? Math.round(((price - cost) / price) * 100) : 0}%</td>
               </tr>

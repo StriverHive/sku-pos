@@ -46,6 +46,7 @@ import { ChartOfAccounts, DepartmentProfit } from '../pages/reports/Departments'
 import { Devices, NotApproved } from '../pages/setup/ScanShop';
 import { Shopper } from '../pages/shop/Shopper';
 import { ScanGoReport } from '../pages/sales/ScanGo';
+import { LabelsPage } from '../pages/inventory/Labels';
 
 // Line icons (24px grid, 1.5 stroke), one per module.
 const ICONS: Record<string, string> = {
@@ -93,6 +94,7 @@ const NAV: Group[] = [
     { key: 'stock-count', label: 'Stock count', page: StockCount },
     { key: 'transfers', label: 'Transfers', page: Transfers },
     { key: 'expiry', label: 'Expiry', page: Expiry },
+    { key: 'labels', label: 'Labels to print', page: LabelsPage },
     { key: 'stock-history', label: 'Stock history', page: StockHistory },
   ] },
   { key: 'money', label: 'Money', items: [

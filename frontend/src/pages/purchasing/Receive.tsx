@@ -4,6 +4,7 @@ import { api, ApiError, packs, tk, type Grn, type Supplier, type Variant } from 
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
 import { GRNDoc } from '../../components/Docs';
 import { useStore } from '../../components/StorePicker';
+import { PrintLabels, useLabels, type PrintItem } from '../inventory/Labels';
 
 type Line = { v: Variant; unitId: number; qty: number; cost: string; batches: BatchRow[] };
 
@@ -30,6 +31,17 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   const [store, , storePick] = useStore('Into');
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [check, setCheck] = useState<{ items: PriceItem[]; min: number } | null>(null);
+  // Labels for a delivery: one sticker per piece that arrived.
+  const L = useLabels();
+  const [labels, setLabels] = useState<PrintItem[] | null>(null);
+  const [lastId, setLastId] = useState<number | null>(null);
+  const deliveryLabels = async (rid: number) => {
+    try {
+      const items = await api<PrintItem[]>(`/labels/receipt/${rid}`);
+      if (!items.length) return setMsg({ err: 'Nothing in this delivery needs a sticker (items sold by weight are weighed instead)' });
+      setLabels(items);
+    } catch (e) { setMsg({ err: (e as Error).message }); }
+  };
 
   const search = () => api<Variant[]>(`/variants?q=${encodeURIComponent(q)}`).then(setFound).catch(() => {});
   useEffect(() => { const t = setTimeout(search, 200); return () => clearTimeout(t); }, [q]);
@@ -46,11 +58,11 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   const save = async (prices?: { variant_unit_id: number; selling_price: number }[]) => {
     setMsg({}); setCheck(null);
     try {
-      const r = await api<{ grn_no: string }>('/quick-purchases', { supplier_id: supplier || undefined, bill_no: bill, warehouse_id: store || undefined,
+      const r = await api<{ id: number; grn_no: string }>('/quick-purchases', { supplier_id: supplier || undefined, bill_no: bill, warehouse_id: store || undefined,
         confirm_price: !!prices, prices: prices ?? [],
         lines: lines.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty, unit_cost: l.cost === '' ? undefined : Number(l.cost),
           batches: l.v.track_batch ? batchPayload(l.batches, l.qty) : undefined })) });
-      setMsg({ ok: `Saved as ${r.grn_no}: ${lines.length} line(s), ${tk(total)}` }); loadGrns();
+      setMsg({ ok: `Saved as ${r.grn_no}: ${lines.length} line(s), ${tk(total)}` }); setLastId(r.id); loadGrns();
       setLines([]); setBill(''); setSupplier(0); search();
     } catch (e) {
       if (e instanceof ApiError && e.data.price_check) return setCheck({ items: e.data.price_check, min: e.data.min_margin });
@@ -117,7 +129,7 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
         {batchErr && <div className="muted">Enter the expiry dates first</div>}
         {check && <PriceCheck items={check.items} min={check.min} onCancel={() => setCheck(null)} onSave={(p) => save(p)} />}
         {msg.err && <div className="err">{msg.err}</div>}
-        {msg.ok && <div className="ok">{msg.ok}</div>}
+        {msg.ok && <div className="ok">{msg.ok}{L && lastId && <> <button onClick={() => deliveryLabels(lastId)}>Print labels for what arrived</button></>}</div>}
       </div>
     </div>}
     {part === 'list' && <><h1>Goods received</h1>
@@ -134,11 +146,13 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
             <td>{g.lines.slice(0, 3).map((l, i) => <div key={i}>{l.quantity} {l.unit} {l.name}</div>)}{g.lines.length > 3 && <div className="muted">+{g.lines.length - 3} more</div>}</td>
             <td className="r">{tk(g.total)}</td>
             <td>{g.prepared_by}</td>
-            <td>{g.voided_at ? <span className="badge out">Cancelled</span> : <><span className="row tight"><button onClick={() => setPrintGrn(g)}>Print</button><button className="danger" onClick={() => cancelGrn(g)}>Cancel</button></span></>}</td>
+            <td>{g.voided_at ? <span className="badge out">Cancelled</span> : <><span className="row tight"><button onClick={() => setPrintGrn(g)}>Print</button>{L && <button onClick={() => deliveryLabels(g.id)}>Labels</button>}<button className="danger" onClick={() => cancelGrn(g)}>Cancel</button></span></>}</td>
           </tr>
         ))}</tbody>
       </table>
     </div></>}
+    {labels && <PrintLabels items={labels} reason="received" onClose={() => setLabels(null)} />}
+    {part === 'list' && msg.err && <div className="err">{msg.err}</div>}
     {printGrn && <GRNDoc grn={printGrn} onClose={() => setPrintGrn(null)} />}
     </>
   );

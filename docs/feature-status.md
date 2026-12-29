@@ -25,14 +25,14 @@ The percentages are estimates: how much of what a strong retail ERP has in that 
 | 2. Returns and exchanges | 85% |
 | 3. Customers, credit, installments, loyalty | 85% |
 | 4. Offers and pricing | 55% |
-| 5. Products (catalog) | 60% |
+| 5. Products (catalog) | 65% |
 | 6. Stock (inventory) | 70% |
 | 7. Buying (purchasing) | 75% |
 | 8. Money and accounting | 85% |
 | 9. Reports | 70% |
 | 10. Branches, stores, counters | 90% |
 | 11. Setup, rules, backups | 88% |
-| 12. Hardware and payments | 45% |
+| 12. Hardware and payments | 50% |
 | 13. Security, users, fraud control | 55% |
 | 14. Working offline, speed, scale | 10% |
 | 15. International (time, money, tax, language) | 25% |
@@ -115,9 +115,9 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Price per branch | ❌ | Later |
 | Price per currency | ❌ | Later, multi-country |
 | Happy hour (time-based offers) | 🟡 | Depends on how offers are set up |
-| Price labels and barcode label printing | ❌ | Next |
+| Price labels and barcode label printing: price stickers, shelf labels (price per kg / L, offer price with old price, MRP), hang tags, carton labels; label roll or A4 sheets with "start at label"; in-store EAN-13 barcodes for items without one; Labels to print list (price changed, offer started or ended, new item, delivery); print record | ✅ | Setup → Features → Labels, on by default; Stock → Labels to print |
 
-## 5. Products (catalog) — 60%
+## 5. Products (catalog) — 65%
 
 | Feature | Status | Note |
 |---|---|---|
@@ -219,14 +219,14 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Database updates (migrations) with a backup first | ✅ | |
 | Cloud backup built in | ❌ | Later; a Google Drive or OneDrive folder works today |
 
-## 12. Hardware and payments — 45%
+## 12. Hardware and payments — 50%
 
 | Feature | Status | Note |
 |---|---|---|
 | Receipt printer, barcode scanner | ✅ | Test at the shop |
 | Cash drawer kick (drawer opens when printing) | ❌ | Next |
 | Weighing scale | ✅ | Live scale via Web Serial (Chrome/Edge), sticker labels EAN-13 / Code128 |
-| Label printer | ❌ | Next |
+| Label printer | ✅ | Any label printer or office printer through the print window; offset per computer. Direct printer language (ZPL/TSPL) later |
 | Card machine connected (the amount is sent to the machine) | ❌ | Later |
 | bKash or Nagad connected (automatic check) | ❌ | Later |
 
@@ -282,7 +282,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 3. Size and colour grid
 4. IMEI and serial numbers
 5. ~~Weighing scale and scale barcodes~~ ✅
-6. Barcode and price label printing
+6. ~~Barcode and price label printing~~ ✅
 7. Automatic re-order suggestions
 8. Best sellers and slow stock report
 9. Bulk product import from a spreadsheet

@@ -7,6 +7,7 @@ import { ask } from '../../components/Dialog';
 import { Row, Section, Segmented } from './Rules';
 import { openCustomerScreen } from '../sales/CustomerScreen';
 import { ScanCard, type ScanRules } from './ScanShop';
+import { LabelCard, type LabelRules } from '../inventory/Labels';
 
 type Feature = { key: string; name: string; branch: boolean; built: boolean; on: boolean };
 type PayRules = { at_till: boolean; overpay: 'advance' | 'ask' | 'change'; unique_ref: boolean; check_mobile: boolean };
@@ -14,7 +15,7 @@ type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_re
 type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
 type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
 type DisplayRules = { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; offer_count: number; clock: boolean; thanks_seconds: number };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules; scan_shop: ScanRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules; scan_shop: ScanRules; labels: LabelRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
@@ -32,6 +33,8 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'Unapproved devices see a code instead of the system', off: 'Any device on the shop network opens everything' },
   scan_shop: { about: "Customers scan items while they shop, on a shop scanner or their own phone, and pay at the Scan & go counter: the till opens the whole basket at once. The till decides spot checks by trust level, and a check that finds unscanned items is recorded. Needs Approved devices.",
     on: 'Shoppers can scan their own basket', off: 'No new baskets; open ones can still be paid' },
+  labels: { about: 'Price stickers, shelf labels, hang tags and carton labels with a barcode, on a label printer or A4 sheets. Items without a barcode get one. The price always comes from the system and every print is recorded; Stock → Labels to print lists shelf labels whose price changed, new items and deliveries.',
+    on: 'Print buttons on Products and deliveries, and the Labels to print list', off: 'No label printing; barcodes already given keep working' },
 };
 const TYPES: [keyof Types, string, string][] = [
   ['age', 'Age check', 'The cashier confirms the buyer is old enough'], ['rx', 'Prescription', 'Rx number, doctor and patient are recorded'],
@@ -73,6 +76,8 @@ export function Features() {
   const setScale = (p: Partial<ScaleRules>) => run(() => api('/features/rules', { key: 'weighing_scale', rules: { ...sr, ...p } }));
   const scr = d.rules.scan_shop;
   const setScan = (p: Partial<ScanRules>) => run(() => api('/features/rules', { key: 'scan_shop', rules: { ...scr, ...p } }));
+  const lr = d.rules.labels;
+  const setLabels = (p: Partial<LabelRules>) => run(() => api('/features/rules', { key: 'labels', rules: { ...lr, ...p } }));
   const setPay = (p: Partial<PayRules>) => run(() => api('/features/rules', { key: 'customer_payments', rules: { ...pr, ...p } }));
 
   return (
@@ -138,6 +143,7 @@ export function Features() {
           {f.key === 'customer_display' && f.on && <DisplayCard r={dr} set={setDisplay} />}
           {f.key === 'weighing_scale' && f.on && <ScaleCard r={sr} set={setScale} />}
           {f.key === 'device_lock' && <Row label="Devices" hint="Approve new devices, name them, or lock one out"><a href="#devices">Open Setup → Devices</a></Row>}
+          {f.key === 'labels' && f.on && <LabelCard r={lr} set={setLabels} />}
           {f.key === 'scan_shop' && f.on && <ScanCard r={scr} set={setScan} branches={d.branches} />}
           {f.key === 'restricted_items' && f.on && <>
             <Row label="Start from" hint="Sets the checks below; change any of them after">

@@ -297,7 +297,7 @@ export async function seed() {
     const cands = (await pool.query(`SELECT l.id, l.sale_id, l.variant_id, v.product_id, s.created_at FROM sale_lines l
       JOIN sales s ON s.id = l.sale_id JOIN variants v ON v.id = l.variant_id JOIN products p ON p.id = v.product_id
       JOIN categories c ON c.id = p.category_id
-      WHERE c.code IN ('TSH', 'PNJ', 'KRT', 'SNKR', 'FRM') AND s.created_at < now() - interval '1 day' ORDER BY s.id DESC`)).rows;
+      WHERE c.code IN ('TSH', 'PNJ', 'KRT', 'SNKR', 'FRM') AND s.voided_at IS NULL AND s.created_at < now() - interval '1 day' ORDER BY s.id DESC`)).rows;
     for (const [i, l] of cands.filter((_, k) => k % 6 === 2).slice(0, 5).entries()) {
       const swap = all.find((v) => v.product_id === l.product_id && v.id !== l.variant_id && stock.get(v.id)! > 0);
       if (i % 2 === 0 && swap) stock.set(swap.id, stock.get(swap.id)! - 1);

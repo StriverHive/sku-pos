@@ -17,9 +17,20 @@ export const FEATURES = {
   weighing_scale: { name: 'Weighing scale', branch: true, built: true },
   device_lock: { name: 'Approved devices', branch: false, built: true },
   scan_shop: { name: 'Scan as you shop', branch: true, built: true },
+  labels: { name: 'Labels', branch: true, built: true },
 } as const;
 export type Feature = keyof typeof FEATURES;
 const KEYS = Object.keys(FEATURES) as [Feature, ...Feature[]];
+
+// One label layout: a roll of labels w×h mm, or an A4 sheet of N labels; the lines shown, in order; what is printed big.
+const FIELDS = ['shop', 'name', 'second', 'options', 'pack', 'price', 'old_price', 'mrp', 'unit_price', 'until', 'barcode', 'sku', 'batch', 'expiry', 'note'] as const;
+const layout = (size: string, lines: (typeof FIELDS)[number][], big: 'price' | 'name' | 'options' = 'price') => z.object({
+  paper: z.enum(['roll', 'a4']).default('roll'),
+  size: z.string().regex(/^\d{2,3}x\d{2,3}$/).refine((s) => s.split('x').every((n) => +n >= 15 && +n <= 150), 'Label size is 15 to 150 mm').default(size),
+  sheet: z.coerce.number().int().refine((n) => [21, 24, 40, 65].includes(n)).default(24),
+  lines: z.array(z.enum(FIELDS)).default(lines),
+  big: z.enum(['price', 'name', 'options']).default(big),
+}).default({});
 
 const RULES = {
   customer_payments: z.object({
@@ -97,6 +108,20 @@ const RULES = {
     wifi_pass: z.string().max(63).default(''),
     privacy_days: z.coerce.number().int().min(7).max(3650).default(90),           // basket history kept this long
   }),
+  labels: z.object({
+    own_code: z.enum(['ean13', 'code128']).default('ean13'),                     // barcode given to items without one
+    prefix: z.string().regex(/^2[0-9]$/).default('21'),                           // in-store EAN-13 range 20–29
+    auto_barcode: z.enum(['save', 'button']).default('save'),                     // when a new product is saved, or only on "Make barcodes"
+    price: z.enum(['normal', 'offer']).default('offer'),                          // offer price with the old one crossed out
+    unit_price: z.enum(['off', 'per_1', 'per_100']).default('per_1'),            // per kg / L / m, or per 100 g / 100 ml
+    mrp: z.boolean().default(true),                                               // the MRP line where an MRP is entered
+    second_name: z.boolean().default(false),                                      // the name in a second language
+    words: z.enum(['en', 'bn', 'ar']).default('en'),                              // fixed words on the label (MRP, Use by…)
+    note: z.string().trim().max(40).default(''),
+    queue: z.object({ price: z.boolean().default(true), offer: z.boolean().default(true), new: z.boolean().default(true), received: z.boolean().default(true) }).default({}),
+    layouts: z.object({ sticker: layout('38x25', ['name', 'options', 'price', 'barcode']), shelf: layout('60x40', ['name', 'options', 'price', 'old_price', 'unit_price', 'mrp', 'until', 'barcode']),
+      tag: layout('40x60', ['shop', 'name', 'options', 'price', 'barcode', 'sku'], 'options'), carton: layout('100x50', ['name', 'options', 'pack', 'barcode', 'sku'], 'name') }).default({}),
+  }),
 } satisfies Partial<Record<Feature, z.ZodTypeAny>>;
 const LABEL: Record<string, string> = { at_till: 'Take payments at the till', overpay: 'More than owed', unique_ref: 'Use a reference only once', check_mobile: 'Mobile payments to check',
   flag_minutes: 'Flag held bills after (min)', types: 'Check types', default_age: 'Minimum age', branch_age: 'Branch ages',
@@ -110,6 +135,8 @@ const LABEL: Record<string, string> = { at_till: 'Take payments at the till', ov
   spot_normal: 'Spot check Normal (%)', spot_trusted: 'Spot check Trusted (%)', spot_items: 'Items to check', full_removals: 'Full check after removals', full_bill: 'Full check over',
   reweigh_over: 'Reweigh weighed items over', reweigh_pct: 'Reweigh difference (%)', to_normal: 'Clean checks to Normal', to_trusted: 'Clean checks to Trusted', watch_days: 'Watch lasts (days)',
   marks: 'Category marks', langs: 'Shopper languages', address: 'Shopper page address', wifi_name: 'Wifi name', wifi_pass: 'Wifi password', privacy_days: 'Keep basket history (days)',
+  own_code: 'Barcode for items without one', auto_barcode: 'Give barcodes', price: 'Price on labels', unit_price: 'Price per unit', mrp: 'MRP line', second_name: 'Second-language name',
+  words: 'Label words', note: 'Label note', queue: 'Add to Labels to print', layouts: 'Label layouts',
   offer_seconds: 'Seconds per offer', offer_count: 'Offers shown', clock: 'Show the clock', thanks_seconds: 'Thank-you screen (s)' };
 export type PaymentRules = z.infer<typeof RULES.customer_payments>;
 
@@ -162,6 +189,7 @@ async function impact(c: Db, key: Feature): Promise<string> {
     const n = Number((await c.query("SELECT count(*) AS n FROM baskets WHERE status IN ('open', 'finished', 'at_till')")).rows[0].n);
     return `No new baskets can start. ${n} basket${n === 1 ? '' : 's'} already started can still be paid at a till. Baskets, checks and trust levels already recorded stay as they are.`;
   }
+  if (key === 'labels') return 'Label buttons and the Labels to print list go away. Barcodes already given and labels already printed keep working at the till; the print record is kept.';
   return 'Nothing has been recorded with it yet.';
 }
 
