@@ -295,6 +295,13 @@ export function Sell() {
         offer: offer?.lines[i]?.discount ? { label: offer.lines[i].label ?? "Offer", off: offer.lines[i].discount } : undefined })),
       customer: customer ? { first: customer.name.split(" ")[0], points: pts?.points ?? null, worth: pts?.rules.on ? Math.floor((pts.points ?? 0) * pts.rules.value) : undefined } : undefined,
       method: method === "Kisti" ? "Installments" : method, method_id: pm?.id,
+      // How the customer is paying, so the screen can show the QR, the card prompt or the change as it is typed.
+      pay: {
+        kind: method === "Split" ? "split" : method === "Credit" ? "credit" : kisti ? "kisti" : isCash ? "cash" : pm?.kind ?? "cash",
+        given: isCash && cash ? Number(cash) || 0 : undefined, change: isCash && cash ? Math.round(change * 100) / 100 : undefined,
+        parts: method === "Split" ? split.filter((r) => Number(r.amount) > 0).map((r) => ({ id: r.id, name: kindOf(r.id)?.name ?? "", kind: kindOf(r.id)?.kind ?? "cash", amount: Number(r.amount) })) : undefined,
+        points: ptsTk || undefined, on_credit: onCredit || undefined, down: kisti ? Number(kisti.down) || 0 : undefined,
+      },
     };
   const screenLive = useCustomerScreen(screenOn, shown2);
 
@@ -681,14 +688,14 @@ export function Sell() {
           setTakePay(false);
           if (d) api<{ customer: Customer }>(`/customers/${customer.id}/statement`).then((s) => setCustomer({ ...customer, owes: s.customer.owes })).catch(() => {});
         }} />}
-        <div className="spread">
+        <div className="spread bill-head">
           <h2>Current bill{cart.length > 0 && <small className="muted bill-count"> · {cart.length} item{cart.length > 1 ? "s" : ""}, {cart.reduce((t, l) => t + l.qty, 0)} pcs</small>}</h2>
           <div className="row tight">
             {screenOn && <button onClick={openCustomerScreen} className={screenLive ? "screen-on" : ""}
               data-tip={screenLive ? "The customer screen is showing this bill" : "Opens the screen facing the customer; drag it to that monitor and press F11"}>
-              {screenLive ? "Customer screen: on" : "Customer screen"}</button>}
+              <span className="long">{screenLive ? "Customer screen: on" : "Customer screen"}</span><span className="short">{screenLive ? "Screen: on" : "Screen"}</span></button>}
             {held > 0 && <button className={heldOld ? "held-flag" : ""} onClick={() => setShowHeld(true)} data-tip={heldOld ? `${heldOld} waiting over ${till?.unpaid?.flag_minutes} min` : undefined}>Held ({held})</button>}
-            {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer">Hold (F8)</button>}
+            {cart.length > 0 && till?.hold_enabled !== false && !ex && <button onClick={hold} title="Put this bill aside and serve the next customer"><span className="long">Hold (F8)</span><span className="short">Hold</span></button>}
             {cart.length > 0 && (
               <button className="link" onClick={async () => {
                 if (await guardCut("clear_bill", subtotal, `${cart.length} item${cart.length > 1 ? "s" : ""}`)) setCart([]);

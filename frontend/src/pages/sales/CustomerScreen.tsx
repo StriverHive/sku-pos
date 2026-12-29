@@ -12,6 +12,7 @@ export type DisplayState = {
   customer?: { first: string; points: number | null; worth?: number };
   method_id?: number; method?: string;
   paid?: number; change?: number;
+  pay?: { kind: string; given?: number; change?: number; parts?: { id: number; name: string; kind: string; amount: number }[]; points?: number; on_credit?: number; down?: number };
 };
 type Info = { on: false } | { on: true; shop: string; till: string; open: boolean; offers: { name: string; describe: string }[]; qr: { id: number; name: string; qr: string }[]; methods?: string[];
   rules: { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; clock: boolean; thanks_seconds: number } };
@@ -120,7 +121,7 @@ export function CustomerScreen() {
   );
 
   if (bill) {
-    const qr = bill.due > 0 ? info.qr.find((q) => q.id === bill.method_id) : undefined;
+    const qr = bill.due > 0 && ['mobile', 'bank'].includes(bill.pay?.kind ?? '') ? info.qr.find((q) => q.id === bill.method_id) : undefined;
     const count = bill.lines.reduce((t, l) => t + l.qty, 0);
     const rows = bill.lines.map((l, i) => ({ ...l, n: i + 1 })).reverse(); // the newest scan on top
     const c = bill.customer && r.name_points ? bill.customer : undefined;
@@ -153,8 +154,8 @@ export function CustomerScreen() {
               <span className="amt">{tk(bill.due)}</span>
               {r.savings && bill.saved > 0 && <span className="cs-saved">You save {tk(bill.saved)} today</span>}
               {bill.method && bill.due > 0 && <div className="row2"><span>Paying by</span><b>{bill.method}</b></div>}
-              {qr && <figure className="cs-qr"><img src={qr.qr} alt={`${qr.name} QR code`} />
-                <figcaption>Scan to pay with {qr.name}<small>Pay exactly {tk(bill.due)}, then show the cashier</small></figcaption></figure>}
+              {(bill.pay?.points ?? 0) > 0 && <div className="row2"><span>Points used</span><b>− {tk(bill.pay!.points!)}</b></div>}
+              {bill.due > 0 && payPart(bill, info.qr)}
             </section>
             {c?.points != null && (
               <section className="cs-card cs-points">
@@ -187,4 +188,36 @@ export function CustomerScreen() {
       </div>
     </div>
   );
+}
+
+const CARD = <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2" /><path d="M2.5 9.5h19M6 15h4" /></svg>;
+
+/** What the customer does to pay: scan a QR, use the card machine, or see their change while the cashier types. */
+function payPart(bill: DisplayState, qrs: { id: number; name: string; qr: string }[]) {
+  const p = bill.pay;
+  if (!p) return null;
+  const qrOf = (id?: number) => qrs.find((q) => q.id === id);
+  const scan = (name: string, amount: number, img?: string) => img
+    ? <figure className="cs-qr"><img src={img} alt={`${name} QR code`} /><figcaption>Scan to pay with {name}<small>Pay exactly {tk(amount)}, then show the cashier</small></figcaption></figure>
+    : <div className="cs-step"><b>Pay {tk(amount)} by {name}</b><small>Then show the cashier the confirmation</small></div>;
+  const cashBox = (given: number, change: number) => change >= 0
+    ? <div className="cs-cash"><div><span>You gave</span><b>{tk(given)}</b></div><div className="chg"><span>Your change</span><b>{tk(change)}</b></div></div>
+    : <div className="cs-cash short"><div><span>You gave</span><b>{tk(given)}</b></div><div className="chg"><span>Still short</span><b>{tk(-change)}</b></div></div>;
+  if (p.kind === 'cash') return p.given ? cashBox(p.given, p.change ?? 0) : null;
+  if (p.kind === 'card') return <div className="cs-step cs-card-pay">{CARD}<div><b>Tap, insert or swipe your card</b><small>On the card machine · {tk(bill.due)}</small></div></div>;
+  if (p.kind === 'mobile' || p.kind === 'bank') return scan(bill.method ?? '', bill.due, qrOf(bill.method_id)?.qr);
+  if (p.kind === 'credit') return <div className="cs-step"><b>Added to your account: {tk(p.on_credit ?? bill.due)}</b>{p.given ? <small>Paid now {tk(p.given)}</small> : null}</div>;
+  if (p.kind === 'kisti') return <div className="cs-step"><b>Installments: {tk(p.on_credit ?? 0)}</b><small>Paid now {tk(p.down ?? 0)}</small></div>;
+  if (p.kind === 'split' && p.parts?.length) {
+    const cashGiven = p.parts.filter((x) => x.kind === 'cash').reduce((t, x) => t + x.amount, 0);
+    const paid = p.parts.reduce((t, x) => t + x.amount, 0);
+    const other = p.parts.find((x) => x.kind === 'mobile' || x.kind === 'bank');
+    return <>
+      <div className="cs-parts">{p.parts.map((x, i) => <div key={i}><span>{x.name}</span><b>{tk(x.amount)}</b></div>)}</div>
+      {other && scan(other.name, other.amount, qrOf(other.id)?.qr)}
+      {cashGiven > 0 && paid >= bill.due && paid - bill.due > 0 && <div className="cs-cash"><div className="chg"><span>Your change</span><b>{tk(Math.round((paid - bill.due) * 100) / 100)}</b></div></div>}
+      {paid < bill.due && <div className="cs-cash short"><div className="chg"><span>Still to pay</span><b>{tk(Math.round((bill.due - paid) * 100) / 100)}</b></div></div>}
+    </>;
+  }
+  return null;
 }

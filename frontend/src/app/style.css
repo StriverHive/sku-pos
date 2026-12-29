@@ -676,3 +676,22 @@ main > .cols:has(> div > .tiles) .cart { height: 100%; }
 .cs-ways div { display: flex; flex-wrap: wrap; gap: 8px; }
 .cs-ways span { padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); font-size: 18px; }
 .cs-ways span.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.cs-cash { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; border-top: 1px solid rgba(255,255,255,.1); padding-top: 16px; }
+.cs-cash div { display: flex; flex-direction: column; gap: 4px; }
+.cs-cash span { color: #9aa6b8; font-size: 18px; }
+.cs-cash b { font-size: 32px; font-weight: 600; }
+.cs-cash .chg b { color: #7fd8b8; font-size: 48px; }
+.cs-cash.short .chg b { color: #f5b36b; }
+.cs-cash > .chg:only-child { grid-column: 1 / -1; }
+.cs-step { display: flex; gap: 16px; align-items: center; border-top: 1px solid rgba(255,255,255,.1); padding-top: 16px; }
+.cs-step b { display: block; font-size: 24px; font-weight: 500; }
+.cs-step small { display: block; color: #9aa6b8; font-size: 16px; margin-top: 4px; }
+.cs-card-pay svg { color: #7fd8b8; flex: none; }
+.cs-parts { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255,255,255,.1); padding-top: 14px; }
+.cs-parts div { display: flex; justify-content: space-between; font-size: 20px; color: #c3ccd8; }
+.cs-parts b { color: #fff; font-weight: 500; }
+/* Till bill header: short button labels when the panel is narrow. */
+.bill-head { flex-wrap: wrap; gap: 4px 8px; }
+.bill-head h2 { white-space: nowrap; }
+.bill-head .short { display: none; }
+@media (max-width: 1599px) { .bill-head .long { display: none; } .bill-head .short { display: inline; } .bill-head button { padding-inline: 10px; } }
