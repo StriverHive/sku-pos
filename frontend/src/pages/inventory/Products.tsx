@@ -19,8 +19,6 @@ export function Products({ sub = '' }: { sub?: string }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Variant | null>(null);
   const [where, setWhere] = useState<Variant | null>(null);
-  const [storeCount, setStoreCount] = useState(1);
-  useEffect(() => { api<{ warehouses: { is_active: boolean; is_system?: boolean }[] }>('/structure').then((x) => setStoreCount(x.warehouses.filter((w) => w.is_active && !w.is_system).length)).catch(() => {}); }, []);
   const [q, setQ] = useState(decodeURIComponent(sub)); // #products/<sku> opens filtered (from Search)
   const [filter, setFilter] = useState<Filter>('all');
   const L = useLabels();
@@ -57,24 +55,27 @@ export function Products({ sub = '' }: { sub?: string }) {
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <table>
           <thead><tr>{L && <th><input type="checkbox" aria-label="Select all shown" checked={shown.length > 0 && shown.every((v) => pick.has(v.id))}
-            onChange={(e) => setPick(e.target.checked ? new Set(shown.map((v) => v.id)) : new Set())} /></th>}<th>Product</th><th>SKU</th><th>Category</th><th>Sells as</th><th className="r">Cost / piece</th><th className="r">Margin</th><th className="r">Stock</th></tr></thead>
+            onChange={(e) => setPick(e.target.checked ? new Set(shown.map((v) => v.id)) : new Set())} /></th>}<th>Product</th><th>SKU</th><th>Category</th><th>Sells as</th><th className="r">Cost / piece</th><th className="r">Margin</th><th className="r">Stock</th><th><span className="sr-only">Edit</span></th></tr></thead>
           <tbody>{shown.map((v) => {
             const base = v.units[0], m = v.measure;
             return (
-              <tr key={v.id} className={'click' + (active(v) ? '' : ' void')} onClick={() => setEditing(v)} title="Click to edit">
-                {L && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${v.product_name} ${v.options}`} checked={pick.has(v.id)}
+              <tr key={v.id} className={active(v) ? '' : 'void'}>
+                {L && <td><input type="checkbox" aria-label={`Select ${v.product_name} ${v.options}`} checked={pick.has(v.id)}
                   onChange={() => setPick((s) => { const n = new Set(s); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n; })} /></td>}
-                <td><b>{v.product_name}</b>{v.restrict && Object.keys(v.restrict).length > 0 && <span className="badge low" style={{ marginLeft: 6 }} title="Restricted item">{v.restrict.age !== undefined ? `${v.restrict.age || 18}+` : v.restrict.rx ? 'Rx' : 'Restricted'}</span>}<div className="muted">{v.options}</div></td>
+                <td><button className="name-link" onClick={() => setEditing(v)} data-tip="Open product details">{v.product_name}</button>{v.restrict && Object.keys(v.restrict).length > 0 && <span className="badge low" style={{ marginLeft: 6 }} title="Restricted item">{v.restrict.age !== undefined ? `${v.restrict.age || 18}+` : v.restrict.rx ? 'Rx' : 'Restricted'}</span>}<div className="muted">{v.options}</div></td>
                 <td className="mono">{v.sku}</td>
                 <td>{v.category_name}</td>
                 <td>{v.units.map((u) => <div key={u.id}>{m && u.quantity === 1 ? `per ${m.code.toLowerCase()}` : `${u.unit}${u.quantity > 1 ? ` of ${qtyText(u.quantity, m)}` : ''}`} · {tk(u.selling_price)}{u.next_price != null && <span className="badge low" data-tip="New price, starts after the last drawer closes" style={{ marginLeft: 6 }}>{tk(Number(u.next_price))} next</span>}</div>)}</td>
                 <td className="r">{tk(v.cost_price * (m?.size ?? 1))}{m && <div className="muted">per {m.code.toLowerCase()}</div>}</td>
                 <td className="r">{base.selling_price ? Math.round(((base.selling_price - v.cost_price * (m?.size ?? 1)) / base.selling_price) * 100) : 0}%</td>
-                <td className="r"><span className={'badge ' + (v.stock_quantity === 0 ? 'out' : v.stock_quantity <= v.reorder_level ? 'low' : '')}>{qtyText(v.stock_quantity, m)}</span>
+                <td className="r"><button className="stock-btn" onClick={() => setWhere(v)} aria-label={`Stock by location for ${v.product_name}`}
+                    data-tip={'See stock in each store and warehouse' + ((v.stores ?? []).length ? ': ' + (v.stores ?? []).map((x) => `${x.name} ${x.quantity}`).join(' · ') : '')}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
+                  <span className={'badge ' + (v.stock_quantity === 0 ? 'out' : v.stock_quantity <= v.reorder_level ? 'low' : '')}>{qtyText(v.stock_quantity, m)}</span></button>
                   {!m && <div className="muted">{packs(v.stock_quantity, v.units)}</div>}
-                  {storeCount > 1 && <div><button className="link" onClick={(e) => { e.stopPropagation(); setWhere(v); }}
-                    data-tip={(v.stores ?? []).map((x) => `${x.name} ${x.quantity}`).join(' · ') || 'No stock in any store'}>Stores</button></div>}
                   {!!v.expired_qty && <span className="badge expired">{v.expired_qty} expired</span>}</td>
+                <td className="r"><button className="icon-btn" onClick={() => setEditing(v)} aria-label={`Edit ${v.product_name}`} data-tip="Edit product">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" /></svg></button></td>
               </tr>
             );
           })}</tbody>
@@ -89,6 +90,7 @@ export function Products({ sub = '' }: { sub?: string }) {
 
 function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => void }) {
   const [hist, setHist] = useState(false);
+  const [where, setWhere] = useState(false);
   const [name, setName] = useState(v.product_name);
   const [sup, setSup] = useState(v.supplier_id ?? 0);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -140,9 +142,10 @@ function EditVariant({ v, close }: { v: Variant; close: (changed: boolean) => vo
   return (
     <div className="backdrop" onClick={() => close(false)}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="spread"><h2>Edit {v.product_name} {v.options}</h2><span><span className="mono">{v.sku}</span> <button onClick={() => { location.hash = `stock-count/${v.sku}`; }}>Count this item</button> <button onClick={() => setHist(true)}>Stock history</button>{L && <> <button onClick={() => setPrinting(true)}>Print labels</button></>}</span></div>
+        <div className="spread"><h2>Edit {v.product_name} {v.options}</h2><span><span className="mono">{v.sku}</span> <button onClick={() => { location.hash = `stock-count/${v.sku}`; }}>Count this item</button> <button onClick={() => setWhere(true)}>Stock by location</button> <button onClick={() => setHist(true)}>Stock history</button>{L && <> <button onClick={() => setPrinting(true)}>Print labels</button></>}</span></div>
         {printing && <PrintLabels items={v.units.map((u, i) => ({ variant_unit_id: u.id, copies: i === 0 ? 1 : 0, batches: v.batches ?? undefined }))} onClose={() => setPrinting(false)} />}
         {hist && <HistoryModal v={v} onClose={() => setHist(false)} />}
+        {where && <StoresPopup v={v} close={() => setWhere(false)} />}
         <p className="muted">The SKU and pack sizes are fixed once saved. Cost is the average of all deliveries and changes when you receive stock. To change the stock number, use Stock count.</p>
         <div className="row"><span style={{ width: 150 }}>Product name</span><input className="grow" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="row"><span style={{ width: 150 }}>Usual supplier</span>

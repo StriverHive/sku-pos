@@ -21,18 +21,18 @@ export function StoresPopup({ v, close }: { v: Variant; close: (changed: boolean
   const total = (d?.stores.reduce((t, s) => t + Number(s.quantity), 0) ?? 0) + onWay;
   return (
     <div className="backdrop" onClick={() => close(!!msg)}>
-      <div className="modal wide" role="dialog" aria-label="Stock in each store" onClick={(e) => e.stopPropagation()}>
-        <div className="spread"><h2 style={{ margin: 0 }}>{v.product_name} <span className="muted">{v.options}</span></h2><span className="muted mono">{v.sku}</span></div>
+      <div className="modal wide" role="dialog" aria-label="Stock by location" onClick={(e) => e.stopPropagation()}>
+        <div className="spread"><div><h2 style={{ margin: 0 }}>Stock by location</h2><div className="muted">{v.product_name} · {v.options}</div></div><span className="muted mono">{v.sku}</span></div>
         {msg && <div className="ok" role="status">{msg}</div>}
         {!d ? <p className="muted">Loading…</p> : <table style={{ marginTop: 12 }}>
-          <thead><tr><th>Store</th><th>Branch</th><th className="r">In stock</th><th>Status</th><th className="r">Value at cost</th><th /></tr></thead>
+          <thead><tr><th>Location</th><th>Type</th><th className="r">In stock</th><th>Status</th><th className="r">Value at cost</th><th /></tr></thead>
           <tbody>
-            {d.stores.map((s) => {
+            {[...d.stores].sort((a, b) => Number(!a.branch) - Number(!b.branch)).map((s) => {
               const q = Number(s.quantity);
               return <tr key={s.id}>
                 <td><b>{s.name}</b>{s.batches && s.batches.length > 0 && v.track_batch &&
                   <div className="muted" style={{ fontSize: 12 }}>{s.batches.map((b) => `Expiry ${exp(b.expiry_date)}: ${b.quantity}`).join(' · ')}</div>}</td>
-                <td>{s.branch ?? <span className="muted">Warehouse</span>}</td>
+                <td>{s.branch ? <span data-tip={s.branch}>Shop</span> : <span className="muted">Warehouse</span>}</td>
                 <td className="r">{amount(q)}</td>
                 <td>{q <= 0 ? <span className="badge out">Out of stock</span> : q <= d.min ? <span className="badge low" data-tip={`At or below the minimum of ${d.min}`}>Low</span> : ''}</td>
                 <td className="r">{tk(Math.round(q * d.cost * 100) / 100)}</td>
