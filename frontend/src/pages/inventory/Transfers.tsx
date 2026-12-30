@@ -85,9 +85,10 @@ export function Transfers() {
   );
 }
 
-function NewTransfer({ stores, onClose, onSaved }: { stores: Store[]; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ from_id: stores[1]?.id ?? 0, to_id: stores[0]?.id ?? 0, priority: 'normal', needed_by: '', note: '' });
-  const [lines, setLines] = useState<{ v: Variant; quantity: number }[]>([]);
+/** start: opened from a product's Stores popup ("Move stock"): the item and the sending store are filled in. */
+export function NewTransfer({ stores, onClose, onSaved, start }: { stores: Store[]; onClose: () => void; onSaved: () => void; start?: { v: Variant; from: number; to?: number } }) {
+  const [f, setF] = useState({ from_id: start?.from ?? stores[1]?.id ?? 0, to_id: start?.to ?? stores.find((x) => x.id !== start?.from)?.id ?? stores[0]?.id ?? 0, priority: 'normal', needed_by: '', note: '' });
+  const [lines, setLines] = useState<{ v: Variant; quantity: number }[]>(start ? [{ v: start.v, quantity: 1 }] : []);
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Variant[]>([]);
   const [err, setErr] = useState('');

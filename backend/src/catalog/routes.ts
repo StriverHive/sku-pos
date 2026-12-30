@@ -339,6 +339,21 @@ export function registerCatalog(app: Express) {
     res.json(out);
   });
 
+  // Products → Stores: the item in every open store (zeros too), its batches there, and what is on the way.
+  app.get('/api/variants/:id/stores', async (req, res) => {
+    const vid = id.parse(req.params.id);
+    const v = (await pool.query('SELECT id, reorder_level, cost_price FROM variants WHERE id = $1', [vid])).rows[0] ?? fail(404, 'Item not found');
+    const stores = (await pool.query(`SELECT w.id, w.name, b.name AS branch, COALESCE(l.quantity, 0) AS quantity,
+        (SELECT json_agg(json_build_object('expiry_date', x.expiry_date, 'quantity', x.quantity) ORDER BY x.expiry_date NULLS FIRST)
+           FROM batches x WHERE x.variant_id = $1 AND x.warehouse_id = w.id AND x.quantity > 0) AS batches
+      FROM warehouses w LEFT JOIN branches b ON b.id = w.branch_id LEFT JOIN stock_levels l ON l.warehouse_id = w.id AND l.variant_id = $1
+      WHERE w.is_active AND NOT w.is_system ORDER BY w.branch_id NULLS LAST, w.id`, [vid])).rows;
+    const moving = (await pool.query(`SELECT t.id, t.trf_no, f.name AS from_name, w.name AS to_name, (l.sent_qty - l.received_qty - l.damaged_qty) AS quantity
+      FROM stock_transfer_lines l JOIN stock_transfers t ON t.id = l.transfer_id JOIN warehouses f ON f.id = t.from_id JOIN warehouses w ON w.id = t.to_id
+      WHERE l.variant_id = $1 AND t.status = 'sent' AND l.sent_qty > l.received_qty + l.damaged_qty ORDER BY t.id`, [vid])).rows;
+    res.json({ min: v.reorder_level, cost: Number(v.cost_price), stores, moving });
+  });
+
   app.get('/api/variants/:id/prices', async (req, res) => {
     res.json((await pool.query(`SELECT x.*, u.name AS unit, vu.quantity AS pack FROM price_changes x JOIN variant_units vu ON vu.id = x.variant_unit_id
       JOIN units u ON u.id = vu.unit_id WHERE vu.variant_id = $1 ORDER BY x.id DESC LIMIT 100`, [id.parse(req.params.id)])).rows);

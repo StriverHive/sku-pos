@@ -5,6 +5,7 @@ import { showDate } from './Batches';
 import { RestrictionFields, useRestrictedRules } from '../setup/RestrictionEdit';
 import type { Restriction } from '../../app/api';
 import { PrintLabels, useLabels, type PrintItem } from './Labels';
+import { StoresPopup } from './StoresPopup';
 import { api, apiAll, packs, pathOf, qtyText, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
 
 // Amounts typed in the selling unit (0.25 kg) ↔ kept in the smallest unit (250 g).
@@ -17,6 +18,9 @@ export function Products({ sub = '' }: { sub?: string }) {
   const [list, setList] = useState<Variant[]>([]);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Variant | null>(null);
+  const [where, setWhere] = useState<Variant | null>(null);
+  const [storeCount, setStoreCount] = useState(1);
+  useEffect(() => { api<{ warehouses: { is_active: boolean; is_system?: boolean }[] }>('/structure').then((x) => setStoreCount(x.warehouses.filter((w) => w.is_active && !w.is_system).length)).catch(() => {}); }, []);
   const [q, setQ] = useState(decodeURIComponent(sub)); // #products/<sku> opens filtered (from Search)
   const [filter, setFilter] = useState<Filter>('all');
   const L = useLabels();
@@ -68,7 +72,8 @@ export function Products({ sub = '' }: { sub?: string }) {
                 <td className="r">{base.selling_price ? Math.round(((base.selling_price - v.cost_price * (m?.size ?? 1)) / base.selling_price) * 100) : 0}%</td>
                 <td className="r"><span className={'badge ' + (v.stock_quantity === 0 ? 'out' : v.stock_quantity <= v.reorder_level ? 'low' : '')}>{qtyText(v.stock_quantity, m)}</span>
                   {!m && <div className="muted">{packs(v.stock_quantity, v.units)}</div>}
-                  {(v.stores?.length ?? 0) > 1 && <div className="muted">{v.stores!.map((x) => `${x.name} ${x.quantity}`).join(' · ')}</div>}
+                  {storeCount > 1 && <div><button className="link" onClick={(e) => { e.stopPropagation(); setWhere(v); }}
+                    data-tip={(v.stores ?? []).map((x) => `${x.name} ${x.quantity}`).join(' · ') || 'No stock in any store'}>Stores</button></div>}
                   {!!v.expired_qty && <span className="badge expired">{v.expired_qty} expired</span>}</td>
               </tr>
             );
@@ -76,6 +81,7 @@ export function Products({ sub = '' }: { sub?: string }) {
         </table>
         {shown.length === 0 && <p className="muted" style={{ padding: 16 }}>Nothing here.</p>}
       </div>
+      {where && <StoresPopup v={where} close={(changed) => { setWhere(null); if (changed) load(); }} />}
       {editing && <EditVariant v={editing} close={(changed) => { setEditing(null); if (changed) load(); }} />}
     </>
   );
