@@ -108,6 +108,9 @@ export function Sell() {
   };
   const search = useRef<HTMLInputElement>(null);
   const [till, setTill] = useState<TillInfo | null>(null);
+  // What this counter can sell: its own store's stock (a sale takes it from there). Other stores show as a note.
+  const here = (v: Variant) => till?.warehouse_id ? (v.stores?.find((x) => x.warehouse_id === till.warehouse_id)?.quantity ?? 0) : v.stock_quantity;
+  const elsewhere = (v: Variant) => (v.stores ?? []).filter((x) => x.warehouse_id !== till?.warehouse_id && x.quantity > 0);
   const [held, setHeld] = useState(0);
   const [heldOld, setHeldOld] = useState(0); // waiting longer than Unpaid bill control's flag time
   const [showHeld, setShowHeld] = useState(false);
@@ -177,15 +180,15 @@ export function Sell() {
     if (v.measure && u.quantity === 1) {
       const w = await askWeight(v);
       if (!w) return;
-      if (inCart(v.id) + w.qty > v.stock_quantity) return setErr(`Only ${qtyText(v.stock_quantity, v.measure)} of ${v.product_name} in stock`);
+      if (inCart(v.id) + w.qty > here(v)) return setErr(`Only ${qtyText(here(v), v.measure)} of ${v.product_name} in stock`);
       if (!(await restrictedOk(v, w.qty))) return;
       setErr("");
       setCart((c) => [...c, { v, unitId, qty: w.qty, hand: w.hand }]);
       return;
     }
-    if (inCart(v.id) + u.quantity > v.stock_quantity)
+    if (inCart(v.id) + u.quantity > here(v))
       return setErr(
-        `Only ${packs(v.stock_quantity, v.units)} of ${v.product_name} ${v.options} in stock`,
+        `Only ${packs(here(v), v.units)} of ${v.product_name} ${v.options} in stock`,
       );
     if (!(await restrictedOk(v, u.quantity))) return;
     setErr("");
@@ -235,7 +238,7 @@ export function Sell() {
       if (st.kind === "ours" || R?.twice !== "warn") return setErr(`Sticker ${st.code} is already on this bill`);
       if (!(await ask(`Sticker ${st.code} is already on this bill. Add it again (two bags of the same weight)?`, { ok: "Add again" }))) return;
     }
-    if (inCart(v.id) + st.quantity > v.stock_quantity) return setErr(`Only ${qtyText(v.stock_quantity, v.measure)} of ${v.product_name} in stock`);
+    if (inCart(v.id) + st.quantity > here(v)) return setErr(`Only ${qtyText(here(v), v.measure)} of ${v.product_name} in stock`);
     let stickerPrice = false;
     if (R?.price_wins === "ask" && st.printed !== null && st.printed !== st.today)
       stickerPrice = await ask(`${v.product_name}: the sticker says ${tk(st.printed / 100)}, today's price makes it ${tk(st.today / 100)}. Charge the sticker price?`, { ok: "Sticker price" });
@@ -252,7 +255,7 @@ export function Sell() {
     if (!w || w.qty === l.qty) return;
     const was = linePaisa(l, step) / 100, now = linePaisa({ ...l, qty: w.qty }, step) / 100;
     if (now < was && !(await guardCut("remove_item", was - now, `${l.v.product_name}: ${qtyText(l.qty, l.v.measure)} → ${qtyText(w.qty, l.v.measure)}`))) return;
-    if (inCart(l.v.id, i) + w.qty > l.v.stock_quantity) return setErr(`Only ${qtyText(l.v.stock_quantity, l.v.measure)} in stock`);
+    if (inCart(l.v.id, i) + w.qty > here(l.v)) return setErr(`Only ${qtyText(here(l.v), l.v.measure)} in stock`);
     setCart((c) => c.map((x, j) => (j === i ? { ...x, qty: w.qty, hand: w.hand } : x)));
   };
   const step = till?.scale?.rounding ?? 1;
@@ -283,13 +286,13 @@ export function Sell() {
     if (qty < l.qty && !(await guardCut("remove_item", unitOf(l).selling_price * (l.qty - Math.max(qty, 0)),
       `${l.v.product_name}${l.v.options ? ` ${l.v.options}` : ""}: ${l.qty} → ${Math.max(qty, 0)} ${unitOf(l).unit}`))) return;
     const max = Math.floor(
-      (l.v.stock_quantity - inCart(l.v.id, i)) / unitOf(l).quantity,
+      (here(l.v) - inCart(l.v.id, i)) / unitOf(l).quantity,
     );
     const lim = till?.restricted?.types.qty ? l.v.restrict?.qty : undefined;
     if (lim && qty > l.qty && inCart(l.v.id, i) + qty * unitOf(l).quantity > lim)
       return setErr(`${l.v.product_name}: at most ${lim} on one bill`);
     if (qty > max)
-      setErr(`Only ${packs(l.v.stock_quantity, l.v.units)} in stock`);
+      setErr(`Only ${packs(here(l.v), l.v.units)} in stock`);
     else setErr("");
     setCart((c) =>
       qty < 1
@@ -516,7 +519,7 @@ export function Sell() {
       if (!v) { problems.push("an item that is no longer sold"); continue; }
       const u = v.units.find((x) => x.id === l.variant_unit_id)!;
       const used = next.reduce((t, x) => t + (x.v.id === v.id ? x.qty * unitOf(x).quantity : 0), 0);
-      const qty = Math.min(l.quantity, Math.floor((v.stock_quantity - used) / u.quantity));
+      const qty = Math.min(l.quantity, Math.floor((here(v) - used) / u.quantity));
       if (qty < l.quantity) problems.push(`${v.product_name} ${v.options}: ${qty ? `only ${qty} left` : "sold out"}`.trim());
       if (qty < 1) continue;
       const i = next.findIndex((x) => x.unitId === u.id && !x.label);
@@ -779,7 +782,7 @@ export function Sell() {
           </div>
         ) : <div className="tiles">
           {shown.map((v) => {
-            const left = v.stock_quantity - inCart(v.id);
+            const left = here(v) - inCart(v.id);
             const base = v.units[0];
             return (
               <div
@@ -798,6 +801,9 @@ export function Sell() {
                   >
                     {left < 1 ? "Out of stock" : v.measure ? qtyText(left, v.measure) : `${left} ${base.unit}`}
                   </span>
+                  {till?.warehouse_id && elsewhere(v).length > 0 && (() => { const o = elsewhere(v); const n = o.reduce((t, x) => t + x.quantity, 0);
+                    return <span className="muted" style={{ fontSize: 12 }} data-tip={o.map((x) => `${x.name}: ${v.measure ? qtyText(x.quantity, v.measure) : x.quantity}`).join(', ')}>
+                      {' '}+{v.measure ? qtyText(n, v.measure) : n} in {o.length === 1 ? o[0].name : `${o.length} other stores`}</span>; })()}
                   {!!v.expired_qty && (
                     <>
                       {" "}

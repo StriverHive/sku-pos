@@ -32,7 +32,7 @@ export function registerHolds(app: Express) {
     const t = await mustTill(pool);
     const r = (await pool.query(`SELECT COALESCE(b.vat_percent, s.vat_percent)::float AS vat_percent, ${RULES} FROM shop_settings s, branches b WHERE b.id = $1`, [t.branch_id])).rows[0];
     const pay = await paymentRules(pool);
-    res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, ...r, guard: await guardRules(pool),
+    res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, warehouse_id: t.warehouse_id, ...r, guard: await guardRules(pool),
       features: await featuresFor(pool, t.branch_id), take_payment: Boolean(pay?.at_till), overpay: pay?.overpay ?? 'advance',
       unpaid: await unpaidRules(pool), restricted: await restrictedRules(pool, t.branch_id),
       scale: await featureOn(pool, 'weighing_scale', t.branch_id) ? await featureRules(pool, 'weighing_scale') : null });
