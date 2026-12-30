@@ -46,6 +46,8 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'What to buy list, Dashboard card and automations', off: 'No suggestions; automations stop' },
   product_import: { about: 'Add or update many products at once from an Excel or CSV file on Stock → Products. The server checks every row first and shows what is new, what changes, what looks like a duplicate and what is wrong, before anything is saved. Opening stock goes in per store. Export always works.',
     on: 'Import button on Products', off: 'No new imports; past imports stay' },
+  offline_till: { about: 'If the counter loses the server, it keeps selling for cash or one card / mobile payment at the prices it last had. Each bill gets its own offline number, is kept on the counter and is sent by itself when the server is back; a bill is never counted twice. Credit, installments, exchanges, discounts and points wait for the server. Keep the till page open: a reload while offline closes it.',
+    on: 'The till keeps selling when the server is unreachable', off: 'The till stops selling when the server is unreachable; bills already kept are still sent' },
   labels: { about: 'Price stickers, shelf labels, hang tags and carton labels with a barcode, on a label printer or A4 sheets. Items without a barcode get one. The price always comes from the system and every print is recorded; Stock → Labels to print lists shelf labels whose price changed, new items and deliveries.',
     on: 'Print buttons on Products and deliveries, and the Labels to print list', off: 'No label printing; barcodes already given keep working' },
 };

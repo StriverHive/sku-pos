@@ -9,7 +9,7 @@ export type Hold = { id: number; hold_no: string; label: string; till: string; t
 type GuardMode = 'free' | 'record' | 'pin';
 export type GuardRules = { level: 'off' | 'light' | 'full' | 'custom'; modes: Record<string, GuardMode>; custom: Record<string, GuardMode>;
   discount_pct: number; discount_tk: number; whole_bill: boolean; refund_tk: number | null; reason_required?: boolean };
-export type TillInfo = { id: number; name: string; code: string; warehouse_id?: number; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules;
+export type TillInfo = { drawer_open?: boolean; id: number; name: string; code: string; warehouse_id?: number; vat_percent: number; hold_enabled: boolean; hold_slip: boolean; guard?: GuardRules;
   features?: Record<string, boolean>; take_payment?: boolean; overpay?: 'advance' | 'ask' | 'change';
   unpaid?: { flag_minutes: number; on_close: 'warn' | 'block'; reason_required: boolean; record_always: boolean } | null;
   restricted?: RestrictedRules | null; scale?: ScaleRules | null };

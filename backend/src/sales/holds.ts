@@ -35,7 +35,9 @@ export function registerHolds(app: Express) {
     res.json({ id: t.id, name: t.name, code: `${t.branch_code}${t.code}`, branch_id: t.branch_id, warehouse_id: t.warehouse_id, ...r, guard: await guardRules(pool),
       features: await featuresFor(pool, t.branch_id), take_payment: Boolean(pay?.at_till), overpay: pay?.overpay ?? 'advance',
       unpaid: await unpaidRules(pool), restricted: await restrictedRules(pool, t.branch_id),
-      scale: await featureOn(pool, 'weighing_scale', t.branch_id) ? await featureRules(pool, 'weighing_scale') : null });
+      scale: await featureOn(pool, 'weighing_scale', t.branch_id) ? await featureRules(pool, 'weighing_scale') : null,
+      // Offline till: a counter may sell offline only with its drawer open today.
+      drawer_open: Boolean((await pool.query(`SELECT 1 FROM drawer_sessions d WHERE d.till_id = $1 AND d.closed_at IS NULL AND branch_day(d.opened_at, $2) = branch_day(now(), $2)`, [t.id, t.branch_id])).rowCount) });
   });
 
   app.get('/api/holds', async (req, res) => {

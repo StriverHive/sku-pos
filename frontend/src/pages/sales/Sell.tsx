@@ -22,7 +22,9 @@ import {
   type VUnit,
   cur,
   type PayMethod,
+  userName,
 } from "../../app/api";
+import { allBills, getConn, keepBill, offlineBlock, saveToFile, sendWaiting, startConn, useConn, type Kept } from "../../app/offline";
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
 import { TakePayment } from "./TakePayment";
@@ -123,6 +125,19 @@ export function Sell() {
   const countHeld = () => api<Hold[]>("/holds").then((h) => { setHeld(h.length); setHeldOld(till?.unpaid ? h.filter((x) => waited(x) > till.unpaid!.flag_minutes).length : 0); }).catch(() => {});
 
   const load = () => apiAll<Variant>("/variants?q=").then(setItems);
+  // Offline till: the connection, this bill's id (the same id however many times it is sent) and the waiting bills.
+  const conn = useConn();
+  const billId = useRef(crypto.randomUUID());
+  const [showWaiting, setShowWaiting] = useState(false);
+  useEffect(() => { startConn(); }, []);
+  useEffect(() => { if (conn.online) load(); }, [conn.online]);
+  useEffect(() => {
+    // While offline a reload would lose the page (no server to load it from): F5 / Ctrl+R are stopped, closing asks.
+    const key = (e: KeyboardEvent) => { if (!getConn().online && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r"))) { e.preventDefault(); setErr("Offline: reloading now would close the till. Wait for the connection to come back"); } };
+    const leave = (e: BeforeUnloadEvent) => { if (!getConn().online || getConn().waiting) e.preventDefault(); };
+    addEventListener("keydown", key); addEventListener("beforeunload", leave);
+    return () => { removeEventListener("keydown", key); removeEventListener("beforeunload", leave); };
+  }, []);
   useEffect(() => {
     load();
     api<Category[]>("/categories").then(setCats);
@@ -387,6 +402,7 @@ export function Sell() {
   ): Promise<void> => {
     setErr("");
     if (basket && !basket.check.done) return setErr(fullCheck ? "Finish the full check first" : "Finish the spot check first");
+    if (!getConn().online && !ex) return payOffline();
     try {
       const bill = {
         lines: cart.map(lineBody),
@@ -408,6 +424,7 @@ export function Sell() {
         points_used: ptsUsed,
         checks: checksRef.current,
         basket_id: basket?.id,
+        bill_id: ex ? undefined : billId.current,
         ...(kisti ? {
           cash_received: kisti.downMethod === "Cash" ? Number(kisti.down) || 0 : undefined,
           kisti: { months: kisti.months, first_due: kisti.first_due, nid: kisti.nid, guarantor_name: kisti.guarantor_name, guarantor_phone: kisti.guarantor_phone, imei: kisti.imei },
@@ -438,6 +455,8 @@ export function Sell() {
       setReceipt(s);
       load();
     } catch (e) {
+      // The server went away while paying: keep the bill on this counter (same id, so it can't be counted twice).
+      if (e instanceof ApiError && e.status === 0 && !ex) return payOffline();
       // Shop rule Warn: the server asks once; the cashier decides.
       if (e instanceof ApiError && e.data.expired && e.data.confirm) {
         if (await ask(e.message)) return pay({ ...flags, confirm_expired: true });
@@ -475,7 +494,50 @@ export function Sell() {
     }
   };
 
+  // What an offline bill can't do yet: anything the server has to check or approve.
+  const offlineWhy = () => {
+    if (ex) return "Exchanges need the server";
+    if (method === "Credit" || method === "Kisti" || method === "Split") return `${method === "Kisti" ? "Installments" : method} needs the server. Take cash, or one card or mobile payment`;
+    if (ptsUsed) return "Points can't be used offline";
+    if (promo || disc > 0) return "Discounts and promo codes need the server";
+    if (basket) return "Scan & go baskets need the server";
+    if (cart.some((l) => l.label)) return "Weighed stickers can't be sold offline yet. Weigh the item and type the weight";
+    if (pm && pm.kind !== "cash" && due > 0 && !ref.trim()) return `Enter the ${pm.name} reference`;
+    if (isCash && due > 0 && !(Number(cash) >= due)) return "Enter the cash received";
+    return offlineBlock({ featureOn: !!till?.features?.offline_till, drawerOpen: !!till?.drawer_open });
+  };
+  const payOffline = async () => {
+    const why = offlineWhy();
+    if (why) return setErr(`No connection to the server. ${why}`);
+    if (!till) return setErr("No connection to the server, and this counter's details were never loaded");
+    try {
+      const lines = cart.map((l) => ({ ...lineBody(l), unit_price: unitOf(l).selling_price, line_total: linePaisa(l, step) / 100,
+        name: l.v.product_name, options: l.v.options, unit: isMeasured(l) ? l.v.measure!.code.toLowerCase() : unitOf(l).unit }));
+      const card = pm && pm.kind !== "cash" && due > 0 ? pm : null;
+      const b = await keepBill({ id: billId.current, till_id: till.id, prepared_by: userName.get(), lines, subtotal, discount: 0, vat, total,
+        payment_method: method, payments: card ? [{ method_id: card.id, amount: due, reference: ref.trim() }] : undefined,
+        cash_received: isCash && due > 0 ? Number(cash) : undefined, change: Math.max(0, change), customer_id: customer?.id ?? null, checks: checksRef.current });
+      const s = { id: 0, invoice_no: b.no, created_at: b.sold_at, prepared_by: b.prepared_by, subtotal, discount: 0, vat, total, credit: 0, returned_amount: 0,
+        exchange_of: null, voided_at: null, on_credit: 0, payment_method: method, till: till.name,
+        payments: card ? [{ method: card.name, kind: card.kind, amount: due, reference: ref.trim() }] : null,
+        cash_received: b.cash_received ?? null, change_due: b.change, customer: customer ? { id: customer.id, name: customer.name, phone: customer.phone } : null,
+        lines: lines.map((l, i) => ({ id: i, returned: 0, sku: cart[i].v.sku, name: l.name, options: l.options, unit: l.unit, quantity: l.quantity, unit_price: l.unit_price,
+          line_total: l.line_total, hand_written: "hand_written" in l ? l.hand_written : undefined, measure: isMeasured(cart[i]) ? { code: cart[i].v.measure!.code, size: cart[i].v.measure!.size } : null })) } as Sale;
+      // The copy on this counter goes down too, so the next bill sees what is left.
+      const took = new Map<number, number>();
+      for (const l of cart) took.set(l.v.id, (took.get(l.v.id) ?? 0) + l.qty * unitOf(l).quantity);
+      setItems((all) => all.map((v) => !took.has(v.id) ? v : { ...v, stock_quantity: v.stock_quantity - took.get(v.id)!,
+        stores: v.stores?.map((x) => x.warehouse_id === till.warehouse_id ? { ...x, quantity: x.quantity - took.get(v.id)! } : x) }));
+      setMoment({ mode: "paid", at: Date.now(), total, paid: isCash && due > 0 ? Number(cash) : due, change: Math.max(0, change) });
+      setRefunded(0);
+      clearBill();
+      setReceipt(s);
+      setNote(`Saved on this counter as ${b.no}. It is sent to the server as soon as the connection is back`);
+    } catch (e) { setErr(`This bill could not be saved on this counter: ${(e as Error).message}`); }
+  };
+
   const clearBill = () => {
+    billId.current = crypto.randomUUID();
     pinKeep.current = null;
     checksRef.current = [];
     setCart([]);
@@ -735,7 +797,18 @@ export function Sell() {
 
   return (
     <div className="cols">
+      {showWaiting && <WaitingBills onClose={() => setShowWaiting(false)} />}
       <div>
+        {(!conn.online || conn.waiting > 0 || conn.problems > 0) && (
+          <div className={"offline-bar" + (conn.online ? "" : " off")} role="status">
+            <span>
+              {!conn.online ? `No connection to the server since ${new Date(conn.since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. ${till?.features?.offline_till ? "You can keep selling: bills are kept on this counter and sent when it is back" : "Selling is stopped (Offline till is off in Setup → Features)"}`
+                : conn.sending ? `Sending ${conn.waiting} bills to the server` : conn.waiting ? `${conn.waiting} bills waiting to be sent` : ""}
+              {conn.problems > 0 && ` · ${conn.problems} sent with a problem; a manager will check them`}
+            </span>
+            <button onClick={() => setShowWaiting(true)}>Waiting bills</button>
+          </div>
+        )}
         <div className="row">
           <input
             ref={search}
@@ -1130,6 +1203,36 @@ export function Sell() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Bills made on this counter while offline: what is still waiting, and a way to carry them out on a file. */
+function WaitingBills({ onClose }: { onClose: () => void }) {
+  const conn = useConn();
+  const [bills, setBills] = useState<Kept[]>([]);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { allBills().then((b) => setBills(b.filter((k) => k.status !== "accepted").sort((a, c) => c.bill.sold_at.localeCompare(a.bill.sold_at)))); }, [conn.waiting, conn.problems]);
+  return (
+    <div className="backdrop">
+      <div className="modal wide" role="dialog" aria-label="Waiting bills">
+        <div className="row"><h2 className="grow">Bills on this counter</h2><button onClick={onClose}>Close</button></div>
+        <p className="muted">Bills made while there was no connection. They are sent by themselves; a bill is never counted twice, however often it is sent.</p>
+        {bills.length === 0 ? <p>Nothing waiting. Every bill has reached the server.</p> : (
+          <table>
+            <thead><tr><th>Bill</th><th>Time</th><th className="num">Total</th><th>State</th></tr></thead>
+            <tbody>{bills.map((k) => (
+              <tr key={k.id}><td>{k.bill.no}</td><td>{new Date(k.bill.sold_at).toLocaleString()}</td><td className="num">{tk(k.bill.total)}</td>
+                <td>{k.status === "waiting" ? "Waiting" : k.problem ?? "Problem"}</td></tr>
+            ))}</tbody>
+          </table>
+        )}
+        {msg && <p className="toast-line">{msg}</p>}
+        <div className="row" style={{ justifyContent: "flex-end", marginTop: 16 }}>
+          <button data-tip="Keep a copy on a USB stick or the desktop; a manager can load it on any computer" disabled={!bills.length} onClick={async () => setMsg(`${await saveToFile()} bills saved to a file`)}>Save to file</button>
+          <button className="primary" disabled={!conn.online || !conn.waiting || conn.sending} data-tip={!conn.online ? "No connection to the server yet" : ""} onClick={() => sendWaiting()}>Send now</button>
+        </div>
+      </div>
     </div>
   );
 }

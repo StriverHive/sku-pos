@@ -1,3 +1,4 @@
+import { copyGet, copyPut, markCopy, noteNetworkError } from './offline';
 export type Category = { id: number; parent_id: number | null; level: number; name: string; code: string; has_children: boolean; product_count: number; dept_id?: number | null; restrictions?: Restriction };
 /** Restricted items (Setup → Features): what an item needs before it is sold. age 0 = the shop's minimum age. */
 export type Restriction = { age?: number; rx?: true; buyer?: true; qty?: number; hours?: { from: string; to: string }; note?: string };
@@ -70,17 +71,26 @@ export class ApiError extends Error {
   constructor(message: string, public status: number, public data: Record<string, any>) { super(message); }
 }
 
+// What the till needs to keep selling without the server (offline till): kept on this computer at every load.
+const TILL_COPY = ['/categories', '/till', '/payment-methods', '/settings', '/kisti/settings', '/offers-settings'];
+const unreachable = () => { noteNetworkError(); return new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); };
+
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
   const headers = who();
+  const keep = body === undefined && TILL_COPY.includes(path);
   const r = await fetch('/api' + path, body === undefined ? { headers }
     : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
+    .catch(async () => { const c = keep ? await copyGet<T>(path) : undefined; if (c !== undefined) return c; throw unreachable(); });
+  if (!(r instanceof Response)) return r;
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && data?.device) location.reload(); // this device was locked out (Setup → Devices): show the code screen
     throw new ApiError(data?.error ?? `Request failed (${r.status})`, r.status, data);
   }
-  return r.status === 204 ? (null as T) : r.json();
+  if (r.status === 204) return null as T;
+  const data = await r.json();
+  if (keep) void copyPut(path, data);
+  return data;
 }
 
 /** Sends a file as it is (spreadsheet upload); the answer is JSON like api(). */
@@ -115,11 +125,20 @@ export async function apiPage<T>(path: string, offset = 0, limit = 100): Promise
 /** Every row of a paged list (for screens that need them all, like a stock count), 1,000 at a time. */
 export async function apiAll<T>(path: string): Promise<T[]> {
   const out: T[] = [];
-  for (;;) {
-    const { rows, total } = await apiPage<T>(path, out.length, 1000);
-    out.push(...rows);
-    if (!rows.length || out.length >= total) return out;
+  try {
+    for (;;) {
+      const { rows, total } = await apiPage<T>(path, out.length, 1000);
+      out.push(...rows);
+      if (!rows.length || out.length >= total) break;
+    }
+  } catch (e) {
+    const c = path === '/variants?q=' && e instanceof ApiError && e.status === 0 ? await copyGet<T[]>(path) : undefined;
+    if (c) return c;
+    if (e instanceof ApiError && e.status === 0) noteNetworkError();
+    throw e;
   }
+  if (path === '/variants?q=') { void copyPut(path, out); markCopy(); }
+  return out;
 }
 
 export const del = (path: string) => fetch('/api' + path, { method: 'DELETE' }).then(async (r) => {

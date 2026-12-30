@@ -23,6 +23,7 @@ export const FEATURES = {
   price_wait: { name: 'New prices wait for drawer closing', branch: false, built: true },
   split_delivery: { name: 'Split deliveries to branches', branch: false, built: true },
   product_import: { name: 'Product import', branch: false, built: true },
+  offline_till: { name: 'Offline till', branch: true, built: true },
 } as const;
 export type Feature = keyof typeof FEATURES;
 const KEYS = Object.keys(FEATURES) as [Feature, ...Feature[]];
@@ -232,6 +233,7 @@ async function impact(c: Db, key: Feature): Promise<string> {
   if (key === 'price_check') return 'At receiving, only prices that fall below your minimum profit are asked about, as before. The record of cost changes is kept.';
   if (key === 'price_wait') return 'New prices start as soon as they are saved. Prices already waiting still start at the next drawer closing or delivery, or with Start now.';
   if (key === 'split_delivery') return 'Receiving puts everything into the one store chosen, as before. Transfers already made from deliveries stay, and can still be confirmed.';
+  if (key === 'offline_till') return 'Counters stop selling when the server can\'t be reached. Bills already made offline are still sent and saved.';
   if (key === 'product_import') return 'The Import button goes away. Products and opening stock already imported stay, and the import history is kept. Export keeps working.';
   if (key === 'labels') return 'Label buttons and the Labels to print list go away. Barcodes already given and labels already printed keep working at the till; the print record is kept.';
   return 'Nothing has been recorded with it yet.';

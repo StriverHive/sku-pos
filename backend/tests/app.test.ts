@@ -2768,3 +2768,64 @@ test('product import: template, check, duplicates, create missing, opening stock
   assert.equal(back.body.counts.error, 0, JSON.stringify(back.body.rows.filter((x: { status: string }) => x.status === 'error').slice(0, 3)));
   assert.equal(back.body.counts.add, 0);
 });
+
+test('offline till: number blocks, bills saved as charged, resend safe, short stock, problems kept, online + offline same bill once', async () => {
+  const { randomUUID } = await import('node:crypto');
+  assert.ok((await call('/ping')).body.now);
+  const block = await call('/offline/block', { device: 'TS' });
+  assert.equal(block.status, 201, JSON.stringify(block.body));
+  assert.match(block.body.prefix, /TS-F$/);
+  const block2 = (await call('/offline/block', { device: 'TS' })).body;
+  assert.equal(block2.first_no, block.body.last_no + 1);
+  const till = (await call('/till')).body;
+  assert.equal(typeof till.drawer_open, 'boolean');
+  const wh = till.warehouse_id;
+  const pick = (await pool.query(`SELECT v.id, vu.id AS unit, vu.selling_price::float AS price, l.quantity FROM variants v JOIN products p ON p.id = v.product_id
+    JOIN variant_units vu ON vu.variant_id = v.id AND vu.quantity = 1 JOIN stock_levels l ON l.variant_id = v.id AND l.warehouse_id = $1
+    WHERE NOT p.track_batch AND p.measure_unit_id IS NULL AND l.quantity >= 5 AND v.is_active ORDER BY v.id LIMIT 1`, [wh])).rows[0];
+  let n = block.body.first_no;
+  const bill = (qty: number, price: number, extra: Record<string, unknown> = {}) => {
+    const line = Math.round(price * qty * 100) / 100;
+    return { v: 1, id: randomUUID(), no: `${block.body.prefix}-${String(n++).padStart(5, '0')}`, sold_at: new Date(Date.now() - 3600_000).toISOString(), till_id: till.id,
+      prepared_by: 'Offline test', lines: [{ variant_unit_id: pick.unit, quantity: qty, unit_price: price, line_total: line }],
+      subtotal: line, discount: 0, vat: 0, total: line, payment_method: 'Cash', cash_received: Math.ceil(line), ...extra };
+  };
+  // Sold an hour ago at an older price: kept as charged, on the hour it was sold, with a note.
+  const b1 = bill(2, pick.price + 10);
+  const r1 = (await call('/offline/sales', { bills: [b1] })).body[0];
+  assert.equal(r1.status, 'accepted', JSON.stringify(r1));
+  assert.ok(r1.notes.some((x: string) => /sold at/.test(x)));
+  const s1 = (await pool.query('SELECT s.*, l.unit_price::float AS up FROM sales s JOIN sale_lines l ON l.sale_id = s.id WHERE s.id = $1', [r1.sale_id])).rows[0];
+  assert.equal(s1.invoice_no, b1.no); assert.equal(s1.offline, true); assert.equal(s1.up, pick.price + 10);
+  assert.ok(Math.abs(new Date(s1.created_at).getTime() - new Date(b1.sold_at).getTime()) < 1000);
+  const left = () => pool.query('SELECT quantity FROM stock_levels WHERE variant_id = $1 AND warehouse_id = $2', [pick.id, wh]).then((r) => r.rows[0].quantity);
+  assert.equal(await left(), pick.quantity - 2);
+  // Sent again (answer lost on the way back): the same sale, nothing doubled.
+  const again = (await call('/offline/sales', { bills: [b1] })).body[0];
+  assert.equal(again.sale_id, r1.sale_id);
+  assert.equal(await left(), pick.quantity - 2);
+  // More sold than the store has (two counters, last pieces): the bill stands, the rest is listed.
+  const have = await left();
+  const r2 = (await call('/offline/sales', { bills: [bill(have + 3, pick.price)] })).body[0];
+  assert.equal(r2.status, 'accepted', JSON.stringify(r2));
+  assert.equal(await left(), 0);
+  assert.equal((await pool.query('SELECT quantity FROM stock_shortfalls WHERE sale_id = $1', [r2.sale_id])).rows[0].quantity, 3);
+  // An item that is no longer in the system: kept as a problem, never lost; resending answers the same.
+  const bad = bill(1, 5); bad.lines[0].variant_unit_id = 99999999;
+  const r3 = (await call('/offline/sales', { bills: [bad] })).body[0];
+  assert.equal(r3.status, 'problem'); assert.match(r3.problem, /not in the system/);
+  assert.equal((await call('/offline/sales', { bills: [bad] })).body[0].status, 'problem');
+  assert.ok((await call('/offline/bills')).body.some((x: { id: string }) => x.id === bad.id));
+  // Totals that don't add up: a problem too.
+  assert.equal((await call('/offline/sales', { bills: [bill(1, pick.price, { total: 1 })] })).body[0].status, 'problem');
+  // Saved online, the answer lost, then sent again as an offline bill: still one sale.
+  await pool.query('INSERT INTO stock_levels (variant_id, warehouse_id, quantity) VALUES ($1, $2, 5) ON CONFLICT (variant_id, warehouse_id) DO UPDATE SET quantity = stock_levels.quantity + 5', [pick.id, wh]);
+  await pool.query('UPDATE variants SET stock_quantity = stock_quantity + 5 WHERE id = $1', [pick.id]);
+  const id1 = randomUUID();
+  const on = await call('/sales', { lines: [{ variant_unit_id: pick.unit, quantity: 1 }], payment_method: 'Cash', cash_received: pick.price + 100, bill_id: id1 });
+  assert.equal(on.status, 201, JSON.stringify(on.body));
+  assert.equal((await call('/sales', { lines: [{ variant_unit_id: pick.unit, quantity: 1 }], payment_method: 'Cash', cash_received: pick.price + 100, bill_id: id1 })).body.id, on.body.id);
+  const late = (await call('/offline/sales', { bills: [{ ...bill(1, pick.price), id: id1 }] })).body[0];
+  assert.equal(late.sale_id, on.body.id);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM sales WHERE bill_id = $1', [id1])).rows[0].n, 1);
+});

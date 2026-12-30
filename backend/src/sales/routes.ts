@@ -37,6 +37,7 @@ const saleBody = z.object({
   approval,                                     // manager PIN for a big discount, credit over the limit or expired goods
   checks: checksBody,                           // restricted items: age, prescription, buyer, as the till confirmed them
   basket_id: id.optional(),                     // Scan as you shop: the basket this bill pays (its check must be finished)
+  bill_id: z.string().uuid().optional(),        // the counter's own id for this bill: a resend (or the same bill sent offline later) never makes two
 });
 
 // creditCents: value of goods returned in an exchange, taken off what the customer must pay now.
@@ -128,6 +129,7 @@ async function createSale(c: Db, b: z.infer<typeof saleBody>, by: string, credit
     `INSERT INTO sales (invoice_no, prepared_by, subtotal, discount, vat, total, credit, payment_method, cash_received, change_due, customer_id, on_credit, till_id, branch_id)
      VALUES ($9, $10, $1/100.0, $2/100.0, $7/100.0, $3/100.0, $8/100.0, $4, $5/100.0, $6/100.0, $11, $12/100.0, $13, $14) RETURNING *`,
     [subtotal, discount, total, pay.name, pay.cashIn, change, vat, credit, no, by, customer?.id ?? null, onCredit, till.id, till.branch_id])).rows[0];
+  if (b.bill_id) await c.query('UPDATE sales SET bill_id = $2 WHERE id = $1', [s.id, b.bill_id]);
   const pr = await paymentRules(c); // Setup → Features → Customer payments: one reference used once; mobile payments to check
   if (pr?.unique_ref) await refsUnused(c, pay.parts.map((p) => ({ kind: p.m.kind, reference: p.reference })));
   for (const p of pay.parts) await c.query('INSERT INTO sale_payments (sale_id, method_id, amount, reference, check_status) VALUES ($1, $2, $3 / 100.0, $4, $5)',
@@ -191,6 +193,8 @@ const saleById = async (sid: number) => (await pool.query(`${salesSelect} WHERE 
 export function registerSales(app: Express) {
   app.post('/api/sales', async (req, res) => {
     const b = saleBody.parse(req.body);
+    const again = b.bill_id ? (await pool.query('SELECT id FROM sales WHERE bill_id = $1', [b.bill_id])).rows[0] : null;
+    if (again) { res.status(201).json(await saleById(again.id)); return; }
     const { sale } = await tx((c) => createSale(c, b, preparedBy(req)));
     res.status(201).json({ ...(await saleById(sale.id)), points_balance: sale.customer_id ? await pointBalance(pool, sale.customer_id) : null });
   });
