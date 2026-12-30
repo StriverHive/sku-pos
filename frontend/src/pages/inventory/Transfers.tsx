@@ -7,7 +7,7 @@ type Line = { variant_id: number; name: string; sku: string; options: string; un
   received_qty: number; damaged_qty: number; available: number };
 type Transfer = { id: number; trf_no: string; from_id: number; to_id: number; from_name: string; to_name: string; status: 'requested' | 'sent' | 'received' | 'cancelled';
   priority: 'normal' | 'urgent'; needed_by: string | null; note: string; requested_by: string; sent_by: string; received_by: string;
-  requested_at: string; sent_at: string | null; received_at: string | null; late: boolean; lines: Line[] };
+  requested_at: string; sent_at: string | null; received_at: string | null; late: boolean; receipt_id: number | null; lines: Line[] };
 type Store = { id: number; name: string; branch_id: number | null; is_active: boolean };
 
 const when = (d: string | null) => (d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
@@ -20,6 +20,7 @@ export function Transfers() {
   const [adding, setAdding] = useState(false);
   const [receiving, setReceiving] = useState<Transfer | null>(null);
   const [err, setErr] = useState('');
+  const [fromGrn, setFromGrn] = useState(false);
   const load = () => api<Transfer[]>(`/stock-transfers${all ? '?status=all' : ''}`).then(setList);
   useEffect(() => { load(); }, [all]);
   useEffect(() => { api<{ warehouses: Store[] }>('/structure').then((s) => setStores(s.warehouses.filter((w) => w.is_active))); }, []);
@@ -38,9 +39,10 @@ export function Transfers() {
       </div>
       {stores.length < 2 && <div className="card muted">You have one store. Add a godown or another branch in Setup → Branches & counters to move stock between them.</div>}
       {err && <div className="err" role="alert">{err}</div>}
-      <div className="row"><label className="row tight"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show finished ones too</label></div>
+      <div className="row"><label className="row tight"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show finished ones too</label>
+        <label className="row tight" data-tip="Shares of a delivery sent on to a branch"><input type="checkbox" checked={fromGrn} onChange={(e) => setFromGrn(e.target.checked)} /> Only from deliveries</label></div>
       {list && !list.length && <div className="card muted">{all ? 'No transfers yet.' : 'Nothing waiting. Finished transfers show with "Show finished ones too".'}</div>}
-      {list?.map((t) => (
+      {list?.filter((t) => !fromGrn || t.receipt_id).map((t) => (
         <div key={t.id} className={'card' + (t.status === 'cancelled' ? ' void' : '')}>
           <div className="spread">
             <div>

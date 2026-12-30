@@ -15,7 +15,7 @@ export type Status = 'urgent' | 'due' | 'new' | 'slow' | 'ok';
 /** One item's numbers, as the calculation needs them. sold / out: one entry per day, oldest first (the last full days). */
 export type Input = { pack: number; stock: number; on_order: number; mode: 'auto' | 'minmax'; min: number; max: number | null; age_days: number;
   lead: number; gap: number; boost: number; life_days: number | null; sold: number[]; out: boolean[] };
-export type Plan = { speed: number; days_left: number | null; base_qty: number; qty: number; status: Status; why: string };
+export type Plan = { speed: number; days_left: number | null; base_qty: number; qty: number; need: number; status: Status; why: string };  // need: base units short, before packs
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -36,7 +36,7 @@ export function plan(i: Input, R: ReorderRules): Plan {
   const packs = (q: number) => q <= 0 ? 0 : R.round === 'always' ? Math.ceil(q / i.pack) : Math.max(q % i.pack >= i.pack / 2 ? Math.ceil(q / i.pack) : Math.floor(q / i.pack), 0);
   const out = (base: number, status: Status, why: string): Plan => {
     const qty = packs(base);
-    return { speed, days_left, base_qty: qty * i.pack, qty, status: qty ? (urgent ? 'urgent' : status === 'ok' ? 'due' : status) : status === 'due' ? 'ok' : status, why };
+    return { speed, days_left, base_qty: qty * i.pack, qty, need: Math.max(0, Math.ceil(base)), status: qty ? (urgent ? 'urgent' : status === 'ok' ? 'due' : status) : status === 'due' ? 'ok' : status, why };
   };
   const minmax = (status: Status, label: string) => {
     const max = Math.max(i.max ?? i.min * 2, i.min);
@@ -77,7 +77,10 @@ export async function suggestions(c: Db, o: { warehouseId: number | null; suppli
       CASE WHEN $1::int IS NULL THEN v.stock_quantity ELSE COALESCE((SELECT l.quantity FROM stock_levels l WHERE l.variant_id = v.id AND l.warehouse_id = $1), 0) END AS stock,
       COALESCE((SELECT sum((l.quantity - l.received_qty) * lu.quantity) FROM purchase_order_lines l JOIN purchase_orders po ON po.id = l.po_id
         JOIN variant_units lu ON lu.id = l.variant_unit_id WHERE l.variant_id = v.id AND po.status IN ('draft', 'sent', 'partial') AND l.quantity > l.received_qty
-          AND ($1::int IS NULL OR po.warehouse_id = $1 OR (po.warehouse_id IS NULL AND $1 = $2))), 0)::int AS on_order,
+          AND ($1::int IS NULL OR po.warehouse_id = $1 OR (po.warehouse_id IS NULL AND $1 = $2))), 0)::int
+        -- goods on the way to this store (a transfer sent, not yet confirmed) count as coming
+        + CASE WHEN $1::int IS NULL THEN 0 ELSE COALESCE((SELECT sum(tl.sent_qty - tl.received_qty - tl.damaged_qty) FROM stock_transfer_lines tl
+            JOIN stock_transfers t ON t.id = tl.transfer_id WHERE t.status = 'sent' AND t.to_id = $1 AND tl.variant_id = v.id), 0)::int END AS on_order,
       (SELECT avg(b.expiry_date - b.created_at::date)::float FROM batches b WHERE b.variant_id = v.id AND b.expiry_date IS NOT NULL AND b.created_at > now() - interval '365 days') AS life_days,
       EXISTS (SELECT 1 FROM reorder_skips k WHERE k.variant_id = v.id AND k.removed_at IS NULL AND k.until >= current_date AND (k.warehouse_id IS NULL OR k.warehouse_id = $1)) AS skipped
     FROM variants v JOIN products p ON p.id = v.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id

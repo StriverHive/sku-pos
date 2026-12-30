@@ -9,6 +9,7 @@ import { openCustomerScreen } from '../sales/CustomerScreen';
 import { ScanCard, type ScanRules } from './ScanShop';
 import { LabelCard, type LabelRules } from '../inventory/Labels';
 import { ReorderCard, type ReorderRules } from '../purchasing/Reorder';
+import { SplitCard, type SplitRules } from '../purchasing/Split';
 import { PriceCheckCard, PriceWaitCard, type PriceCheckRules, type PriceWaitRules } from '../inventory/Prices';
 
 type Feature = { key: string; name: string; branch: boolean; built: boolean; on: boolean };
@@ -17,7 +18,7 @@ type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_re
 type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
 type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
 type DisplayRules = { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; offer_count: number; clock: boolean; thanks_seconds: number };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules; scan_shop: ScanRules; labels: LabelRules; reorder: ReorderRules; price_check: PriceCheckRules; price_wait: PriceWaitRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules; scan_shop: ScanRules; labels: LabelRules; reorder: ReorderRules; price_check: PriceCheckRules; price_wait: PriceWaitRules; split_delivery: SplitRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
@@ -39,6 +40,8 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'Asks on cost rises over your limit', off: 'Asks only when profit falls below the minimum' },
   price_wait: { about: 'A new selling price waits while any drawer is open, so every counter sells at one price, and starts when the last drawer closes. An item with no stock starts its new price with the next delivery. Bills always keep the price they were sold at.',
     on: 'New prices start after drawer closing', off: 'New prices start as soon as they are saved' },
+  split_delivery: { about: 'When a delivery arrives at the warehouse, the receiving screen shows how much goes to each branch, filled in from what each needs. The delivery goes into the receiving store; each branch\'s share leaves at once as a transfer that the branch confirms. Only shown when the shop has more than one store.',
+    on: 'Receiving shows Where does it go?', off: 'Everything goes into the store chosen' },
   reorder: { about: 'Buying → What to buy lists what to order from each supplier: worked out from how fast each item sells, delivery days, order days and safety stock. Slow sellers and new items use a min / max. Nothing is ordered by itself: you make draft orders, or an automation in Setup → Automations makes them for you to check.',
     on: 'What to buy list, Dashboard card and automations', off: 'No suggestions; automations stop' },
   labels: { about: 'Price stickers, shelf labels, hang tags and carton labels with a barcode, on a label printer or A4 sheets. Items without a barcode get one. The price always comes from the system and every print is recorded; Stock → Labels to print lists shelf labels whose price changed, new items and deliveries.',
@@ -154,6 +157,7 @@ export function Features() {
           {f.key === 'labels' && f.on && <LabelCard r={lr} set={setLabels} />}
           {f.key === 'price_check' && f.on && <PriceCheckCard r={d.rules.price_check} set={(p) => run(() => api('/features/rules', { key: 'price_check', rules: { ...d.rules.price_check, ...p } }))} />}
           {f.key === 'price_wait' && f.on && <PriceWaitCard r={d.rules.price_wait} set={(p) => run(() => api('/features/rules', { key: 'price_wait', rules: { ...d.rules.price_wait, ...p } }))} />}
+          {f.key === 'split_delivery' && f.on && <SplitCard r={d.rules.split_delivery} set={(p) => run(() => api('/features/rules', { key: 'split_delivery', rules: { ...d.rules.split_delivery, ...p } }))} />}
           {f.key === 'reorder' && f.on && <ReorderCard r={d.rules.reorder} set={(p) => run(() => api('/features/rules', { key: 'reorder', rules: { ...d.rules.reorder, ...p } }))} />}
           {f.key === 'scan_shop' && f.on && <ScanCard r={scr} set={setScan} branches={d.branches} />}
           {f.key === 'restricted_items' && f.on && <>

@@ -2612,3 +2612,50 @@ test('prices: a new price waits while a drawer is open, starts at closing or wit
   assert.equal(Number((await variant(a.sku)).units[0].selling_price), price + 30);
   await pool.query(`UPDATE shop_settings SET features = features || '{"price_wait": false, "price_check": false}'`);
 });
+
+test('split deliveries: shares leave as sent transfers, the branch confirms, undo returns them, and too much is refused', async () => {
+  const sku = (await pool.query(`SELECT v.sku FROM variants v JOIN products p ON p.id = v.product_id WHERE NOT p.track_batch AND p.measure_unit_id IS NULL
+    AND v.is_active AND p.is_active ORDER BY v.id DESC LIMIT 1`)).rows[0].sku;
+  const v = await variant(sku);
+  const u = v.units.find((x: { quantity: number }) => x.quantity === 1);
+  if ((await call(`/receive-split?variant_ids=${v.id}`)).body.stores.length < 2) {
+    const b = (await pool.query('SELECT min(id) AS id FROM branches')).rows[0].id;
+    assert.equal((await call('/warehouses', { branch_id: b, code: 'SPL', name: 'Split test store' })).status < 300, true);
+  }
+  const info = (await call(`/receive-split?variant_ids=${v.id}`)).body;
+  assert.ok(info.on && info.stores.length >= 2);
+  const [from, to] = info.stores;
+  assert.ok(info.items[v.id][to.id]);
+  const level = async (w: number) => Number((await pool.query('SELECT quantity FROM stock_levels WHERE variant_id = $1 AND warehouse_id = $2', [v.id, w])).rows[0]?.quantity ?? 0);
+  const [f0, t0] = [await level(from.id), await level(to.id)];
+  const buy = (split: unknown[]) => call('/quick-purchases', { warehouse_id: from.id, lines: [{ variant_unit_id: u.id, quantity: 5, unit_cost: Number(v.cost_price) }], split });
+
+  assert.equal((await buy([{ variant_id: v.id, warehouse_id: to.id, quantity: 6 }])).status, 400);           // more than arrived
+  assert.equal((await buy([{ variant_id: v.id, warehouse_id: from.id, quantity: 1 }])).status, 400);         // the receiving store keeps the rest
+  const r = await buy([{ variant_id: v.id, warehouse_id: to.id, quantity: 2 }]);
+  assert.equal(r.status, 201);
+  assert.equal(r.body.transfers.length, 1);
+  const tr = (await call('/stock-transfers')).body.find((t: { id: number }) => t.id === r.body.transfers[0].id);
+  assert.equal(tr.status, 'sent');
+  assert.equal(tr.note, `From ${r.body.grn_no}`);
+  assert.equal(await level(from.id), f0 + 3);
+  assert.equal(await level(to.id), t0);                                                                     // on the way, not sellable yet
+
+  // Undo while still on the way: the transfer is cancelled and the whole delivery comes back out.
+  assert.equal((await call(`/receipts/${r.body.id}/void`, {})).status, 204);
+  assert.equal((await call('/stock-transfers?status=all')).body.find((t: { id: number }) => t.id === tr.id).status, 'cancelled');
+  assert.equal(await level(from.id), f0);
+
+  // Confirmed at the branch: now the delivery can't simply be undone.
+  const r2 = await buy([{ variant_id: v.id, warehouse_id: to.id, quantity: 2 }]);
+  assert.equal((await call(`/stock-transfers/${r2.body.transfers[0].id}/receive`, { lines: [{ variant_id: v.id, received: 1, damaged: 1 }] })).status, 204);
+  assert.equal(await level(to.id), t0 + 1);
+  assert.equal((await call(`/receipts/${r2.body.id}/void`, {})).status, 409);
+
+  // Branches confirm arrival off: the share counts as received at once.
+  assert.equal((await call('/features/rules', { key: 'split_delivery', rules: { confirm: false } })).status, 200);
+  const r3 = await buy([{ variant_id: v.id, warehouse_id: to.id, quantity: 2 }]);
+  assert.equal(r3.body.transfers[0].received, true);
+  assert.equal(await level(to.id), t0 + 3);
+  assert.equal((await call('/features/rules', { key: 'split_delivery', rules: { confirm: true } })).status, 200);
+});

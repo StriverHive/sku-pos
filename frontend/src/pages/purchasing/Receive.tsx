@@ -4,6 +4,7 @@ import { api, ApiError, packs, tk, type Grn, type Supplier, type Variant } from 
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
 import { GRNDoc } from '../../components/Docs';
 import { useStore } from '../../components/StorePicker';
+import { SplitTable, splitItems, splitPayload, splitTooMuch, type SplitState } from './Split';
 import { PrintLabels, useLabels, type PrintItem } from '../inventory/Labels';
 
 type Line = { v: Variant; unitId: number; qty: number; cost: string; batches: BatchRow[] };
@@ -55,15 +56,19 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
   const total = lines.reduce((s, l) => s + l.qty * Number(l.cost || 0), 0);
 
   const batchErr = lines.some((l) => l.v.track_batch && batchProblem(l.batches, l.qty));
+  const [split, setSplit] = useState<SplitState>({});
+  const items = splitItems(lines.map((l) => { const u = unit(l); return { variant_id: l.v.id, name: `${l.v.product_name} ${l.v.options}`.trim(), base: l.qty * u.quantity,
+    pack: u.quantity, unit: u.unit, base_unit: l.v.units.find((x) => x.quantity === 1)?.unit ?? 'pcs' }; }));
+  const tooMuch = splitTooMuch(items, split);
   const save = async (prices?: { variant_unit_id: number; selling_price: number }[]) => {
     setMsg({}); setCheck(null);
     try {
       const r = await api<{ id: number; grn_no: string }>('/quick-purchases', { supplier_id: supplier || undefined, bill_no: bill, warehouse_id: store || undefined,
-        confirm_price: !!prices, prices: prices ?? [],
+        confirm_price: !!prices, prices: prices ?? [], split: splitPayload(split),
         lines: lines.map((l) => ({ variant_unit_id: l.unitId, quantity: l.qty, unit_cost: l.cost === '' ? undefined : Number(l.cost),
           batches: l.v.track_batch ? batchPayload(l.batches, l.qty) : undefined })) });
       setMsg({ ok: `Saved as ${r.grn_no}: ${lines.length} line(s), ${tk(total)}` }); setLastId(r.id); loadGrns();
-      setLines([]); setBill(''); setSupplier(0); search();
+      setLines([]); setBill(''); setSupplier(0); setSplit({}); search();
     } catch (e) {
       if (e instanceof ApiError && e.data.price_check) return setCheck({ items: e.data.price_check, min: e.data.min_margin, waits: e.data.waits });
       setMsg({ err: (e as Error).message });
@@ -125,13 +130,15 @@ function Receive({ part }: { part: 'quick' | 'list' }) {
           );
         })}
         <div className="row total" style={{ marginTop: 12 }}>Total <span style={{ marginLeft: 'auto' }}>{tk(total)}</span></div>
-        <button className="primary" style={{ width: '100%' }} disabled={!lines.length || batchErr} onClick={() => save()}>Save delivery</button>
+        <button className="primary" style={{ width: '100%' }} disabled={!lines.length || batchErr || tooMuch} onClick={() => save()}>Save delivery</button>
+        {tooMuch && <div className="bad-text">More is shared out than arrived</div>}
         {batchErr && <div className="muted">Enter the expiry dates first</div>}
         {check && <PriceCheck items={check.items} min={check.min} waits={check.waits} onCancel={() => setCheck(null)} onSave={(p) => save(p)} />}
         {msg.err && <div className="err">{msg.err}</div>}
         {msg.ok && <div className="ok">{msg.ok}{L && lastId && <> <button onClick={() => deliveryLabels(lastId)}>Print labels for what arrived</button></>}</div>}
       </div>
     </div>}
+    {part === 'quick' && <SplitTable from={store} items={items} value={split} onChange={setSplit} />}
     {part === 'list' && <><h1>Goods received</h1>
     <p className="muted">Every delivery that went into stock, from purchase orders and quick purchases. Cancelling one takes its stock back out.</p>
     <div className="card flush">

@@ -8,6 +8,8 @@ import { type Db, expiryDate, loadUnits, moveStock, nextNo, preparedBy, reverseD
 import { fail, id, money } from '../core/util.js';
 import { featureOn, featureRules } from '../settings/features.js';
 import { setPrice, soldOut, startWaiting, suggest } from '../catalog/prices.js';
+import { type Split, splitBody, splitDelivery } from './split.js';
+import { cancelTransfer } from '../inventory/transfers.js';
 
 const options = (v: string) => `COALESCE((SELECT string_agg(av.value, ' / ' ORDER BY a.position) FROM variant_values vv
   JOIN attribute_values av ON av.id = vv.attribute_value_id JOIN attributes a ON a.id = vv.attribute_id WHERE vv.variant_id = ${v}.id), '')`;
@@ -98,7 +100,7 @@ async function priceCheck(c: Db, lines: GrnLine[], o: { confirm: boolean; prices
 }
 
 // Writes one goods receipt and puts the accepted goods into stock at their cost (blended into the average).
-async function postGrn(c: Db, o: { poId: number; supplierId: number | null; challan: string | null; lines: GrnLine[]; by: string; warehouseId?: number | null }) {
+async function postGrn(c: Db, o: { poId: number; supplierId: number | null; challan: string | null; lines: GrnLine[]; by: string; warehouseId?: number | null; split?: Split }) {
   await checkBatches(c, o.lines);
   const wh = await storeOf(c, o.warehouseId);
   const no = await nextNo(c, 'GRN');
@@ -118,7 +120,9 @@ async function postGrn(c: Db, o: { poId: number; supplierId: number | null; chal
   await postDoc(c, 'receipt', r.id, { by: o.by });
   // An item with no stock anywhere sells at its new price from this delivery on (nobody is selling the old stock).
   if (empty.length) await startWaiting(c, { variantIds: empty }, 'delivery');
-  return r;
+  // Split deliveries to branches: each other store's share leaves at once as a transfer.
+  const transfers = await splitDelivery(c, { receiptId: Number(r.id), grnNo: no, from: wh, split: o.split ?? [], lines: o.lines, by: o.by });
+  return { ...r, transfers };
 }
 
 // Status follows the lines: nothing received → sent, some → partial, everything → received.
@@ -285,6 +289,7 @@ export function registerPurchasing(app: Express) {
       })).min(1),
       confirm_price: z.boolean().default(false),
       prices: priceFix,
+      split: splitBody,
     }).parse(req.body);
     const by = preparedBy(req);
     const grn = await tx(async (c) => {
@@ -319,7 +324,7 @@ export function registerPurchasing(app: Express) {
       });
       await checkBatches(c, grnLines);
       await priceCheck(c, grnLines, { confirm: b.confirm_price, prices: b.prices, by, doc: po.po_no });
-      return postGrn(c, { poId: pid, supplierId: po.supplier_id, challan: b.challan_no || null, by, lines: grnLines, warehouseId: b.warehouse_id })
+      return postGrn(c, { poId: pid, supplierId: po.supplier_id, challan: b.challan_no || null, by, lines: grnLines, warehouseId: b.warehouse_id, split: b.split })
         .then(async (r) => { await refreshStatus(c, pid); return r; });
     });
     res.status(201).json({ receipt: grn, po: await poById(pid) });
@@ -335,6 +340,7 @@ export function registerPurchasing(app: Express) {
       lines: z.array(z.object({ variant_unit_id: id, quantity: z.coerce.number().int().positive(), unit_cost: money.optional(), batches: z.array(batchLine).optional() })).min(1),
       confirm_price: z.boolean().default(false),
       prices: priceFix,
+      split: splitBody,
     }).parse(req.body);
     if (new Set(b.lines.map((l) => l.variant_unit_id)).size !== b.lines.length) fail(400, 'The same item and unit is listed twice');
     const by = preparedBy(req);
@@ -353,7 +359,7 @@ export function registerPurchasing(app: Express) {
       }
       await checkBatches(c, lines);
       await priceCheck(c, lines, { confirm: b.confirm_price, prices: b.prices, by, doc: 'quick purchase' });
-      return postGrn(c, { poId: po.id, supplierId: b.supplier_id ?? null, challan: b.bill_no || null, lines, by, warehouseId: b.warehouse_id });
+      return postGrn(c, { poId: po.id, supplierId: b.supplier_id ?? null, challan: b.bill_no || null, lines, by, warehouseId: b.warehouse_id, split: b.split });
     });
     res.status(201).json(out);
   });
@@ -375,6 +381,11 @@ export function registerPurchasing(app: Express) {
       const r = (await c.query('UPDATE receipts SET voided_at = now() WHERE id = $1 AND voided_at IS NULL RETURNING *', [rid])).rows[0]
         ?? fail(409, 'Delivery not found or already cancelled');
       if (r.supplier_bill_id) fail(409, `${r.grn_no} is on a supplier bill. Cancel the bill first`);
+      // Shared out to branches: confirmed ones must come back by transfer first; ones still on the way return here.
+      for (const t of (await c.query("SELECT id, trf_no, status FROM stock_transfers WHERE receipt_id = $1 AND status <> 'cancelled' ORDER BY id", [rid])).rows) {
+        if (t.status === 'received') fail(409, `${t.trf_no} from this delivery was already confirmed at its branch. Send those goods back with a transfer first`);
+        await cancelTransfer(c, Number(t.id), by);
+      }
       // Takes the goods back out of the very batches they went into; refused if some were already sold.
       await reverseDoc(c, { docType: 'receipt', docId: rid, from: 'receipt', reason: 'receipt_void', no: r.grn_no, by });
       await voidDoc(c, 'receipt', rid, { by });

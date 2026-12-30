@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, apiAll, day, packs, tk, type Grn, type PO, type POStatus, type POSummary, type Supplier, type Variant, today, shift } from '../../app/api';
 import { GRNDoc, PODoc, StatusBadge } from '../../components/Docs';
 import { useStore } from '../../components/StorePicker';
+import { SplitTable, splitItems, splitPayload, splitTooMuch, type SplitState } from './Split';
 import { BatchRows, batchPayload, batchProblem, newBatch, PriceCheck, type BatchRow, type PriceItem } from '../inventory/Batches';
 
 type View = { kind: 'list' } | { kind: 'edit'; po?: PO; prefill?: { supplier_id: number | null; lines: Draft[] } } | { kind: 'view'; id: number } | { kind: 'receive'; id: number };
@@ -438,6 +439,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
   const [ask, setAsk] = useState<{ msg: string; over: { po_line_id: number; ordered: number; total: number; extra: number }[] } | null>(null);
   const [done, setDone] = useState<Grn | null>(null);
   const [check, setCheck] = useState<{ items: PriceItem[]; min: number; over: boolean; waits?: boolean } | null>(null);
+  const [split, setSplit] = useState<SplitState>({});
 
   useEffect(() => {
     api<PO>(`/purchase-orders/${id}`).then((p) => {
@@ -453,6 +455,8 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
   const value = po.lines.reduce((s, l) => s + accepted(l.id) * n(rows[l.id]?.price), 0);
   const bad = po.lines.some((l) => n(rows[l.id]?.damaged) > n(rows[l.id]?.arrived));
   const batchErr = po.lines.some((l) => l.track_batch && rows[l.id] && batchProblem(rows[l.id].batches, accepted(l.id)));
+  const items = splitItems(po.lines.map((l) => ({ variant_id: l.variant_id, name: `${l.product_name} ${l.options}`.trim(), base: accepted(l.id) * l.pack, pack: l.pack, unit: l.unit, base_unit: l.base_unit })));
+  const tooMuch = splitTooMuch(items, split);
 
   // The server asks in turn: over-delivery first, then the price check. Each yes is resent with the earlier ones.
   const submit = async (confirm_over = false, prices?: { variant_unit_id: number; selling_price: number }[]) => {
@@ -462,7 +466,7 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
       batches: l.track_batch && accepted(l.id) > 0 ? batchPayload(rows[l.id].batches, accepted(l.id)) : undefined }));
     const r = await fetch(`/api/purchase-orders/${id}/receive`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-user-name': encodeURIComponent(localStorage.getItem('pos-user') ?? '') },
-      body: JSON.stringify({ challan_no: challan, warehouse_id: store || undefined, confirm_over, confirm_price: !!prices, prices: prices ?? [], lines }) });
+      body: JSON.stringify({ challan_no: challan, warehouse_id: store || undefined, confirm_over, confirm_price: !!prices, prices: prices ?? [], lines, split: splitPayload(split) }) });
     const body = await r.json();
     setAsk(null); setCheck(null);
     if (r.status === 409 && body.price_check) return setCheck({ items: body.price_check, min: body.min_margin, over: confirm_over, waits: body.waits });
@@ -508,11 +512,13 @@ function Receive({ id, go }: { id: number; go: (v: View) => void }) {
           })}</tbody>
         </table>
         <div className="spread total" style={{ marginTop: 10 }}>Value going into stock <span>{tk(value)}</span></div>
+        <SplitTable from={store} items={items} value={split} onChange={setSplit} />
         {bad && <div className="err">Damaged can't be more than what arrived.</div>}
         {err && <div className="err">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 10 }}>
           {batchErr && <span className="muted">Enter the expiry dates first</span>}
-          <button className="primary" disabled={bad || batchErr} onClick={() => submit()}>Save goods receipt</button>
+          {tooMuch && <span className="bad-text">More is shared out than arrived</span>}
+          <button className="primary" disabled={bad || batchErr || tooMuch} onClick={() => submit()}>Save goods receipt</button>
         </div>
       </div>
 

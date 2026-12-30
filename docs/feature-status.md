@@ -162,7 +162,7 @@ For a single-country superstore (areas 1–11 only), it is **about 75%** done.
 | Who buys: central or each branch | ✅ | |
 | Supplier ordering terms (delivery days, order days, smallest order) | ✅ | In What to buy |
 | Price check on cost change at receiving | ✅ | Asks on rises over a % (default 2%) and always below the minimum profit; optional on falls; suggestion keeps the old profit, rounded, never above MRP; PO editor notes dearer lines; Buying → Cost changes records every changed cost and what was done |
-| Delivery split between warehouse and branches | ❌ | Next: planned (by need / fixed share / all to one store; automatic transfers the branch confirms) |
+| Delivery split between warehouse and branches | ✅ | Receiving shows Where does it go? (by need, fixed share, or keep all; the receiving store's own need counts); shares leave as transfers marked sent, linked to the delivery, first expiry first; branch confirms (or not, by rule); on the way counts as coming in What to buy; undo returns unconfirmed shares. Later: planned split on the PO (buyer's push) |
 | Supplier price lists and comparison | ❌ | Later |
 | Auto-send orders to suppliers (email / WhatsApp / SMS) | ❌ | FUTURE: add after messaging is built. The automation engine already has the place for it: today a rule's action is only "Tell me" or "Make draft orders"; add a "send" action that sends the draft and marks it sent |
 | Approval for large purchase orders | 🟡 | The approvals table exists; the screens are not all wired |
