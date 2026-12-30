@@ -83,6 +83,27 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
   return r.status === 204 ? (null as T) : r.json();
 }
 
+/** Sends a file as it is (spreadsheet upload); the answer is JSON like api(). */
+export async function upload<T = unknown>(path: string, file: Blob): Promise<T> {
+  const r = await fetch('/api' + path, { method: 'POST', headers: { ...who(), 'content-type': 'application/octet-stream' }, body: file })
+    .catch(() => { throw new ApiError("Can't reach the SKU POS server. Check that it is running and this device is on the shop network.", 0, {}); });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(data?.error ?? `Request failed (${r.status})`, r.status, data);
+  return data as T;
+}
+
+/** Downloads a file the server makes (spreadsheet export), with the name the server gives it. */
+export async function download(path: string) {
+  const r = await fetch('/api' + path, { headers: who() })
+    .catch(() => { throw new ApiError("Can't reach the SKU POS server.", 0, {}); });
+  if (!r.ok) { const data = await r.json().catch(() => ({})); throw new ApiError(data?.error ?? `Download failed (${r.status})`, r.status, data); }
+  const name = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'download.xlsx';
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** One page of a long list, with the full count from the server (X-Total-Count). */
 export async function apiPage<T>(path: string, offset = 0, limit = 100): Promise<{ rows: T[]; total: number }> {
   const sep = path.includes('?') ? '&' : '?';

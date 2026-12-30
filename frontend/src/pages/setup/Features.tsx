@@ -44,6 +44,8 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'Receiving shows Where does it go?', off: 'Everything goes into the store chosen' },
   reorder: { about: 'Buying → What to buy lists what to order from each supplier: worked out from how fast each item sells, delivery days, order days and safety stock. Slow sellers and new items use a min / max. Nothing is ordered by itself: you make draft orders, or an automation in Setup → Automations makes them for you to check.',
     on: 'What to buy list, Dashboard card and automations', off: 'No suggestions; automations stop' },
+  product_import: { about: 'Add or update many products at once from an Excel or CSV file on Stock → Products. The server checks every row first and shows what is new, what changes, what looks like a duplicate and what is wrong, before anything is saved. Opening stock goes in per store. Export always works.',
+    on: 'Import button on Products', off: 'No new imports; past imports stay' },
   labels: { about: 'Price stickers, shelf labels, hang tags and carton labels with a barcode, on a label printer or A4 sheets. Items without a barcode get one. The price always comes from the system and every print is recorded; Stock → Labels to print lists shelf labels whose price changed, new items and deliveries.',
     on: 'Print buttons on Products and deliveries, and the Labels to print list', off: 'No label printing; barcodes already given keep working' },
 };

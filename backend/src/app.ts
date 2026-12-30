@@ -5,6 +5,7 @@ import { errorHandler } from './core/errors.js';
 import { setCurrency } from './core/util.js';
 import { registerAccounting } from './accounting/controller.js';
 import { registerCatalog } from './catalog/routes.js';
+import { registerImport } from './catalog/import.js';
 import { registerLabels } from './catalog/labels.js';
 import { registerReorder } from './purchasing/reorder.js';
 import { registerPrices } from './catalog/prices.js';
@@ -47,6 +48,7 @@ registerBatches(app);
 registerAccounting(app);
 registerCustomers(app);
 registerOffers(app);
+registerImport(app); // before Catalog: /api/products/import is not a product id
 registerCatalog(app);
 registerLabels(app);
 registerReorder(app);

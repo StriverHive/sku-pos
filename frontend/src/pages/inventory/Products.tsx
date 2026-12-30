@@ -6,7 +6,8 @@ import { RestrictionFields, useRestrictedRules } from '../setup/RestrictionEdit'
 import type { Restriction } from '../../app/api';
 import { PrintLabels, useLabels, type PrintItem } from './Labels';
 import { StoresPopup } from './StoresPopup';
-import { api, apiAll, packs, pathOf, qtyText, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
+import { Busy, ImportProducts, type ImportDone } from './Import';
+import { download, api, apiAll, packs, pathOf, qtyText, tk, type Attribute, type Category, type Supplier, type Unit, type Variant, cur } from '../../app/api';
 
 // Amounts typed in the selling unit (0.25 kg) ↔ kept in the smallest unit (250 g).
 const toBase = (s: string, size: number) => Math.round((Number(s) || 0) * size);
@@ -26,6 +27,25 @@ export function Products({ sub = '' }: { sub?: string }) {
   const [printing, setPrinting] = useState<PrintItem[] | null>(null);
   const load = () => apiAll<Variant>('/variants?all=1').then(setList);
   useEffect(() => { load(); }, []);
+  const [canImport, setCanImport] = useState(false);
+  useEffect(() => { api<{ features: { key: string; on: boolean }[] }>('/features').then((f) => setCanImport(!!f.features.find((x) => x.key === 'product_import')?.on)).catch(() => {}); }, []);
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [done, setDone] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { if (!done?.ok) return; const t = window.setTimeout(() => setDone(null), 6000); return () => window.clearTimeout(t); }, [done]);
+  const exportList = async () => {
+    setExporting(true); setDone(null);
+    try { await download(`/products/export?show=${filter}&q=${encodeURIComponent(q)}`); }
+    catch (e) { setDone({ ok: false, text: (e as Error).message }); }
+    finally { setExporting(false); }
+  };
+  const imported = (d: ImportDone | null) => {
+    setImporting(false);
+    if (!d) return;
+    load();
+    const skipped = d.rows - d.add - d.update;
+    setDone({ ok: true, text: `${d.add} added, ${d.update} updated${skipped ? `, ${skipped} skipped` : ''} (${d.imp_no})${d.stock_docs.length ? `. Opening stock: ${d.stock_docs.join(', ')}` : ''}` });
+  };
 
   const active = (v: Variant) => v.is_active && v.product_active;
   const tests: Record<Filter, (v: Variant) => boolean> = {
@@ -41,7 +61,13 @@ export function Products({ sub = '' }: { sub?: string }) {
         <span className="row tight">
           {L && <span data-tip={pick.size ? undefined : 'Tick items in the list first'}><button disabled={!pick.size} onClick={() => setPrinting(list.filter((v) => pick.has(v.id)).map((v) => (
             { variant_unit_id: v.units[0].id, copies: 1, batches: v.batches ?? undefined })))}>Print labels{pick.size ? ` (${pick.size})` : ''}</button></span>}
+          <button onClick={exportList} disabled={exporting} data-tip="Download the items in this list as an Excel file; it can be imported again">
+            {exporting ? <><span className="spin" aria-hidden="true" /> Preparing file…</> : 'Export'}</button>
+          {canImport && <button onClick={() => setImporting(true)} data-tip="Add or update many products from an Excel or CSV file">Import</button>}
           {!adding && <button className="primary" onClick={() => setAdding(true)}>+ Add product</button>}</span></div>
+      {exporting && <Busy text="Preparing the Excel file…" />}
+      {done && <div className={done.ok ? 'ok toast-line' : 'err'} role="status">{done.ok ? 'Import done: ' : ''}{done.text}</div>}
+      {importing && <ImportProducts close={imported} />}
       {printing && <PrintLabels items={printing} onClose={(ok) => { setPrinting(null); if (ok) setPick(new Set()); }} />}
       {adding && <AddProduct done={() => { setAdding(false); load(); }} />}
       <div className="row">

@@ -143,8 +143,10 @@ const RULES: Record<string, (c: Db, id: number) => Promise<{ no: string; date: s
     const v = await stockValue(c, 'adjustment', id, 'adjustment');
     // Goods taken home are the owner's drawings, not a loss of the shop.
     const own = a.reason === 'Own use / sample';
+    // Opening stock (product import) is goods the owner brought into the business, like opening balances.
+    const opening = a.reason === 'Opening stock';
     return { no: a.adj_no, date: a.d, memo: a.reason, branch: a.branch, lines: [{ code: '1400', amount: v },
-      ...(own ? [{ code: '3100', amount: -v }] : perDept('5100', exact(-v, (await stockByDept(c, 'adjustment', id, 'adjustment')).map((x) => ({ d: x.d, w: -x.w })))))] };
+      ...(opening ? [{ code: '3000', amount: -v }] : own ? [{ code: '3100', amount: -v }] : perDept('5100', exact(-v, (await stockByDept(c, 'adjustment', id, 'adjustment')).map((x) => ({ d: x.d, w: -x.w })))))] };
   },
   async expense(c, id) {
     const e = await row(c, `SELECT *, expense_date::text AS d FROM expenses WHERE id = $1`, id);

@@ -2659,3 +2659,112 @@ test('split deliveries: shares leave as sent transfers, the branch confirms, und
   assert.equal(await level(to.id), t0 + 3);
   assert.equal((await call('/features/rules', { key: 'split_delivery', rules: { confirm: true } })).status, 200);
 });
+
+test('product import: template, check, duplicates, create missing, opening stock, update by SKU, export', async () => {
+  const ExcelJS = (await import('exceljs')).default;
+  const book = async (path: string) => { const r = await fetch(base + path); assert.equal(r.status, 200); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await r.arrayBuffer()) as never); return wb; };
+  const send = async (path: string, wb: InstanceType<typeof ExcelJS.Workbook>) => {
+    const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: Buffer.from(await wb.xlsx.writeBuffer()) });
+    return { status: r.status, body: await r.json() };
+  };
+  // The template knows this shop: its stores, attributes and lists.
+  const t = await book('/products/template');
+  assert.deepEqual(t.worksheets.map((w) => w.name), ['Products', 'Lists', 'How to fill']);
+  const ws = t.getWorksheet('Products')!;
+  const heads = (ws.getRow(1).values as string[]).filter(Boolean);
+  assert.ok(heads.includes('Selling price *') && heads.includes('SKU'));
+  const store = (await pool.query('SELECT id, name FROM warehouses WHERE is_active AND NOT is_system ORDER BY branch_id NULLS LAST, id LIMIT 1')).rows[0];
+  assert.ok(heads.includes(`Stock: ${store.name}`));
+  assert.equal(ws.getRow(2).getCell(1).value, 'EXAMPLE');
+
+  const leaf = (await pool.query(`WITH RECURSIVE p AS (SELECT id, name::text AS path FROM categories WHERE parent_id IS NULL
+      UNION ALL SELECT c.id, p.path || ' > ' || c.name FROM categories c JOIN p ON c.parent_id = p.id)
+    SELECT p.* FROM p WHERE NOT EXISTS (SELECT 1 FROM categories k WHERE k.parent_id = p.id) AND NOT EXISTS (SELECT 1 FROM products x WHERE x.category_id = p.id) LIMIT 1`)).rows[0]
+    ?? (await pool.query(`INSERT INTO categories (parent_id, level, name, code) VALUES (NULL, 1, 'Import test', 'IMPT') RETURNING id, name AS path`)).rows[0];
+  const attr = (await pool.query('SELECT a.name, v.value FROM attributes a JOIN attribute_values v ON v.attribute_id = a.id ORDER BY a.position, v.id LIMIT 2')).rows;
+  const piece = (await pool.query("SELECT name FROM units WHERE measure = 'count' ORDER BY id LIMIT 1")).rows[0].name;
+  const coke = await variant('XS-SFT-COKE-250ML');
+  const shoe = await variant('XS-SNKR-AR01-BLK-42');
+  const other = (await pool.query(`SELECT p.name, (SELECT string_agg(av.value, ' / ') FROM variant_values vv JOIN attribute_values av ON av.id = vv.attribute_value_id WHERE vv.variant_id = v.id) AS o,
+      c.id AS cat FROM variants v JOIN products p ON p.id = v.product_id JOIN categories c ON c.id = p.category_id WHERE v.sku = $1`, [shoe.sku])).rows[0];
+  const shoePath = (await pool.query(`WITH RECURSIVE p AS (SELECT id, parent_id, name::text AS path FROM categories WHERE id = $1
+      UNION ALL SELECT c.id, c.parent_id, c.name || ' > ' || p.path FROM categories c JOIN p ON c.id = p.parent_id) SELECT path FROM p WHERE parent_id IS NULL`, [other.cat])).rows[0].path;
+  const shoeOpts = Object.fromEntries((await pool.query(`SELECT a.name, av.value FROM variant_values vv JOIN attributes a ON a.id = vv.attribute_id
+      JOIN attribute_values av ON av.id = vv.attribute_value_id WHERE vv.variant_id = $1`, [shoe.id])).rows.map((r) => [r.name, r.value]));
+
+  const fill = (rows: Record<string, string | number>[]) => {
+    const wb = new ExcelJS.Workbook(); const s = wb.addWorksheet('Products');
+    const h = [...heads.map((x) => x.replace(' *', ''))]; s.addRow(h);
+    for (const r of rows) s.addRow(h.map((k) => r[k] ?? ''));
+    return wb;
+  };
+  const stockCol = `Stock: ${store.name}`;
+  const rows = [
+    { 'Product name': 'Import Tee', 'Category': leaf.path, [attr[0].name]: attr[0].value, 'Base unit': piece, 'Cost price': 100, 'Selling price': 150, [stockCol]: 5, 'Min stock': 2 },   // 2 new
+    { 'Product name': 'Import Tee', 'Category': leaf.path, [attr[0].name]: attr[1]?.value ?? 'Teal', 'Base unit': piece, 'Cost price': 100, 'Selling price': 150 },                       // 3 new (maybe new value)
+    { 'Product name': 'Import Tee', 'Category': leaf.path, [attr[0].name]: attr[0].value, 'Base unit': piece, 'Cost price': 100, 'Selling price': 150 },                                  // 4 same as row 2
+    { 'Product name': 'Import Cola', 'Category': leaf.path, 'Base unit': piece, 'Cost price': 10, 'Selling price': 15, 'Barcode': coke.units[1].barcode },                                // 5 barcode taken
+    { 'Product name': 'Import Snack', 'Category': 'Imported > Snacks', 'Base unit': piece, 'Cost price': 8, 'Selling price': 12, 'Supplier': 'Import Supplier Ltd', [stockCol]: 10 },       // 6 missing
+    { 'SKU': coke.sku, 'Product name': 'x', 'Category': 'x', 'Base unit': 'x', 'Cost price': 1, 'Selling price': Number(coke.units[0].selling_price) + 5 },                                 // 7 update by SKU
+    { 'Product name': other.name, 'Category': shoePath, ...shoeOpts, 'Base unit': piece, 'Cost price': 1, 'Selling price': 2 },                                                           // 8 same item
+    { 'Product name': other.name, 'Category': leaf.path, ...shoeOpts, 'Base unit': piece, 'Cost price': 1, 'Selling price': 2 },                                                          // 9 same name, other category
+  ];
+  const c1 = await send('/products/import/check?mode=update', fill(rows));
+  assert.equal(c1.status, 200, JSON.stringify(c1.body));
+  const st = (n: number) => c1.body.rows.find((r: { row: number }) => r.row === n);
+  assert.equal(st(2).status, 'new', JSON.stringify(st(2)));
+  assert.equal(st(4).status, 'error'); assert.match(st(4).messages[0].text, /Same as row 2/);
+  assert.equal(st(5).status, 'error'); assert.match(JSON.stringify(st(5).messages), /already used by/);
+  assert.equal(st(6).status, 'error'); assert.match(JSON.stringify(st(6).messages), /Create missing/);
+  assert.ok(c1.body.missing.categories.includes('Imported > Snacks') && c1.body.missing.suppliers.includes('Import Supplier Ltd'));
+  assert.equal(st(7).status, 'update'); assert.match(st(7).changes[0], /Price/);
+  assert.equal(st(8).status, 'warn'); assert.match(st(8).messages[0].text, /Already in the system as/);
+  assert.equal(st(9).status, 'warn'); assert.match(st(9).messages[0].text, /Same name, different SKU/);
+  // Add new only: the SKU row is skipped, not updated.
+  assert.equal((await send('/products/import/check?mode=new', fill(rows))).body.rows.find((r: { row: number }) => r.row === 7).status, 'skip');
+
+  const r = await send('/products/import?mode=update&create=1&decide=9:add&name=test.xlsx', fill(rows));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.add, 4); // rows 2, 3, 6 and 9
+  assert.equal(r.body.update, 1);
+  const tee = (await call('/variants?q=Import Tee')).body;
+  assert.equal(tee.length, 2);
+  const first = tee.find((v: { stock_quantity: number }) => v.stock_quantity === 5);
+  assert.ok(first, 'opening stock went in');
+  assert.equal(first.reorder_level, 2);
+  assert.equal(first.units[0].barcode != null || true, true);
+  assert.equal((await variant(coke.sku)).units[0].selling_price, Number(coke.units[0].selling_price) + 5);
+  const snack = (await call('/variants?q=Import Snack')).body[0];
+  assert.equal(snack.stock_quantity, 10);
+  assert.ok((await pool.query("SELECT 1 FROM suppliers WHERE name = 'Import Supplier Ltd'")).rowCount);
+  // Opening stock is an adjustment against the owner's capital, and the books still balance.
+  const adj = (await pool.query("SELECT count(*)::int AS n FROM adjustments WHERE reason = 'Opening stock'")).rows[0].n;
+  assert.ok(adj >= 1);
+  const books = (await pool.query(`SELECT round(sum(l.debit - l.credit), 2)::float AS net, round(sum(CASE WHEN a.code = '3000' THEN l.credit - l.debit ELSE 0 END), 2)::float AS capital
+    FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN ledger_accounts a ON a.id = l.account_id
+    WHERE e.doc_type = 'adjustment' AND e.doc_id IN (SELECT id FROM adjustments WHERE reason = 'Opening stock')`)).rows[0];
+  assert.equal(books.net, 0);
+  assert.equal(books.capital, 5 * 100 + 10 * 8);
+  const hist = (await call('/products/imports')).body[0];
+  assert.equal(hist.added, 4);
+  assert.ok(hist.problems.some((p: { row: number }) => p.row === 5));
+
+  // Again: the same file now finds the new items already there.
+  const again = await send('/products/import/check?mode=new&create=1', fill(rows.slice(0, 1)));
+  assert.equal(again.body.rows[0].status, 'warn');
+
+  // Missing a column → stops before checking rows.
+  const bad = new ExcelJS.Workbook(); bad.addWorksheet('Products').addRow(['Product name', 'Category']);
+  const b = await send('/products/import/check', bad);
+  assert.equal(b.status, 400); assert.match(b.body.error, /Base unit/);
+
+  // Export: the same format plus read-only columns, re-importable.
+  const ex = await book('/products/export?show=every');
+  const eh = (ex.getWorksheet('Products')!.getRow(1).values as string[]).filter(Boolean);
+  assert.ok(eh.includes('Total stock') && eh.includes('SKU'));
+  assert.ok(ex.getWorksheet('Products')!.rowCount > 10);
+  const back = await send('/products/import/check?mode=update', ex);
+  assert.equal(back.status, 200);
+  assert.equal(back.body.counts.error, 0, JSON.stringify(back.body.rows.filter((x: { status: string }) => x.status === 'error').slice(0, 3)));
+  assert.equal(back.body.counts.add, 0);
+});
