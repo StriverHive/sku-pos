@@ -327,8 +327,9 @@ function AddProduct({ done }: { done: () => void }) {
   };
 
   return (
-    <div className="card">
-      <h2>New product</h2>
+    <div className="backdrop">
+    <div className="modal wide" role="dialog" aria-label="New product">
+      <div className="spread"><h2 style={{ margin: 0 }}>New product</h2><button onClick={done} aria-label="Close">Close</button></div>
       <div className="row">
         <select value={catId} onChange={(e) => setCatId(Number(e.target.value))}>
           <option value={0}>Category…</option>
@@ -412,11 +413,13 @@ function AddProduct({ done }: { done: () => void }) {
         })}</tbody>
       </table>
       <p className="muted">"XS" is the shop code from the server's SHOP_CODE setting.</p>
-      <div className="row">
-        <button className="primary" disabled={!catId || !name || !model} onClick={save}>Save {combos.length} variant(s)</button>
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="row end">
         <button onClick={done}>Cancel</button>
+        <span data-tip={!catId || !name || !model ? 'Pick a category, and type a product name and model code' : undefined}>
+          <button className="primary" disabled={!catId || !name || !model} onClick={save}>Save {combos.length} variant{combos.length === 1 ? '' : 's'}</button></span>
       </div>
-      {err && <div className="err">{err}</div>}
+    </div>
     </div>
   );
 }
