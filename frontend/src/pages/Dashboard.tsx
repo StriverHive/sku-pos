@@ -17,7 +17,11 @@ const plural = (n: number) => `${n} batch${n === 1 ? '' : 'es'}`;
 export function Dashboard() {
   const [d, setD] = useState<Data | null>(null);
   const [m, setM] = useState<Money | null>(null);
-  useEffect(() => { api<Data>('/dashboard').then(setD); api<Money>('/accounting/summary').then(setM); }, []);
+  const [off, setOff] = useState(0);
+  useEffect(() => {
+    api<Data>('/dashboard').then(setD); api<Money>('/accounting/summary').then(setM);
+    api<{ bills: unknown[]; gaps: unknown[]; shortfalls: unknown[] }>('/offline/overview').then((o) => setOff(o.bills.length + o.gaps.length + o.shortfalls.length)).catch(() => {});
+  }, []);
   if (!d) return null;
   const today = d.days[d.days.length - 1];
   const week = d.days.reduce((s, x) => ({ revenue: s.revenue + x.revenue, profit: s.profit + x.profit }), { revenue: 0, profit: 0 });
@@ -50,6 +54,8 @@ export function Dashboard() {
             <div className="label">Unpaid now</div><div className="value">{tk(Math.round(m.unpaid_bills.value))}</div>
             <div className="muted">{m.unpaid_bills.n} held bill{m.unpaid_bills.n > 1 ? 's' : ''}{m.unpaid_bills.old > 0 && <> · <span className="bad-text">{m.unpaid_bills.old} waiting long</span></>}</div></div>}
         </>}
+        {off > 0 && <div className="card stat click" onClick={() => { location.hash = 'offline-bills'; }} data-tip="Bills made while a counter had no connection">
+          <div className="label">Offline bills to check</div><div className="value">{off}</div><div className="muted">Problems, missing numbers, stock sold without stock</div></div>}
         {(d.expiry.expired + d.expiry.soon + d.expiry.unknown) > 0 && (
           <div className="card stat click" style={{ gridColumn: '1 / -1' }} onClick={() => { location.hash = 'expiry'; }}>
             <div className="label">Expiry</div>

@@ -6,7 +6,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { pool, tx } from '../core/db.js';
 import { currentTill, mustTill } from '../core/till.js';
-import { type Db, loadUnits, moveStock } from '../inventory/stock.js';
+import { type Db, loadUnits, moveStock, preparedBy } from '../inventory/stock.js';
 import { postDoc } from '../accounting/postings.js';
 import { pointRules, pointsEarned } from '../customers/points.js';
 import { methods, paymentsBody, splitPay } from './payments.js';
@@ -18,7 +18,7 @@ const SILENT_AFTER = 30_000;  // ms without a ping before a counter counts as si
 export const billBody = z.object({
   v: z.literal(1),
   id: z.string().uuid(),
-  no: z.string().regex(/^[A-Z0-9]+-F-\d{5}$/, 'Unknown bill number format'),
+  no: z.string().regex(/^[A-Z0-9]+-[FP]-\d{5}$/, 'Unknown bill number format'),
   sold_at: z.string().datetime({ offset: true }),
   till_id: id,
   prepared_by: z.string().trim().max(60).default(''),
@@ -119,8 +119,13 @@ export async function receiveBill(raw: unknown): Promise<BillResult> {
   if (was) return { id: rid, status: was.status, sale_id: was.sale_id, problem: was.problem, notes: was.notes };
   // Already saved online (the answer was lost on the way back): the same id is on the sale.
   const online = (await pool.query('SELECT id FROM sales WHERE bill_id = $1', [rid])).rows[0];
-  if (online) return { id: rid, status: 'accepted', sale_id: Number(online.id), notes: [] };
   const p = raw as Partial<Bill>;
+  if (online) {
+    // Its offline number is spent (so it isn't shown as missing), on the sale already saved.
+    if (parsed.success) await pool.query(`INSERT INTO offline_bills (id, till_id, bill_no, sold_at, total, payload, status, sale_id, handled_at) VALUES ($1, $2, $3, $4, $5, $6, 'accepted', $7, now()) ON CONFLICT (id) DO NOTHING`,
+      [rid, parsed.data.till_id, parsed.data.no, parsed.data.sold_at, parsed.data.total, JSON.stringify(raw), online.id]);
+    return { id: rid, status: 'accepted', sale_id: Number(online.id), notes: [] };
+  }
   const keepProblem = async (problem: string) => {
     await pool.query(`INSERT INTO offline_bills (id, till_id, bill_no, sold_at, total, payload, status, problem) VALUES ($1, $2, $3, $4, $5, $6, 'problem', $7) ON CONFLICT (id) DO NOTHING`,
       [rid, Number.isInteger(p.till_id) ? p.till_id : null, String(p.no ?? '?').slice(0, 30), z.string().datetime({ offset: true }).safeParse(p.sold_at).success ? p.sold_at : null,
@@ -186,5 +191,98 @@ export function registerOffline(app: Express) {
     res.json((await pool.query(`SELECT o.id, o.bill_no, o.sold_at, o.total, o.status, o.problem, o.notes, o.received_at, o.sale_id, t.name AS till
       FROM offline_bills o LEFT JOIN tills t ON t.id = o.till_id WHERE $1 = 'all' OR o.status = $1 OR ($1 = 'accepted' AND jsonb_array_length(o.notes) > 0)
       ORDER BY o.received_at DESC LIMIT 200`, [status])).rows);
+  });
+
+  // The manager's review: what needs a look, numbers that never arrived, stock sold that wasn't there, quiet counters.
+  app.get('/api/offline/overview', async (_req, res) => {
+    const q = async (sql: string) => (await pool.query(sql)).rows;
+    const [bills, shortfalls, gaps, silences, waiting] = await Promise.all([
+      q(`SELECT o.id, o.bill_no, o.sold_at, o.total, o.status, o.problem, o.notes, o.received_at, o.sale_id, s.invoice_no, t.name AS till
+         FROM offline_bills o LEFT JOIN tills t ON t.id = o.till_id LEFT JOIN sales s ON s.id = o.sale_id
+         WHERE o.status = 'problem' OR (o.status = 'accepted' AND jsonb_array_length(o.notes) > 0 AND o.handled_at IS NULL)
+         ORDER BY o.status DESC, o.sold_at NULLS FIRST LIMIT 300`),
+      q(`SELECT f.id, f.quantity, f.created_at, p.name AS product, v.sku, w.name AS store, s.invoice_no
+         FROM stock_shortfalls f JOIN variants v ON v.id = f.variant_id JOIN products p ON p.id = v.product_id
+         JOIN warehouses w ON w.id = f.warehouse_id LEFT JOIN sales s ON s.id = f.sale_id WHERE f.resolved_at IS NULL ORDER BY f.id LIMIT 300`),
+      // ponytail: gaps only below the highest number received per prefix; numbers after it may still be on the counter.
+      q(`WITH got AS (SELECT split_part(bill_no, '-F-', 1) || '-F' AS prefix, split_part(bill_no, '-F-', 2)::int AS n FROM offline_bills WHERE bill_no ~ '-F-[0-9]{5}$'),
+         top AS (SELECT prefix, max(n) AS m FROM got GROUP BY prefix)
+         SELECT b.prefix, s.n, t.name AS till FROM offline_blocks b JOIN top USING (prefix) JOIN tills t ON t.id = b.till_id,
+           generate_series(b.first_no, least(b.last_no, top.m)) s(n)
+         WHERE NOT EXISTS (SELECT 1 FROM got g WHERE g.prefix = b.prefix AND g.n = s.n)
+           AND NOT EXISTS (SELECT 1 FROM offline_lost_numbers l WHERE l.prefix = b.prefix AND l.n = s.n)
+         ORDER BY 1, 2 LIMIT 500`),
+      q(`SELECT s.from_at, s.to_at, s.others_seen, t.name AS till,
+           (SELECT count(*)::int FROM offline_bills o WHERE o.till_id = s.till_id AND o.sold_at BETWEEN s.from_at AND s.to_at) AS bills
+         FROM till_silences s JOIN tills t ON t.id = s.till_id WHERE s.to_at > now() - interval '30 days' ORDER BY s.from_at DESC LIMIT 200`),
+      q(`SELECT name AS till, offline_waiting AS waiting, last_seen_at FROM tills WHERE offline_waiting > 0 ORDER BY name`),
+    ]);
+    res.json({ bills, shortfalls, gaps: gaps.map((g) => ({ ...g, no: `${g.prefix}-${String(g.n).padStart(5, '0')}` })), silences, waiting });
+  });
+
+  // A bill with a problem: try again (after fixing what was wrong, e.g. the item was made inactive), or close it by hand.
+  app.post('/api/offline/bills/:id/:act', async (req, res) => {
+    if (!['retry', 'handled'].includes(req.params.act)) fail(404, 'Unknown action');
+    if (!z.string().uuid().safeParse(req.params.id).success) fail(404, 'No such offline bill');
+    const b = z.object({ note: z.string().trim().max(300).default('') }).parse(req.body ?? {});
+    const row = (await pool.query('SELECT status, payload FROM offline_bills WHERE id = $1', [req.params.id])).rows[0] ?? fail(404, 'No such offline bill');
+    if (req.params.act === 'retry') {
+      if (row.status !== 'problem') fail(409, 'Only a bill with a problem can be tried again');
+      await pool.query(`DELETE FROM offline_bills WHERE id = $1 AND status = 'problem'`, [req.params.id]);
+      return res.json(await receiveBill(row.payload));
+    }
+    if (row.status === 'problem' && b.note.length < 3) fail(400, 'Write what was done with this bill (e.g. refunded, entered by hand)');
+    await pool.query(`UPDATE offline_bills SET status = CASE WHEN status = 'problem' THEN 'handled' ELSE status END, handled_by = $2, handled_at = now(),
+      notes = CASE WHEN $3 = '' THEN notes ELSE notes || to_jsonb($3::text) END WHERE id = $1`, [req.params.id, preparedBy(req), b.note]);
+    res.json({ ok: true });
+  });
+
+  // Short stock found by a count or a delivery: the line is closed.
+  app.post('/api/offline/shortfalls/:id/resolve', async (req, res) => {
+    const r = await pool.query('UPDATE stock_shortfalls SET resolved_at = now(), resolved_by = $2 WHERE id = $1 AND resolved_at IS NULL', [Number(req.params.id), preparedBy(req)]);
+    if (!r.rowCount) fail(404, 'Already closed');
+    res.json({ ok: true });
+  });
+
+  // Missing numbers that will never come (counter broken, bills lost): written off with a reason.
+  app.post('/api/offline/lost', async (req, res) => {
+    const b = z.object({ numbers: z.array(z.string().regex(/^[A-Z0-9]+-F-\d{5}$/)).min(1).max(500), reason: z.string().trim().min(3).max(300) }).parse(req.body);
+    const by = preparedBy(req);
+    for (const no of b.numbers) {
+      const [prefix, n] = [no.slice(0, -6), Number(no.slice(-5))];
+      if ((await pool.query('SELECT 1 FROM offline_bills WHERE bill_no = $1', [no])).rowCount) fail(409, `${no} already reached the server`);
+      await pool.query('INSERT INTO offline_lost_numbers (prefix, n, reason, by_name) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [prefix, n, b.reason, by]);
+    }
+    res.json({ ok: true });
+  });
+
+  // A paper bill written while the till was down, typed in later. Saved like an offline bill (same checks, same notes),
+  // with its own number series per counter (…PB-P-00001) and the paper's number in the notes.
+  app.post('/api/offline/paper', async (req, res) => {
+    const b = z.object({ bill: z.record(z.unknown()), paper_no: z.string().trim().min(1).max(30) }).parse(req.body);
+    const tid = Number(b.bill.till_id);
+    const t = (await pool.query(`SELECT t.code, br.code AS branch_code, COALESCE(br.vat_percent, s.vat_percent)::float AS vat FROM tills t JOIN branches br ON br.id = t.branch_id, shop_settings s
+      WHERE t.id = $1`, [tid])).rows[0] ?? fail(400, 'Choose the counter the paper bill was written at');
+    // Totals from the lines and the counter's VAT rate, the same way the till adds them up.
+    const lines = Array.isArray(b.bill.lines) ? b.bill.lines as { line_total?: unknown }[] : [];
+    const subC = lines.reduce((x, l) => x + Math.round(Number(l.line_total) * 100), 0), vatC = Math.round(subC * t.vat / 100);
+    const prefix = `${t.branch_code}${t.code}PB-P`;
+    const id = typeof b.bill.id === 'string' ? b.bill.id : '';
+    const out = await tx(async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [prefix]);
+      const was = (await c.query('SELECT bill_no FROM offline_bills WHERE id = $1', [id])).rows[0];
+      const n = Number((await c.query(`SELECT COALESCE(max(split_part(bill_no, '-P-', 2)::int), 0) + 1 AS n FROM offline_bills WHERE bill_no LIKE $1 || '-%'`, [prefix])).rows[0].n);
+      return was?.bill_no ?? `${prefix}-${String(n).padStart(5, '0')}`;
+    });
+    const r = await receiveBill({ ...b.bill, v: 1, no: out, subtotal: subC / 100, discount: 0, vat: vatC / 100, total: (subC + vatC) / 100,
+      cash_received: Array.isArray(b.bill.payments) ? undefined : (subC + vatC) / 100, // paper bills record what was paid, not what was handed over
+      payments: Array.isArray(b.bill.payments) ? b.bill.payments.map((p) => ({ ...(p as object), amount: (subC + vatC) / 100 })) : undefined, prepared_by: b.bill.prepared_by || preparedBy(req) });
+    // ponytail: number taken before saving, so two people typing paper bills at the same moment could share one; one manager does this.
+    // The paper note alone doesn't need a second look: such a bill is marked checked.
+    await pool.query(`UPDATE offline_bills SET notes = notes || to_jsonb($2::text),
+      handled_at = CASE WHEN status = 'accepted' AND jsonb_array_length(notes) = 0 THEN now() ELSE handled_at END
+      WHERE id = $1 AND NOT notes @> to_jsonb(ARRAY[$2::text])`,
+      [id, `Paper bill ${b.paper_no}, typed in by ${preparedBy(req) || 'someone'}`]);
+    res.json({ ...r, no: out });
   });
 }

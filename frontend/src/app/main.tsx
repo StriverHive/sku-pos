@@ -34,6 +34,7 @@ import { Drawer, DrawerPill, TillPicker } from '../pages/accounts/Drawer';
 import { HeldReport } from '../pages/sales/Holds';
 import { WeighingReport, WeighLabel } from '../pages/sales/Weigh';
 import { ApprovalsReport } from '../pages/sales/Approvals';
+import { OfflineBills } from '../pages/sales/OfflineBills';
 import { BranchMoney } from '../pages/accounts/BranchMoney';
 import { Customers } from '../pages/sales/Customers';
 import { BalanceSheet } from '../pages/reports/BalanceSheet';
@@ -82,6 +83,7 @@ const NAV: Group[] = [
     { key: 'customers', label: 'Customers', page: Customers },
     { key: 'installments', label: 'Installments', page: KistiPage },
     { key: 'payment-checks', label: 'Payments to check', page: PaymentChecks },
+    { key: 'offline-bills', label: 'Offline bills', page: OfflineBills },
     { key: 'offers', label: 'Offers', page: OffersPage },
   ] },
   { key: 'purchasing', label: 'Buying', items: [

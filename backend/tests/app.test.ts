@@ -2828,4 +2828,27 @@ test('offline till: number blocks, bills saved as charged, resend safe, short st
   const late = (await call('/offline/sales', { bills: [{ ...bill(1, pick.price), id: id1 }] })).body[0];
   assert.equal(late.sale_id, on.body.id);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM sales WHERE bill_id = $1', [id1])).rows[0].n, 1);
+
+  // The manager's review: problems and notes to check, short stock, and a number that never arrived.
+  const skipped = `${block.body.prefix}-${String(n++).padStart(5, '0')}`;
+  assert.equal((await call('/offline/sales', { bills: [bill(1, pick.price)] })).body[0].status, 'accepted');
+  let ov = (await call('/offline/overview')).body;
+  assert.ok(ov.bills.some((x: { id: string }) => x.id === bad.id) && ov.bills.some((x: { id: string }) => x.id === b1.id));
+  assert.ok(ov.shortfalls.some((x: { quantity: number }) => x.quantity === 3));
+  assert.deepEqual(ov.gaps.map((g: { no: string }) => g.no), [skipped]);
+  assert.equal((await call('/offline/lost', { numbers: [skipped], reason: 'Counter fell, bill lost' })).status, 200);
+  assert.equal((await call(`/offline/bills/${bad.id}/handled`, {})).status, 400); // a problem needs a note
+  assert.equal((await call(`/offline/bills/${bad.id}/retry`, {})).body.status, 'problem');
+  await call(`/offline/bills/${bad.id}/handled`, { note: 'Refunded the customer' });
+  await call(`/offline/bills/${b1.id}/handled`, {});
+  await call(`/offline/shortfalls/${ov.shortfalls[0].id}/resolve`, {});
+  ov = (await call('/offline/overview')).body;
+  assert.equal(ov.gaps.length, 0);
+  assert.ok(!ov.bills.some((x: { id: string }) => x.id === bad.id || x.id === b1.id));
+  // A paper bill typed in later: own number series, the paper's number in the notes, sending twice = one sale.
+  const paper = { ...bill(1, pick.price), no: undefined };
+  const p1 = (await call('/offline/paper', { bill: paper, paper_no: '0042' })).body;
+  assert.equal(p1.status, 'accepted', JSON.stringify(p1)); assert.match(p1.no, /PB-P-00001$/);
+  assert.equal((await call('/offline/paper', { bill: paper, paper_no: '0042' })).body.sale_id, p1.sale_id);
+  assert.ok((await pool.query('SELECT notes FROM offline_bills WHERE id = $1', [paper.id])).rows[0].notes.some((x: string) => /0042/.test(x)));
 });
