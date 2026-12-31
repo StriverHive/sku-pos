@@ -375,6 +375,9 @@ export function registerAccounting(app: Express) {
     const out = await tx(async (c) => {
       const t = await mustTill(c);
       const s = (await c.query('SELECT * FROM drawer_sessions WHERE closed_at IS NULL AND till_id = $1 FOR UPDATE', [t.id])).rows[0] ?? fail(409, 'The drawer is not open');
+      // Offline till: bills still on this counter hold cash the count would miss. Send them first.
+      const offWait = Number((await c.query('SELECT offline_waiting FROM tills WHERE id = $1', [t.id])).rows[0]?.offline_waiting ?? 0);
+      if (offWait > 0) fail(409, `${offWait} offline bill${offWait > 1 ? 's are' : ' is'} still waiting on this counter. Open Sell → Waiting bills → Send now, then close the drawer`);
       // Setup → Features → Unpaid bill control: this counter's held bills are charged or cancelled first (Block),
       // or the cashier confirms and it is recorded (Warn).
       const ur = await unpaidRules(c);

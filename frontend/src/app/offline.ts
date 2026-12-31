@@ -17,6 +17,14 @@ const run = <T>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) 
 export const copyGet = <T>(key: string) => run<T | undefined>('copy', 'readonly', (s) => s.get(key)).catch(() => undefined);
 export const copyPut = (key: string, v: unknown) => run('copy', 'readwrite', (s) => s.put(v, key)).catch(() => {});
 
+/** A random bill id. crypto.randomUUID works only on https; counters on the shop network use plain http. */
+export const uuid = () => {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+
 // ---------- Connection ----------
 type Conn = { online: boolean; since: number; sending: boolean; waiting: number; problems: number; offset: number; copyAt: number | null };
 let conn: Conn = { online: true, since: Date.now(), sending: false, waiting: 0, problems: 0, offset: 0, copyAt: null };
@@ -94,7 +102,7 @@ function takeNumber() {
 export type OfflineLine = { variant_unit_id: number; quantity: number; unit_price: number; line_total: number; hand_written?: boolean; label?: string; name: string; options: string; unit: string };
 export type OfflineBill = { v: 1; id: string; no: string; sold_at: string; till_id: number; prepared_by: string; lines: OfflineLine[];
   subtotal: number; discount: number; vat: number; total: number; payment_method: string; payments?: { method_id: number; amount: number; reference: string }[];
-  cash_received?: number; change: number; customer_id?: number | null; checks: unknown[] };
+  cash_received?: number; change: number; customer_id?: number | null; customer_phone?: string; checks: unknown[] };
 export type Kept = { id: string; bill: OfflineBill; status: 'waiting' | 'accepted' | 'problem' | 'handled'; problem?: string; notes?: string[]; sent_at?: number };
 
 const MIRROR = 'pos-offline-bills';
@@ -127,7 +135,7 @@ export function offlineBlock(o: { featureOn: boolean; drawerOpen: boolean }) {
 export async function keepBill(b: Omit<OfflineBill, 'v' | 'id' | 'no' | 'sold_at'> & { id?: string }) {
   const no = takeNumber();
   if (!no) throw new Error('No offline bill numbers left on this counter');
-  const bill: OfflineBill = { ...b, v: 1, id: b.id ?? crypto.randomUUID(), no, sold_at: serverNow().toISOString() };
+  const bill: OfflineBill = { ...b, v: 1, id: b.id ?? uuid(), no, sold_at: serverNow().toISOString() };
   setMirror({ ...mirror(), [bill.id]: bill });
   await putBill({ id: bill.id, bill, status: 'waiting' });
   await refreshCount();

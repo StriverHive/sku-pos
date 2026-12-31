@@ -31,6 +31,7 @@ export const billBody = z.object({
   payments: paymentsBody,
   cash_received: money.optional(),
   customer_id: id.nullish(),
+  customer_phone: z.string().trim().max(20).optional(), // typed offline for points; matched when the bill arrives
   checks: z.array(z.record(z.unknown())).max(20).default([]),
 });
 type Bill = z.infer<typeof billBody>;
@@ -57,8 +58,10 @@ async function saveBill(c: Db, b: Bill) {
   }
 
   const pay = splitPay(await methods(c), cents(b.total), b);
-  const customer = b.customer_id ? (await c.query('SELECT id FROM customers WHERE id = $1', [b.customer_id])).rows[0] : null;
+  const customer = b.customer_id ? (await c.query('SELECT id FROM customers WHERE id = $1', [b.customer_id])).rows[0]
+    : b.customer_phone ? (await c.query(`SELECT id FROM customers WHERE regexp_replace(phone, '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g') LIMIT 1`, [b.customer_phone])).rows[0] : null;
   if (b.customer_id && !customer) notes.push('The customer on this bill is not in the system; saved without a customer');
+  if (!b.customer_id && b.customer_phone && !customer) notes.push(`No customer has the phone ${b.customer_phone}; no points given`);
 
   // The drawer that was open when the bill was made; a bill arriving after it closed is "late" (the count missed it).
   const drawer = (await c.query(`SELECT id, closed_at FROM drawer_sessions WHERE till_id = $1 AND opened_at <= $2 AND (closed_at IS NULL OR closed_at >= $2)

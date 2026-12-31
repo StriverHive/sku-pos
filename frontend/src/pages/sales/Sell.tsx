@@ -24,7 +24,7 @@ import {
   type PayMethod,
   userName,
 } from "../../app/api";
-import { allBills, getConn, keepBill, offlineBlock, saveToFile, sendWaiting, startConn, useConn, type Kept } from "../../app/offline";
+import { allBills, getConn, keepBill, offlineBlock, saveToFile, sendWaiting, startConn, useConn, uuid, type Kept } from "../../app/offline";
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
 import { TakePayment } from "./TakePayment";
@@ -127,8 +127,17 @@ export function Sell() {
   const load = () => apiAll<Variant>("/variants?q=").then(setItems);
   // Offline till: the connection, this bill's id (the same id however many times it is sent) and the waiting bills.
   const conn = useConn();
-  const billId = useRef(crypto.randomUUID());
+  const billId = useRef(uuid());
   const [showWaiting, setShowWaiting] = useState(false);
+  const [offPhone, setOffPhone] = useState(""); // offline: the customer's phone, for points when the bill arrives
+  // One till per browser: a second tab would take the same offline numbers' turn and keep its own bills.
+  const [otherTab, setOtherTab] = useState(false);
+  useEffect(() => {
+    const ch = new BroadcastChannel("sku-pos-till");
+    ch.onmessage = (e) => { if (e.data === "hello") ch.postMessage("here"); else if (e.data === "here") setOtherTab(true); };
+    ch.postMessage("hello");
+    return () => ch.close();
+  }, []);
   useEffect(() => { startConn(); }, []);
   useEffect(() => { if (conn.online) load(); }, [conn.online]);
   useEffect(() => {
@@ -242,8 +251,31 @@ export function Sell() {
       if (r.sticker) return addSticker(r.variant, r.sticker);
       add(r.variant, r.variant_unit_id);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0 && offlineScan(q.trim())) return;
       if (!shown.length) setErr((e as Error).message);
     }
+  };
+  // No server: an item's own barcode from this counter's copy, or a label scale's EAN-13 sticker read here
+  // the same way the server reads it. Our numbered stickers (W…) need the server (each may sell only once).
+  const offlineScan = (code: string) => {
+    for (const v of items) { const u = v.units.find((x) => x.barcode === code); if (u) { setQ(""); add(v, u.id); return true; } }
+    const R = till?.scale;
+    if (/^W\d+$/i.test(code)) { setQ(""); setErr("Numbered stickers from the Weigh & label counter need the server. Weigh the item here instead"); return true; }
+    if (!R || !(R.ways.sticker || R.ways.station) || !/^\d{13}$/.test(code) || !code.startsWith(R.prefix)) return false;
+    setQ("");
+    const check = String((10 - ([...code.slice(0, 12)].reduce((t, ch, i) => t + Number(ch) * (i % 2 ? 3 : 1), 0) % 10)) % 10);
+    if (check !== code[12]) { setErr(`Sticker ${code}: the last digit does not match. Scan it again`); return true; }
+    const sc = code.slice(R.prefix.length, R.prefix.length + R.code_len), value = Number(code.slice(R.prefix.length + R.code_len, 12));
+    const v = items.find((x) => x.measure && x.is_active && (x.scale_code ?? "").replace(/^0+/, "") === sc.replace(/^0+/, ""));
+    const u = v?.units.find((x) => x.quantity === 1);
+    if (!v || !u) { setErr(`No item has scale code ${sc}`); return true; }
+    if (!value) { setErr(`Sticker ${code} shows nothing weighed`); return true; }
+    const per = v.measure!.size, price = Math.round(u.selling_price * 100);
+    const quantity = R.carries === "weight" ? value : Math.max(1, Math.round(value * per / Math.max(1, price)));
+    const raw = Math.round(price * quantity / per), today = R.rounding > 1 ? Math.round(raw / R.rounding) * R.rounding : raw;
+    const printed = R.carries === "price" ? value : null;
+    addSticker(v, { code, kind: "scale", variant_unit_id: u.id, variant_id: v.id, quantity, amount: printed ?? today, today, printed, label_id: null, text: "" });
+    return true;
   };
 
   // A scale sticker: the item, weight and price come from the code. The same sticker twice warns or is refused.
@@ -499,9 +531,12 @@ export function Sell() {
     if (ex) return "Exchanges need the server";
     if (method === "Credit" || method === "Kisti" || method === "Split") return `${method === "Kisti" ? "Installments" : method} needs the server. Take cash, or one card or mobile payment`;
     if (ptsUsed) return "Points can't be used offline";
-    if (promo || disc > 0) return "Discounts and promo codes need the server";
+    if (promo) return "Promo codes need the server";
+    // A discount the till's guard would let through without the manager PIN (Setup → Till rules).
+    const g = till?.guard;
+    if (disc > 0 && g && g.level !== "off" && (discC > Math.round(g.discount_tk * 100) || discC * 100 > subC * g.discount_pct))
+      return `Offline, the discount can't be more than ${tk(Math.min(g.discount_tk, subtotal * g.discount_pct / 100))} (no manager PIN without the server)`;
     if (basket) return "Scan & go baskets need the server";
-    if (cart.some((l) => l.label)) return "Weighed stickers can't be sold offline yet. Weigh the item and type the weight";
     if (pm && pm.kind !== "cash" && due > 0 && !ref.trim()) return `Enter the ${pm.name} reference`;
     if (isCash && due > 0 && !(Number(cash) >= due)) return "Enter the cash received";
     return offlineBlock({ featureOn: !!till?.features?.offline_till, drawerOpen: !!till?.drawer_open });
@@ -514,10 +549,10 @@ export function Sell() {
       const lines = cart.map((l) => ({ ...lineBody(l), unit_price: unitOf(l).selling_price, line_total: linePaisa(l, step) / 100,
         name: l.v.product_name, options: l.v.options, unit: isMeasured(l) ? l.v.measure!.code.toLowerCase() : unitOf(l).unit }));
       const card = pm && pm.kind !== "cash" && due > 0 ? pm : null;
-      const b = await keepBill({ id: billId.current, till_id: till.id, prepared_by: userName.get(), lines, subtotal, discount: 0, vat, total,
-        payment_method: method, payments: card ? [{ method_id: card.id, amount: due, reference: ref.trim() }] : undefined,
+      const b = await keepBill({ id: billId.current, till_id: till.id, prepared_by: userName.get(), lines, subtotal, vat, total,
+        discount: disc, customer_phone: !customer && offPhone ? offPhone : undefined, payment_method: method, payments: card ? [{ method_id: card.id, amount: due, reference: ref.trim() }] : undefined,
         cash_received: isCash && due > 0 ? Number(cash) : undefined, change: Math.max(0, change), customer_id: customer?.id ?? null, checks: checksRef.current });
-      const s = { id: 0, invoice_no: b.no, created_at: b.sold_at, prepared_by: b.prepared_by, subtotal, discount: 0, vat, total, credit: 0, returned_amount: 0,
+      const s = { id: 0, invoice_no: b.no, created_at: b.sold_at, prepared_by: b.prepared_by, subtotal, discount: disc, vat, total, credit: 0, returned_amount: 0,
         exchange_of: null, voided_at: null, on_credit: 0, payment_method: method, till: till.name,
         payments: card ? [{ method: card.name, kind: card.kind, amount: due, reference: ref.trim() }] : null,
         cash_received: b.cash_received ?? null, change_due: b.change, customer: customer ? { id: customer.id, name: customer.name, phone: customer.phone } : null,
@@ -537,7 +572,8 @@ export function Sell() {
   };
 
   const clearBill = () => {
-    billId.current = crypto.randomUUID();
+    billId.current = uuid();
+    setOffPhone("");
     pinKeep.current = null;
     checksRef.current = [];
     setCart([]);
@@ -795,6 +831,13 @@ export function Sell() {
     return () => removeEventListener("keydown", k);
   });
 
+  if (otherTab) return (
+    <div className="card" style={{ maxWidth: 560 }}>
+      <h2>The till is already open in another tab</h2>
+      <p className="muted">Use that tab. One till per browser keeps offline bills and their numbers in one place.</p>
+      <button onClick={() => location.reload()}>I closed the other tab</button>
+    </div>
+  );
   return (
     <div className="cols">
       {showWaiting && <WaitingBills onClose={() => setShowWaiting(false)} />}
@@ -806,6 +849,8 @@ export function Sell() {
                 : conn.sending ? `Sending ${conn.waiting} bills to the server` : conn.waiting ? `${conn.waiting} bills waiting to be sent` : ""}
               {conn.problems > 0 && ` · ${conn.problems} sent with a problem; a manager will check them`}
             </span>
+            {!conn.online && !customer && <button onClick={async () => { const p = await askText("Customer's phone, for points (given when the bill reaches the server)", offPhone, { ok: "Use", placeholder: "01XXXXXXXXX" }); if (p !== null) setOffPhone(p.trim()); }}>
+              {offPhone ? `Points to ${offPhone}` : "Phone for points"}</button>}
             <button onClick={() => setShowWaiting(true)}>Waiting bills</button>
           </div>
         )}

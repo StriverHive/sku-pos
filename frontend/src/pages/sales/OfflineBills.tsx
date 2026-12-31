@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, apiAll, lineTk, tk, type PayMethod, type Variant } from '../../app/api';
 import { askText } from '../../components/Dialog';
+import { uuid } from '../../app/offline';
 
 type Bill = { id: string; bill_no: string; sold_at: string | null; total: string | null; status: 'problem' | 'accepted'; problem: string; notes: string[]; invoice_no: string | null; till: string | null };
 type Overview = {
@@ -134,7 +135,7 @@ function PaperBill({ onClose }: { onClose: (saved?: string) => void }) {
   const [ref, setRef] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [id] = useState(() => crypto.randomUUID()); // saving twice (double click, retry) stays one bill
+  const [id] = useState(() => uuid()); // saving twice (double click, retry) stays one bill
   useEffect(() => {
     api<{ tills: { id: number; name: string; is_active: boolean }[] }>('/structure').then((s) => { const t = s.tills.filter((x) => x.is_active); setTills(t); setTillId(t[0]?.id ?? 0); });
     apiAll<Variant>('/variants?q=').then(setItems);

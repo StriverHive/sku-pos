@@ -1687,7 +1687,7 @@ test('branch books: every line has a branch, P&L per branch adds up, Way 2 trans
     WHERE e.doc_type = 'sale' AND e.doc_id = $1 AND l.branch_id IS DISTINCT FROM $2`, [sale.body.id, u.id])).rows[0].n, 0);
 
   // P&L: the branches plus the company's own lines make the whole company.
-  const d = sale.body.created_at.slice(0, 10);
+  const d = '2099-12-31'; // not created_at's UTC date: just after midnight in the shop it is still yesterday in UTC
   const pl = async (b?: number) => (await call(`/accounting/pl?from=2020-01-01&to=${d}${b === undefined ? '' : `&branch=${b}`}`)).body.now.net;
   const parts = (await Promise.all([...s.branches.map((b: { id: number }) => pl(b.id)), pl(0)])).reduce((x: number, y: number) => x + y, 0);
   assert.ok(Math.abs(parts - await pl()) < 0.01);
@@ -2851,4 +2851,19 @@ test('offline till: number blocks, bills saved as charged, resend safe, short st
   assert.equal(p1.status, 'accepted', JSON.stringify(p1)); assert.match(p1.no, /PB-P-00001$/);
   assert.equal((await call('/offline/paper', { bill: paper, paper_no: '0042' })).body.sale_id, p1.sale_id);
   assert.ok((await pool.query('SELECT notes FROM offline_bills WHERE id = $1', [paper.id])).rows[0].notes.some((x: string) => /0042/.test(x)));
+  // Step 4: a phone typed offline finds the customer when the bill arrives; an unknown phone is a note.
+  await pool.query('UPDATE stock_levels SET quantity = quantity + 5 WHERE variant_id = $1 AND warehouse_id = $2', [pick.id, wh]); // what these two bills take, so later tests keep their stock
+  await pool.query('UPDATE variants SET stock_quantity = stock_quantity + 5 WHERE id = $1', [pick.id]);
+  const cust = (await pool.query(`SELECT id, phone FROM customers WHERE phone <> '' ORDER BY id LIMIT 1`)).rows[0];
+  if (cust) {
+    const rp = (await call('/offline/sales', { bills: [bill(1, pick.price, { customer_phone: cust.phone })] })).body[0];
+    assert.equal((await pool.query('SELECT customer_id FROM sales WHERE id = $1', [rp.sale_id])).rows[0].customer_id, cust.id);
+  }
+  const rn = (await call('/offline/sales', { bills: [bill(1, pick.price, { customer_phone: '0100000' })] })).body[0];
+  assert.ok(rn.notes.some((x: string) => /No customer has the phone/.test(x)));
+  // Bills still waiting on the counter: its drawer can't close (the count would miss their cash).
+  await pool.query('UPDATE tills SET offline_waiting = 2 WHERE id = $1', [till.id]);
+  const close = await call('/drawer/close', { left_float: 0, reason: '' });
+  assert.equal(close.status, 409); assert.match(close.body.error, /2 offline bills/);
+  await pool.query('UPDATE tills SET offline_waiting = 0 WHERE id = $1', [till.id]);
 });
