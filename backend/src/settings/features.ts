@@ -151,6 +151,10 @@ const RULES = {
     pin_start: z.boolean().default(true),                                                        // "Start now" needs the manager PIN
     stale_hours: z.coerce.number().int().refine((n) => [12, 18, 24, 36].includes(n)).default(18), // warn when a drawer stays open longer
   }),
+  offline_till: z.object({
+    hours: z.coerce.number().int().refine((n) => [4, 8, 24, 48].includes(n)).default(24), // stop offline selling after this long without the server
+    bills: z.coerce.number().int().refine((n) => [100, 300, 500].includes(n)).default(500), // or this many bills waiting on one counter
+  }),
   split_delivery: z.object({
     method: z.enum(['need', 'share', 'keep']).default('need'),                                   // how the split is suggested
     shares: z.record(z.string().regex(/^\d+$/), z.coerce.number().min(0).max(100)).default({}),  // warehouse id → % (method share)
@@ -165,7 +169,7 @@ const LABEL: Record<string, string> = { at_till: 'Take payments at the till', ov
   ways: 'Ways of weighing', hand_written: 'Hand-written weight', prefix: 'Sticker starts with', code_len: 'Scale code digits', carries: 'Sticker carries',
   price_wins: 'Price on old stickers', sticker_hours: 'Sticker valid (hours)', twice: 'Same sticker twice', own_barcode: 'Our sticker barcode', label_size: 'Label size',
   label_lines: 'Label lines', label_note: 'Label note', label_big: 'Large text on label', rounding: 'Round weighed lines to', baud: 'Scale speed (baud)', request: 'Ask the scale with',
-  stable_ms: 'Steady reading (ms)',
+  stable_ms: 'Steady reading (ms)', hours: 'Offline for at most (h)', bills: 'Bills waiting at most',
   who: 'Who may use it', member_group_id: 'Members group', max_items: 'Most items per basket', max_bill: 'Highest bill per basket', expire_hours: 'Basket expires after (h)',
   spot_normal: 'Spot check Normal (%)', spot_trusted: 'Spot check Trusted (%)', spot_items: 'Items to check', full_removals: 'Full check after removals', full_bill: 'Full check over',
   reweigh_over: 'Reweigh weighed items over', reweigh_pct: 'Reweigh difference (%)', to_normal: 'Clean checks to Normal', to_trusted: 'Clean checks to Trusted', watch_days: 'Watch lasts (days)',

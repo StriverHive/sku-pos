@@ -3,7 +3,10 @@
 import { useEffect, useState } from 'react';
 
 const PING_MS = 5000, PING_TIMEOUT = 3000, DOWN_AFTER = 2, UP_AFTER = 3, KEEP_SENT_DAYS = 7;
-export const LIMITS = { hours: 24, bills: 500 };   // ponytail: fixed for now; Setup rules come with the next step
+/** Setup → Features → Offline till; the till sends its own from /api/till. */
+export type OfflineRules = { hours: number; bills: number };
+/** The page can open again without the server (kept by the service worker): reloading is then safe. */
+export const reloadSafe = () => !!navigator.serviceWorker?.controller;
 
 // ---------- IndexedDB (two stores: the copy, and bills) ----------
 let dbp: Promise<IDBDatabase> | null = null;
@@ -122,11 +125,12 @@ async function refreshCount() {
 }
 
 /** Can this counter take an offline bill now? null = yes, else why not. */
-export function offlineBlock(o: { featureOn: boolean; drawerOpen: boolean }) {
+export function offlineBlock(o: { featureOn: boolean; drawerOpen: boolean; rules?: OfflineRules | null }) {
+  const L = o.rules ?? { hours: 24, bills: 500 };
   if (!o.featureOn) return 'Offline selling is off (Setup → Features → Offline till)';
   if (!o.drawerOpen) return 'The drawer was not open when the connection was lost; a drawer can only be opened online';
-  if (conn.waiting >= LIMITS.bills) return `${LIMITS.bills} bills are waiting to be sent. Connect to the server to keep selling`;
-  if (!conn.online && Date.now() - conn.since > LIMITS.hours * 3600_000) return `Offline for more than ${LIMITS.hours} hours. Connect to the server to keep selling`;
+  if (conn.waiting >= L.bills) return `${L.bills} bills are waiting to be sent. Connect to the server to keep selling`;
+  if (!conn.online && Date.now() - conn.since > L.hours * 3600_000) return `Offline for more than ${L.hours} hours. Connect to the server to keep selling`;
   if (!numbersLeft()) return 'No offline bill numbers left on this counter. Connect to the server once to get more';
   return null;
 }

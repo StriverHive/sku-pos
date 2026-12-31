@@ -24,7 +24,7 @@ import {
   type PayMethod,
   userName,
 } from "../../app/api";
-import { allBills, getConn, keepBill, offlineBlock, saveToFile, sendWaiting, startConn, useConn, uuid, type Kept } from "../../app/offline";
+import { allBills, getConn, keepBill, offlineBlock, reloadSafe, saveToFile, sendWaiting, startConn, useConn, uuid, type Kept } from "../../app/offline";
 import { ReceiptModal } from "../../components/Receipt";
 import { CustomerPicker } from "./Customers";
 import { TakePayment } from "./TakePayment";
@@ -142,8 +142,8 @@ export function Sell() {
   useEffect(() => { if (conn.online) load(); }, [conn.online]);
   useEffect(() => {
     // While offline a reload would lose the page (no server to load it from): F5 / Ctrl+R are stopped, closing asks.
-    const key = (e: KeyboardEvent) => { if (!getConn().online && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r"))) { e.preventDefault(); setErr("Offline: reloading now would close the till. Wait for the connection to come back"); } };
-    const leave = (e: BeforeUnloadEvent) => { if (!getConn().online || getConn().waiting) e.preventDefault(); };
+    const key = (e: KeyboardEvent) => { if (!getConn().online && !reloadSafe() && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r"))) { e.preventDefault(); setErr("Offline: reloading now would close the till. Wait for the connection to come back"); } };
+    const leave = (e: BeforeUnloadEvent) => { if (!reloadSafe() && (!getConn().online || getConn().waiting)) e.preventDefault(); };
     addEventListener("keydown", key); addEventListener("beforeunload", leave);
     return () => { removeEventListener("keydown", key); removeEventListener("beforeunload", leave); };
   }, []);
@@ -539,7 +539,7 @@ export function Sell() {
     if (basket) return "Scan & go baskets need the server";
     if (pm && pm.kind !== "cash" && due > 0 && !ref.trim()) return `Enter the ${pm.name} reference`;
     if (isCash && due > 0 && !(Number(cash) >= due)) return "Enter the cash received";
-    return offlineBlock({ featureOn: !!till?.features?.offline_till, drawerOpen: !!till?.drawer_open });
+    return offlineBlock({ featureOn: !!till?.features?.offline_till, drawerOpen: !!till?.drawer_open, rules: till?.offline });
   };
   const payOffline = async () => {
     const why = offlineWhy();

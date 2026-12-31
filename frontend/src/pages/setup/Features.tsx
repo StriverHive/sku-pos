@@ -18,7 +18,8 @@ type UnpaidRules = { flag_minutes: number; on_close: 'warn' | 'block'; reason_re
 type Types = { age: boolean; rx: boolean; buyer: boolean; qty: boolean; hours: boolean; note: boolean };
 type RestrictRules = { types: Types; default_age: number; branch_age: Record<string, number>; confirm: 'ask' | 'pin'; once_per_bill: boolean; qty_per_day: boolean };
 type DisplayRules = { lines: boolean; savings: boolean; name_points: boolean; welcome: string; offers: boolean; offer_seconds: number; offer_count: number; clock: boolean; thanks_seconds: number };
-type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules; scan_shop: ScanRules; labels: LabelRules; reorder: ReorderRules; price_check: PriceCheckRules; price_wait: PriceWaitRules; split_delivery: SplitRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
+type OfflineRules = { hours: number; bills: number };
+type Data = { features: Feature[]; rules: { customer_payments: PayRules; unpaid_bills: UnpaidRules; restricted_items: RestrictRules; customer_display: DisplayRules; weighing_scale: ScaleRules; scan_shop: ScanRules; labels: LabelRules; reorder: ReorderRules; price_check: PriceCheckRules; price_wait: PriceWaitRules; split_delivery: SplitRules; offline_till: OfflineRules }; branches: { id: number; name: string; features: Record<string, boolean> }[];
   changes: { id: number; feature: string; branch: string | null; change: string; changed_by: string; created_at: string }[] };
 
 const ABOUT: Record<string, { about: string; on: string; off: string }> = {
@@ -46,7 +47,7 @@ const ABOUT: Record<string, { about: string; on: string; off: string }> = {
     on: 'What to buy list, Dashboard card and automations', off: 'No suggestions; automations stop' },
   product_import: { about: 'Add or update many products at once from an Excel or CSV file on Stock → Products. The server checks every row first and shows what is new, what changes, what looks like a duplicate and what is wrong, before anything is saved. Opening stock goes in per store. Export always works.',
     on: 'Import button on Products', off: 'No new imports; past imports stay' },
-  offline_till: { about: 'If the counter loses the server, it keeps selling for cash or one card / mobile payment at the prices it last had. Each bill gets its own offline number, is kept on the counter and is sent by itself when the server is back; a bill is never counted twice. Credit, installments, exchanges, discounts and points wait for the server. Keep the till page open: a reload while offline closes it.',
+  offline_till: { about: 'If the counter loses the server, it keeps selling for cash or one card / mobile payment at the prices it last had. Each bill gets its own offline number, is kept on the counter and is sent by itself when the server is back; a bill is never counted twice. Credit, installments, exchanges, discounts and points wait for the server. Counters opened with the counter shortcut (below) can even reload while offline; others must keep the till page open.',
     on: 'The till keeps selling when the server is unreachable', off: 'The till stops selling when the server is unreachable; bills already kept are still sent' },
   labels: { about: 'Price stickers, shelf labels, hang tags and carton labels with a barcode, on a label printer or A4 sheets. Items without a barcode get one. The price always comes from the system and every print is recorded; Stock → Labels to print lists shelf labels whose price changed, new items and deliveries.',
     on: 'Print buttons on Products and deliveries, and the Labels to print list', off: 'No label printing; barcodes already given keep working' },
@@ -157,6 +158,7 @@ export function Features() {
           </>}
           {f.key === 'customer_display' && f.on && <DisplayCard r={dr} set={setDisplay} />}
           {f.key === 'weighing_scale' && f.on && <ScaleCard r={sr} set={setScale} />}
+          {f.key === 'offline_till' && f.on && <OfflineCard r={d.rules.offline_till} set={(p) => run(() => api('/features/rules', { key: 'offline_till', rules: { ...d.rules.offline_till, ...p } }))} />}
           {f.key === 'device_lock' && <Row label="Devices" hint="Approve new devices, name them, or lock one out"><a href="#devices">Open Setup → Devices</a></Row>}
           {f.key === 'labels' && f.on && <LabelCard r={lr} set={setLabels} />}
           {f.key === 'price_check' && f.on && <PriceCheckCard r={d.rules.price_check} set={(p) => run(() => api('/features/rules', { key: 'price_check', rules: { ...d.rules.price_check, ...p } }))} />}
@@ -216,6 +218,41 @@ export function Features() {
       </Section>}
     </>
   );
+}
+
+/**
+ * A file for a counter computer: opens the till in its own Chrome window that may keep the page (so F5 or a power cut
+ * while the server is down doesn't close the till). Browsers keep pages only on https or for an address they are told
+ * to trust; this file tells this one Chrome profile to trust the shop server's address.
+ */
+function counterFile() {
+  const origin = location.origin;
+  const bat = ['@echo off', 'rem SKU POS till for this counter. Double-click to open; copy to the desktop or Startup folder.',
+    `start "" chrome --app=${origin}/#pos --start-maximized --unsafely-treat-insecure-origin-as-secure=${origin} --user-data-dir="%LOCALAPPDATA%\\SKU-POS-Till"`, ''].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bat], { type: 'application/octet-stream' }));
+  a.download = 'SKU POS Till.bat';
+  document.body.append(a); a.click(); a.remove();
+}
+
+function OfflineCard({ r, set }: { r: OfflineRules; set: (p: Partial<OfflineRules>) => void }) {
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  return <>
+    <Row label="Offline for at most" hint="After this long without the server the till stops; bills already made are kept and sent" rec="24 hours">
+      <Segmented label="Offline for at most" value={r.hours} options={[[4, '4 h'], [8, '8 h'], [24, '24 h'], [48, '48 h']]} onChange={(v) => set({ hours: v })}
+        tips={{ 4: 'Strict: a short cut only', 8: 'One shift', 24: 'A whole day', 48: 'Weekend outages' }} />
+    </Row>
+    <Row label="Bills waiting at most" hint="On one counter, before it stops and asks for the server" rec="500">
+      <Segmented label="Bills waiting at most" value={r.bills} options={[[100, '100'], [300, '300'], [500, '500']]} onChange={(v) => set({ bills: v })}
+        tips={{ 100: 'Small risk if a counter breaks', 300: 'Busy half day', 500: 'Busy full day' }} />
+    </Row>
+    <Row label="Set up this counter" hint={local ? 'Open this page from a counter, using the server address (e.g. http://192.168.0.10:4000), then download' : `Downloads a file that opens the till at ${location.origin} in its own window. Run it on the counter instead of opening Chrome yourself`}>
+      <button disabled={local} data-tip={local ? 'This is the server computer; it needs no setup' : 'Needs Google Chrome on the counter'} onClick={counterFile}>Download counter shortcut</button>
+    </Row>
+    <Row label="Staff guide and practice" hint="What the cashier sees, what to do, and a 10-minute drill">
+      <a href="/docs/offline-till.html" target="_blank" rel="noreferrer">Open the guide</a>
+    </Row>
+  </>;
 }
 
 function DisplayCard({ r, set }: { r: DisplayRules; set: (p: Partial<DisplayRules>) => void }) {

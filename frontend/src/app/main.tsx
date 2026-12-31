@@ -169,7 +169,9 @@ function App() {
   }, []);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    const f = (e: PromiseRejectionEvent) => { setFailed(e.reason instanceof Error ? e.reason.message : String(e.reason)); e.preventDefault(); };
+    const f = (e: PromiseRejectionEvent) => {
+      if (location.hash.startsWith('#pos') && e.reason?.status === 0) { e.preventDefault(); return; } // the till's own offline bar says it
+      setFailed(e.reason instanceof Error ? e.reason.message : String(e.reason)); e.preventDefault(); };
     addEventListener('unhandledrejection', f); return () => removeEventListener('unhandledrejection', f);
   }, []);
   useEffect(() => setFailed(''), [item.key, sub]);
@@ -259,7 +261,10 @@ const show = (el: React.ReactNode) => createRoot(document.getElementById('root')
   if (h?.lock && !h.approved) return show(<NotApproved code={h.code} />);
   if (h?.kind === 'scanner') return show(<Shopper />);
   // The shop's currency is needed by every amount on screen, so it loads before the first render.
-  await fetch('/api/settings').then((r) => r.json()).then(setCurrency).catch(() => {});
+  await api<Settings>('/settings').then(setCurrency).catch(() => {}); // from the till's own copy when the server is down
+  // Offline till: the page itself kept on this computer, so it opens again without the server. Browsers allow
+  // this only on https, on the server computer itself, or on a counter set up with Setup → Features → Offline till.
+  if (isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   // The customer display is its own window with no menu (Setup → Features → Customer display).
   show(location.hash === '#customer-screen' ? <CustomerScreen /> : <App />);
 })();

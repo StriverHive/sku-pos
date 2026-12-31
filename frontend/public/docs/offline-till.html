@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline till: staff guide</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; color: #1c2230; max-width: 760px; margin: 32px auto; padding: 0 20px; }
+  h1 { font-size: 28px; font-weight: 600; margin-bottom: 4px; } h2 { font-size: 20px; font-weight: 600; margin-top: 32px; }
+  .muted { color: #5b6472; } li { margin: 4px 0; } kbd { border: 1px solid #c9ced6; border-radius: 4px; padding: 0 6px; font-size: 13px; }
+  .box { background: #fdf0d5; color: #5c3d00; border-radius: 8px; padding: 12px 16px; }
+  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 8px; border-bottom: 1px solid #e3e6ea; vertical-align: top; }
+  @media print { body { margin: 0; } }
+</style></head>
+<body>
+<h1>Offline till</h1>
+<p class="muted">What to do when a counter loses the server. Print this page and keep it at each counter.</p>
+
+<h2>How you know</h2>
+<p class="box">An amber bar above the till: <b>No connection to the server since 10:42</b>. Keep serving customers.</p>
+
+<h2>What works offline</h2>
+<table>
+  <tr><th>Works</th><th>Waits for the server</th></tr>
+  <tr><td>Cash, or one card / mobile payment with its reference<br>Scanning barcodes and label-scale stickers<br>Weighing at the counter<br>A small discount (up to the no-PIN limit)<br>Phone number for points<br>Printing the receipt</td>
+      <td>Credit and Installments<br>Returns and exchanges<br>Split payment<br>Promo codes and bigger discounts<br>Using points<br>Numbered stickers from the Weigh &amp; label counter<br>Opening or closing the drawer</td></tr>
+</table>
+
+<h2>The cashier</h2>
+<ol>
+  <li>Sell as usual. Each receipt gets an offline number such as <b>M1AB-F-00012</b>.</li>
+  <li>Don't close the till window and don't restart the computer, unless the counter was set up with the counter shortcut (then it opens again by itself).</li>
+  <li>If the customer wants points, press <b>Phone for points</b> and type their phone.</li>
+  <li>When the bar turns calm again the bills are sending by themselves. <b>Waiting bills</b> shows what is still on the counter.</li>
+  <li>The drawer can't be closed while bills are still waiting. Press <b>Waiting bills → Send now</b> first.</li>
+</ol>
+
+<h2>If the counter must be switched off</h2>
+<ol>
+  <li>Press <b>Waiting bills → Save to file</b> and save it on a USB stick.</li>
+  <li>The manager opens <b>Sales → Offline bills → Load bills from a file</b> on any computer. A bill already received is never counted twice.</li>
+  <li>If the computer died, write bills on paper with a number. Later: <b>Sales → Offline bills → Enter paper bill</b>.</li>
+</ol>
+
+<h2>The manager, afterwards</h2>
+<ul>
+  <li><b>Sales → Offline bills</b> (also a card on the Dashboard): bills that could not be saved, saved bills with a note (old price, late drawer), missing numbers, items sold without stock, and when each counter went quiet.</li>
+  <li>Missing numbers that will never arrive: <b>Mark all lost</b> with a reason. Their cash is already in the drawer count.</li>
+  <li>Sold without stock: count the item (Stock → Stock count), then press <b>Sorted</b>.</li>
+</ul>
+
+<h2>Setting up a counter (once)</h2>
+<ol>
+  <li>On the counter, open the system with the server's address (for example <b>http://192.168.0.10:4000</b>).</li>
+  <li><b>Setup → Features → Offline till → Download counter shortcut</b>. Put the file on the desktop.</li>
+  <li>Always open the till with that shortcut. It opens Sell in its own window and keeps the page, so a reload or a power cut while the server is down doesn't lose the till.</li>
+</ol>
+
+<h2>Practice drill (10 minutes, once a month)</h2>
+<ol>
+  <li>Before opening, on one counter: open the till with the shortcut and open the drawer.</li>
+  <li>Pull the counter's network cable (or switch off its Wi-Fi). Wait for the amber bar (about 10 seconds).</li>
+  <li>Sell 3 cheap items: one by cash, one by card with a reference, one weighed item with a phone for points.</li>
+  <li>Press <kbd>F5</kbd>. With the shortcut, the till opens again with the bills still waiting.</li>
+  <li>Press <b>Waiting bills → Save to file</b>.</li>
+  <li>Plug the cable back. Within a minute the bar goes away.</li>
+  <li>Manager: open <b>Sales → Offline bills</b>; check the 3 bills arrived (Bills list shows them), and the Offline activity tab shows the silence.</li>
+  <li>Return the 3 items as usual so the stock and cash are back.</li>
+</ol>
+</body></html>
